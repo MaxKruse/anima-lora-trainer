@@ -5,6 +5,7 @@ Handles argument definition, parsing, and conversion to training params.
 
 import argparse
 import sys
+from pathlib import Path
 from typing import Any
 
 from scripts.constants import (
@@ -262,4 +263,8 @@ def ensure_dataset(args: argparse.Namespace) -> str:
     if args.dataset is None:
         print("ERROR: --dataset is required.", file=sys.stderr)
         raise SystemExit(1)
-    return args.dataset
+    # Strip surrounding quotes and normalize path for OS-agnostic handling
+    ds = args.dataset.strip().strip('"').strip("'")
+    # Resolve to absolute path and use POSIX separators for consistency
+    normalized = Path(ds).resolve().as_posix()
+    return normalized

@@ -127,11 +127,14 @@ def check_validation(dataset_dir: str) -> bool:
         return False
     try:
         data = json.loads(marker.read_text())
-        expected_img = str(get_dataset_img_dir(dataset_dir))
-        if data.get("dataset") != expected_img:
+        # Use POSIX paths for OS-agnostic comparison
+        expected_img = get_dataset_img_dir(dataset_dir).resolve().as_posix()
+        stored = Path(data.get("dataset", "")).resolve().as_posix()
+        # Compare case-insensitively (Windows) and normalize separators
+        if stored.lower() != expected_img.lower():
             return False
         return True
-    except (json.JSONDecodeError, KeyError):
+    except (json.JSONDecodeError, KeyError, OSError):
         return False
 
 
@@ -154,7 +157,7 @@ def write_validation_marker(
     )
 
     marker_data: dict[str, Any] = {
-        "dataset": str(get_dataset_img_dir(dataset_dir)),
+        "dataset": get_dataset_img_dir(dataset_dir).resolve().as_posix(),
         "validated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "total_images": total_images,
         "total_captions": total_captions,

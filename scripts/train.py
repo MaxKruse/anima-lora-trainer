@@ -106,8 +106,25 @@ def build_output_dir(dataset_dir: str, output_base: str | None) -> Path:
 
 def _build_cli_command() -> str:
     """Reconstruct the exact CLI command used to start this run."""
-    script = sys.argv[0] if sys.argv else "scripts/train.py"
-    return " ".join(f'"{arg}"' if " " in arg else arg for arg in sys.argv)
+    def _normalize_path(arg: str) -> str:
+        # Convert Windows backslashes to forward slashes for OS-agnostic display
+        # Only normalize args that look like paths
+        if any(sep in arg for sep in ["\\", "/"]):
+            try:
+                # Use Path to normalize separators
+                return Path(arg).as_posix()
+            except Exception:
+                return arg
+        return arg
+    def _quote(arg: str) -> str:
+        # Normalize path separators first
+        arg = _normalize_path(arg)
+        # Quote arguments containing spaces or tabs for cross-platform compatibility
+        if " " in arg or "\t" in arg:
+            arg = arg.replace('"', '\\"')
+            return f'"{arg}"'
+        return arg
+    return " ".join(_quote(arg) for arg in sys.argv)
 
 
 def _build_config_from_params(params: dict[str, Any], training_type: str) -> dict[str, Any]:
@@ -727,8 +744,12 @@ def main() -> None:
 
     # Training gate: check validation marker
     if not check_validation(dataset):
+        # Quote dataset path if it contains spaces for Windows cmd
+        ds_display = dataset
+        if " " in ds_display:
+            ds_display = f'"{ds_display}"'
         print("ERROR: Dataset has not been validated.", file=sys.stderr)
-        print(f"  Run: uv run python scripts/train.py --type {training_type} --dataset {args.dataset} --validate", file=sys.stderr)
+        print(f"  Run: uv run python scripts/train.py --type {training_type} --dataset {ds_display} --validate", file=sys.stderr)
         sys.exit(1)
 
     # Resolve lora name
