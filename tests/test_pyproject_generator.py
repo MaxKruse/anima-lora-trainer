@@ -58,9 +58,22 @@ class TestGeneratePyprojectToml:
             "tensorboard",
             "voluptuous",
             "imagesize",
+            "triton-windows",
+            "matplotlib",
         ]
         for dep in required_deps:
             assert dep in content, f"Missing dependency: {dep}"
+
+    def test_generated_toml_has_cli_entry_points(self, tmp_path):
+        """Generated toml must keep the registered CLI commands."""
+        output_path = tmp_path / "pyproject.toml"
+        generate_pyproject_toml(str(output_path), "cu128")
+
+        import toml
+        parsed = toml.loads(output_path.read_text())
+        scripts = parsed["project"].get("scripts", {})
+        assert scripts.get("lora-train") == "scripts.train:main"
+        assert scripts.get("lora-evaluate") == "scripts.evaluate:main"
 
     def test_generated_toml_is_valid(self, tmp_path):
         """Generated toml should parse round-trip."""

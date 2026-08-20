@@ -104,6 +104,8 @@ _REQUIRED_DEPS = [
     "tensorboard",
     "voluptuous",
     "imagesize",
+    "triton-windows>=3.7.0.post26",
+    "matplotlib",
 ]
 
 _PYPROJECT_TEMPLATE = """\
@@ -111,9 +113,16 @@ _PYPROJECT_TEMPLATE = """\
 name = "lora-matrix-trainer"
 version = "0.1.0"
 requires-python = ">=3.10"
+description = "Train Anima character and style LoRA models via CLI"
+readme = "README.md"
+license = "MIT"
 dependencies = [
 {deps}
 ]
+
+[project.scripts]
+lora-train = "scripts.train:main"
+lora-evaluate = "scripts.evaluate:main"
 
 [dependency-groups]
 dev = [
