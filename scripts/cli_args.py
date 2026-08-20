@@ -45,8 +45,8 @@ Examples:
     parser.add_argument(
         "--type", "-t",
         choices=["character", "style"],
-        default="character",
-        help="Training type: character (dim=8, lr=0.0002, steps=600) or style (dim=16, lr=0.0001, steps=1200) [default: character]",
+        required=True,
+        help="Training type: character (dim=8, lr=0.0002, steps=600) or style (dim=16, lr=0.0001, steps=1200)",
     )
 
     # Validate
