@@ -7,8 +7,7 @@ def generate_test_prompt(tags: list[str], num_tags: int = 10, seed: int = 42) ->
     """Generate a test prompt from training data tags.
 
     Combines "masterpiece" with a random subset of tags from the training
-    dataset's caption files. Uses a fixed seed for reproducibility across
-    all permutations in a matrix run.
+    dataset's caption files. Uses a fixed seed for reproducibility.
 
     Args:
         tags: Pool of unique tags extracted from training captions.

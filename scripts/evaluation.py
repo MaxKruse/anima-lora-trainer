@@ -237,7 +237,7 @@ def _build_server_command(config: dict, lora_dirs: list[str]) -> list[str]:
 def _collect_lora_dirs(output_dir: Path) -> list[str]:
     """Collect all directories that contain LoRA .safetensors files.
 
-    Scans .work/, permutation subdirs, and the top-level output_dir.
+    Scans .work/, subdirectories, and the top-level output_dir.
 
     Args:
         output_dir: Root training output directory.

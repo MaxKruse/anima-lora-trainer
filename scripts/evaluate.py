@@ -1,13 +1,10 @@
 """Standalone LoRA evaluation script.
 
-Discovers all .safetensors files in a training output directory and uses
-sd-server to generate comparison images at multiple resolutions.
+Discovers all .safetensors files in a training output directory and its
+subdirectories, and uses sd-server to generate comparison images at
+multiple resolutions.
 
-Handles both single-run output (``.work/`` subdirectory) and matrix-run
-output (permutation subdirectories) automatically.
-
-Requires sd-server to be running. Start it with:
-    sd-server.exe --diffusion-model <model> --vae <vae> --llm <encoder> --lora-model-dir <dir>
+Starts and stops sd-server automatically (binary path from the eval config).
 
 Usage:
     # Evaluate all LoRAs in an output folder
@@ -61,7 +58,7 @@ def discover_all_loras(output_dir: Path) -> list[tuple[Path, str]]:
       3. Flat:        output_dir/<name>.safetensors (top-level files)
 
     Returns list of (file_path, display_label) tuples.
-    The display_label includes the parent folder name for matrix runs.
+    The display_label includes the parent folder name for LoRAs in subdirectories.
     """
     results: list[tuple[Path, str]] = []
 
@@ -75,14 +72,14 @@ def discover_all_loras(output_dir: Path) -> list[tuple[Path, str]]:
         for lora_path, lora_name in discover_lora_files(str(work_dir)):
             results.append((lora_path, lora_name))
 
-    # Scan immediate subdirectories (matrix permutation folders)
+    # Scan immediate subdirectories for more LoRAs
     perm_dirs = sorted(
         d for d in output_dir.iterdir()
         if d.is_dir() and d.name != ".work" and d.name != "samples"
     )
     for perm_dir in perm_dirs:
         for lora_path, lora_name in discover_lora_files(str(perm_dir)):
-            # Prefix with permutation folder name for clarity
+            # Prefix with subdirectory name for clarity
             label = f"{perm_dir.name}/{lora_name}"
             results.append((lora_path, label))
 

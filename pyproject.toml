@@ -2,7 +2,7 @@
 name = "lora-matrix-trainer"
 version = "0.1.0"
 requires-python = ">=3.10"
-description = "Train Anima character LoRA models via CLI — single runs or matrix hyperparameter sweeps"
+description = "Train Anima character and style LoRA models via CLI"
 readme = "README.md"
 license = "MIT"
 dependencies = [
