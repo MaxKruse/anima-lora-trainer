@@ -225,6 +225,7 @@ def calculate_repeats(
 def validate_dataset(
     dataset_dir: str,
     batch_size: int = 4,
+    training_type: str = "character",
 ) -> tuple[bool, list[str]]:
     """Validate a training dataset.
 
@@ -347,7 +348,7 @@ def validate_dataset(
         warnings.append(msg)
 
     # Write validation marker
-    auto_max_steps = calculate_max_steps(batch_size)
+    auto_max_steps = calculate_max_steps(batch_size, training_type)
     params: dict[str, Any] = {"max_steps": auto_max_steps, "batch_size": batch_size}
     marker_path = write_validation_marker(
         dataset_dir, subsets, params, warnings

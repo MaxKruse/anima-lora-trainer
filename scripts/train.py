@@ -730,6 +730,7 @@ def main() -> None:
         valid, warnings = validate_dataset(
             dataset,
             batch_size=_first_bs,
+            training_type=args.type,
         )
         if not valid:
             for w in warnings:
