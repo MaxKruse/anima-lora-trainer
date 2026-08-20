@@ -7,6 +7,7 @@ Train Anima character and style LoRA models via a lightweight CLI wrapper around
 - **Python 3.10+** with [uv](https://docs.astral.sh/uv/)
 - **NVIDIA GPU** (RTX 30-series or newer, CUDA-enabled)
 - **Base model files** (see [Model Setup](#model-setup) below)
+- **sd.cpp** (`sd-server` binary) - only needed for evaluation (`--evaluate`, `lora-evaluate`)
 
 ## Installation
 
@@ -163,6 +164,11 @@ uv run python scripts/train.py --type character --dataset datasets/emiru/ --vali
 
 Checks folder structure (`img/` and `out/`), image counts, caption coverage, and per-folder limits. Warnings are non-blocking - only hard errors (missing directory, no images, no captions) prevent training.
 
+Side effects of `--validate`:
+- Non-JPG images (`png`, `webp`, `bmp`, `tiff`, `jfif`) are converted to JPG in place; matching `.txt` captions are renamed to follow.
+- Creates `out/` if missing.
+- Writes `.validation.json`, which is bound to the dataset's absolute path - re-run `--validate` after moving or renaming a dataset.
+
 ## Training Types
 
 ### Character Training (`--type character`)
@@ -242,7 +248,7 @@ echo > jobs/<lora-name>.cancel
 | `--keep-tokens` | 1 | Keep first N tokens from caption shuffle |
 | `--no-gradient-checkpointing` | off | Disable gradient checkpointing |
 | `--no-cache-latents` | off | Disable latent caching |
-| `--cache-text-encoder` | off | Enable text encoder caching |
+| `--cache-text-encoder` | off | Enable text encoder caching (also freezes the text encoder and disables caption shuffle + dropout) |
 | `--rebalance-buckets` | on | Detect dominant bucket skew and add random-crop augmented samples |
 | `--no-rebalance-buckets` | off | Disable bucket rebalancing |
 | `--bucket-dominance-threshold` | 0.20 | Dominant bucket share that triggers rebalance |
@@ -255,6 +261,22 @@ echo > jobs/<lora-name>.cancel
 |------|-------------|
 | `--evaluate` | Run sd.cpp inference after training |
 | `--eval-config` | Path to eval config JSON |
+
+Evaluation runs by starting `sd-server` itself (binary path from the eval config) and stopping it when done. It generates images at fixed resolutions (832x1216, 1024x1024, 1280x768) with a 1.5x hires fix for every LoRA found in the output directory. `eval.config.json` is created automatically with defaults if missing - see `eval.config.example.json`.
+
+`lora-evaluate` (standalone registered CLI command) flags:
+
+| Flag | Description |
+|------|-------------|
+| `--dataset`, `-d` | Dataset `img/` directory (required, used to pick a caption) |
+| `--output`, `-o` | Training output directory to scan for LoRAs (required) |
+| `--caption`, `-c` | Caption for all images (default: random pick from dataset) |
+| `--seed` | Inference seed (default: from config or 42) |
+| `--eval-config` | Path to eval config JSON |
+| `--sd-server-path` | Path to `sd-server` binary (default: from config) |
+| `--server-url` | sd-server URL (default: from config or `http://127.0.0.1:1234`) |
+| `--dry-run` | List discovered LoRAs without generating images |
+| `--verbose`, `-v` | Enable debug logging |
 
 ## Default Parameters
 
@@ -329,10 +351,11 @@ datasets/emiru/
     .work/
       dataset.toml              ← generated dataset config
       job_manifest.json         ← progress/status
+      .tb_logs/                 ← TensorBoard events (chart metrics source)
       Emiru-Anima-step00000300.safetensors   ← 50% checkpoint
       Emiru-Anima-step00000450.safetensors   ← 75% checkpoint
       Emiru-Anima.safetensors   ← final model (in work dir)
-      Emiru-Anima-state/        ← accelerator state (for resume)
+      Emiru-Anima-step00000300-state/  ← accelerator state (for resume)
       training-data.zip         ← backup of training data
     .validation.json            ← validation marker
     Emiru-Anima.safetensors     ← copied final model
@@ -346,17 +369,22 @@ The `training_config.json` contains the exact CLI command (`cli_command` field),
 
 ```
 scripts/
-  train.py                  ← CLI entry point + training runner
+  train.py                  ← CLI entry point + training runner (lora-train)
   cli_args.py               ← argument parsing and param conversion
   constants.py              ← defaults, model paths, validation limits
   validation.py             ← dataset validation and marker management
   bucket_rebalance.py       ← bucket skew detection and crop augmentation
   dataset_toml.py           ← kohya-ss dataset config generation
   zip_training_data.py      ← training data zip backups
-  infer_batch.py            ← batch inference on existing LoRAs
+  training_chart.py         ← TensorBoard metrics parsing, ASCII + PNG charts
+  swap_metadata.py          ← clean ss_tag_frequency metadata from .tags files
+  evaluation.py             ← sd.cpp inference engine (sd-server lifecycle + HTTP)
+  evaluate.py               ← standalone evaluation runner (lora-evaluate)
+  debug_sd_server.py        ← sd-server capability/payload debugging helper
+  infer_batch.py            ← batch inference on existing LoRAs (needs sd-cli)
   prompt_generator.py       ← generate test prompts from tags
   tag_extractor.py          ← extract tags from .txt captions
-  model_verify.py           ← verify/download model files
+  model_verify.py           ← verify .safetensors headers
   setup_env.py              ← environment setup helper
   list_loras.py             ← print LoRA tags for prompt use
 sd-scripts/                 ← kohya-ss/sd-scripts (training engine)
