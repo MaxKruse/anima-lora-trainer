@@ -718,7 +718,7 @@ def main() -> None:
     # Validate mode
     if args.validate:
         dataset = ensure_dataset(args)
-        _first_bs = int(str(args.batch_size).split(",")[0])
+        _first_bs = int(args.batch_size)
         valid, warnings = validate_dataset(
             dataset,
             batch_size=_first_bs,
