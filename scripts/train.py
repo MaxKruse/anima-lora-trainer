@@ -12,7 +12,6 @@ Usage:
 import json
 import logging
 import os
-import random
 import sys
 import time
 import traceback
@@ -86,13 +85,6 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
 
 
 # ── Utility functions ────────────────────────────────────────────────────
-def generate_job_id() -> str:
-    """Generate a unique job ID: timestamp + random suffix."""
-    ts = int(time.time() * 1000)
-    suffix = "".join(random.choices("abcdefghijklmnopqrstuvwxyz0123456789", k=6))
-    return f"job-{ts}-{suffix}"
-
-
 def build_output_dir(dataset_dir: str, output_base: str | None) -> Path:
     """Build the output directory path.
 
