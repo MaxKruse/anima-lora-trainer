@@ -11,12 +11,12 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
 - **Core modules**:
   - `scripts/cli_args.py` — argument parser, param parsing
   - `scripts/constants.py` — character/style defaults, model paths, validation limits
-  - `scripts/validation.py` — dataset validation (folder structure, image counts, captions)
+  - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place)
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
   - `scripts/zip_training_data.py` — archives training images into a backup zip
   - `scripts/training_chart.py` — per-step metrics collector, ASCII terminal chart, PNG chart generation
-- **Utility scripts**: `infer_batch.py`, `list_loras.py`, `model_verify.py`, `prompt_generator.py`, `tag_extractor.py`, `rename_output_dirs.py`, `setup_env.py`
+- **Utility scripts**: `infer_batch.py`, `list_loras.py`, `model_verify.py`, `prompt_generator.py`, `tag_extractor.py`, `setup_env.py`
 
 ## Dataset Structure
 
@@ -84,4 +84,4 @@ datasets/emiru/img/
   image001.txt    ← comma-separated tags
 ```
 
-Recommended: 12-20 images. `--validate` flag checks this.
+Recommended: 12-20 images. `--validate` warns below 10 or above 25 images per folder (15 per outfit folder).
