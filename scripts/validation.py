@@ -21,6 +21,10 @@ from scripts.constants import (
     MIN_IMAGES_PER_OUTFIT,
     VALIDATION_MARKER,
 )
+from scripts.coverage_model import (
+    min_steps_for_coverage,
+    pair_coverage_probability,
+)
 from scripts.dataset_toml import discover_subsets
 from scripts.swap_metadata import check_tags_coverage
 
@@ -207,19 +211,41 @@ def calculate_max_steps(batch_size: int = 4, training_type: str = "character") -
 def calculate_repeats(
     num_images: int,
     batch_size: int = 4,
-    target_steps_per_epoch: int = 12,
+    max_steps: int = 600,
 ) -> int:
-    """Calculate num_repeats so that (num_images * repeats) / batch_size falls in 10-15 range.
+    """Calculate num_repeats for a single-epoch plan covering the full budget.
 
-    The target is ~12 steps per epoch (midpoint of 10-15).
+    repeats = ceil(max_steps * batch_size / num_images)
 
-    Derivation:
-      steps_per_epoch = (num_images * num_repeats) / batch_size
-      num_repeats = (target_steps_per_epoch * batch_size) / num_images
+    A single epoch minimizes per-epoch reshuffle overhead, and total
+    exposure (max_steps * batch_size / num_images) - not the epoch
+    split - is what drives pair coverage (see coverage_model.py).
     """
-    if num_images <= 0 or batch_size <= 0:
+    if num_images <= 0 or batch_size <= 0 or max_steps <= 0:
         return 1
-    return max(1, math.ceil((target_steps_per_epoch * batch_size) / num_images))
+    return max(1, math.ceil(max_steps * batch_size / num_images))
+
+
+def _print_coverage_plan(total_images: int, batch_size: int, max_steps: int) -> None:
+    """Print the single-epoch coverage plan for a dataset size."""
+    repeats = calculate_repeats(total_images, batch_size, max_steps)
+    steps_per_epoch = math.ceil(total_images * repeats / batch_size)
+    s = pair_coverage_probability(total_images, batch_size, repeats, max_steps)
+    print(f"\n  Coverage plan (single epoch, batch size {batch_size}):")
+    print(f"    repeats={repeats}, steps/epoch={steps_per_epoch} (budget {max_steps}), epochs=1")
+    if s is None:
+        print("    pair coverage: n/a (needs batch size >= 2 and at least 2 images)")
+        return
+    if s >= 1.0 - 1e-12:
+        print("    per-pair meet probability: 100.0% (complete)")
+        expected = float(total_images - 1)
+    else:
+        print(f"    per-pair meet probability: {s * 100:.1f}%")
+        expected = (total_images - 1) * s
+    print(f"    expected partners seen: {expected:.1f} / {total_images - 1}")
+    m_star = min_steps_for_coverage(total_images, batch_size)
+    if m_star is not None:
+        print(f"    min steps for 95% partners at 95% confidence: {m_star}")
 
 
 def validate_dataset(
@@ -313,6 +339,9 @@ def validate_dataset(
         is_base = False
 
     print(f"  Total: {total_images} images, {total_captions} captions")
+    _print_coverage_plan(
+        total_images, batch_size, calculate_max_steps(batch_size, training_type)
+    )
 
     # ── Check for .tags files (clean metadata swap) ─────────────────────
     tags_covered, tags_count, img_count = check_tags_coverage(str(img_dir))
