@@ -241,7 +241,7 @@ echo > jobs/<lora-name>.cancel
 | `--optimizer` | AdamW8Bit | Optimizer type |
 | `--scheduler`, `-s` | cosine | LR scheduler |
 | `--resolution` | 1024 | Image resolution (768-1024) |
-| `--repeats`, `-r` | auto | Override num_repeats (auto from image count) |
+| `--repeats`, `-r` | auto | Override num_repeats (auto: single epoch covering the full step budget) |
 | `--mixed-precision` | bf16 | fp16 / bf16 / no |
 | `--timestep-sampling` | sigmoid | sigma / uniform / sigmoid / shift / flux_shift |
 | `--caption-dropout` | 0.1 | Caption tag dropout rate (0.0-1.0) |
@@ -333,7 +333,13 @@ Override with `--max-steps` to set a fixed value.
 
 ### Repeats Calculation
 
-The `num_repeats` value is auto-calculated so that `(num_images x repeats) / batch_size` falls in the 10-15 range (target ~12 steps per epoch). This ensures no single epoch dominates the training statistically - variety is king. Override with `--repeats`.
+`num_repeats` is auto-calculated so the full step budget is covered in a single epoch:
+
+    repeats = ceil(max_steps x batch_size / num_images)
+
+The many-small-batches property comes from the step budget itself (max_steps batches of batch_size images), while a single epoch minimizes per-epoch reshuffle overhead. What matters for quality is pair coverage: every image should be batched with most of the other images at least once. At the default budgets this is complete - e.g. 12 images, bs=4, 600 steps gives repeats=200 and each image meets all 11 others with probability ~1.0.
+
+The pair-coverage model (`scripts/coverage_model.py`) computes the exact per-pair meet probability for any (repeats, budget) plan, and the minimum step budget for 95% partner coverage at 95% confidence. The plan and its statistics are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 
 ### Output Overwrite Protection
 
@@ -373,6 +379,7 @@ scripts/
   cli_args.py               ← argument parsing and param conversion
   constants.py              ← defaults, model paths, validation limits
   validation.py             ← dataset validation and marker management
+  coverage_model.py       ← pair-coverage model (batch-composition statistics)
   bucket_rebalance.py       ← bucket skew detection and crop augmentation
   dataset_toml.py           ← kohya-ss dataset config generation
   zip_training_data.py      ← training data zip backups
@@ -401,7 +408,7 @@ tests/                      ← test suite
 - `--rebalance-buckets` (on by default) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
 - Checkpoints saved at 50% and 75% of training (final model always saved)
 - Auto max_steps: character (bs4=600, bs3=800, bs2=1000, bs1=1600), style (2x: bs4=1200, bs3=1600, bs2=2000, bs1=3200)
-- Auto repeats: `(num_images x repeats) / batch_size` targets ~12 steps per epoch (10-15 range)
+- Auto repeats: single epoch, `repeats = ceil(max_steps x batch_size / num_images)`; pair-coverage stats (per-pair meet probability, expected partners seen, min steps for 95% coverage) reported by `--validate`, at training start, and in `training_config.json`
 - Auto-resume: incomplete runs are detected via `job_manifest.json` status and accelerator state dirs
 - Progress is tracked via `job_manifest.json`
 - `training_config.json` artifact written after successful training for reproducibility
