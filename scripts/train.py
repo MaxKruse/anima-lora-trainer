@@ -11,6 +11,7 @@ Usage:
 
 import json
 import logging
+import math
 import os
 import sys
 import time
@@ -47,6 +48,10 @@ from scripts.constants import (
 from scripts.dataset_toml import (
     discover_subsets,
     generate_dataset_toml,
+)
+from scripts.coverage_model import (
+    min_steps_for_coverage,
+    pair_coverage_probability,
 )
 from scripts.validation import (
     calculate_max_steps,
@@ -119,11 +124,56 @@ def _build_cli_command() -> str:
     return " ".join(_quote(arg) for arg in sys.argv)
 
 
+def _log_coverage_plan(
+    total_images: int,
+    batch_size: int,
+    repeats: int,
+    max_steps: int,
+    auto: bool,
+) -> None:
+    """Log pair-coverage stats for the planned (repeats, budget)."""
+    s = pair_coverage_probability(total_images, batch_size, repeats, max_steps)
+    steps_per_epoch = math.ceil(total_images * repeats / batch_size)
+    source = "auto" if auto else "manual"
+    epochs = max(1, math.ceil(max_steps / steps_per_epoch)) if steps_per_epoch else 1
+    logger.info(
+        "Coverage plan (%s repeats=%d): %d steps/epoch, %d epoch(s) over %d steps",
+        source, repeats, steps_per_epoch, epochs, max_steps,
+    )
+    if s is None:
+        logger.info("  pair coverage: n/a (needs batch size >= 2 and at least 2 images)")
+        return
+    if s >= 1.0 - 1e-12:
+        logger.info("  per-pair meet probability: 100.0%% (complete)")
+        expected = float(total_images - 1)
+    else:
+        logger.info("  per-pair meet probability: %.1f%%", s * 100)
+        expected = (total_images - 1) * s
+    logger.info("  expected partners seen: %.1f / %d", expected, total_images - 1)
+    m_star = min_steps_for_coverage(total_images, batch_size)
+    if m_star is not None:
+        logger.info("  min steps for 95%% partners at 95%% confidence: %d", m_star)
+
+
 def _build_config_from_params(params: dict[str, Any], training_type: str) -> dict[str, Any]:
     """Build the training config dict from effective params."""
     batch_size = params.get("batch_size", 4)
     auto_max = calculate_max_steps(batch_size, training_type)
     effective_steps = params.get("max_steps") or auto_max
+    total_images = params.get("total_images")
+    repeats = params.get("repeats")
+    if total_images and repeats is None:
+        repeats = calculate_repeats(total_images, batch_size, effective_steps)
+    s = (
+        pair_coverage_probability(total_images, batch_size, repeats, effective_steps)
+        if total_images and repeats
+        else None
+    )
+    m_star = (
+        min_steps_for_coverage(total_images, batch_size)
+        if total_images and s is not None
+        else None
+    )
 
     return {
         "training_type": training_type,
@@ -143,7 +193,13 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
         "cache_text_encoder": params.get("cache_text_encoder", False),
         "caption_tag_dropout_rate": params.get("caption_tag_dropout_rate"),
         "keep_tokens": params.get("keep_tokens"),
-        "repeats": params.get("repeats"),
+        "repeats": repeats,
+        "repeats_auto": params.get("repeats_auto", False),
+        "coverage_pair_meet_probability": s,
+        "coverage_expected_partners_seen": (
+            (total_images - 1) * s if s is not None else None
+        ),
+        "coverage_min_steps_for_95pct": m_star,
         "rebalance_buckets": params.get("rebalance_buckets", True),
         "bucket_dominance_threshold": params.get("bucket_dominance_threshold"),
         "bucket_rebalance_max_aug": params.get("bucket_rebalance_max_aug"),
@@ -448,7 +504,18 @@ def run_single_training(
         params["max_steps"] = auto_max
 
     manual_repeats = params.get("repeats")
-    base_repeats = manual_repeats if manual_repeats is not None else calculate_repeats(total_images, batch_size)
+    base_repeats = (
+        manual_repeats
+        if manual_repeats is not None
+        else calculate_repeats(total_images, batch_size, params["max_steps"])
+    )
+    params["total_images"] = total_images
+    params["repeats"] = base_repeats
+    params["repeats_auto"] = manual_repeats is None
+    _log_coverage_plan(
+        total_images, batch_size, base_repeats, params["max_steps"],
+        params["repeats_auto"],
+    )
 
     subset_configs: list[dict[str, Any]] = [
         {"image_dir": s["image_dir"], "num_repeats": base_repeats} for s in subsets

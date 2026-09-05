@@ -128,7 +128,7 @@ Examples:
         "--repeats", "-r",
         type=int,
         default=None,
-        help="Override num_repeats (auto-calculated from image count if omitted)",
+        help="Override num_repeats (auto: single epoch, repeats = ceil(max_steps*batch_size/num_images))",
     )
     parser.add_argument(
         "--no-gradient-checkpointing",

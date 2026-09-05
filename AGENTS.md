@@ -12,6 +12,7 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/cli_args.py` — argument parser, param parsing
   - `scripts/constants.py` — character/style defaults, model paths, validation limits
   - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place)
+  - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
   - `scripts/zip_training_data.py` — archives training images into a backup zip
@@ -61,7 +62,7 @@ Same as character, with:
 | learning_rate | 0.0001 |
 | max_steps | 1200 (auto from batch_size: bs=4→1200, bs=3→1600, bs=2→2000, bs=1→3200) |
 
-**Auto repeats**: calculated so `(num_images × repeats) / batch_size` falls in the 10-15 range (target ~12 steps per epoch). Override with `--repeats`.
+**Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`. A single epoch minimizes reshuffle overhead; pair coverage (each image batched with most others at least once) is driven by total exposure `max_steps × batch_size / num_images`, not the epoch split - at default budgets coverage is complete. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 
 **Checkpoints**: saved at 50% and 75% of training (final model always saved).
 
