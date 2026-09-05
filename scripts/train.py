@@ -186,6 +186,7 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
         "optimizer": params.get("optimizer"),
         "scheduler": params.get("scheduler"),
         "resolution": params.get("resolution"),
+        "compile": params.get("compile", False),
         "mixed_precision": params.get("mixed_precision"),
         "timestep_sampling": params.get("timestep_sampling"),
         "gradient_checkpointing": params.get("gradient_checkpointing", True),
@@ -437,6 +438,14 @@ def _build_kohya_args(params: dict[str, Any], kohya_parser: Any, tb_logs_dir: Pa
     args.timestep_sampling = p["timestep_sampling"]
     args.discrete_flow_shift = 1.0
     args.mixed_precision = p["mixed_precision"]
+    # Opt-in per-block torch.compile (triton-windows), with the doc-recommended
+    # perf switches from anima_torch_compile.md section 7. Gated so the default
+    # path stays VRAM-lean: compile adds graph memory and per-bucket recompiles.
+    args.compile = p.get("compile", False)
+    if args.compile:
+        args.compile_cache_size_limit = 32
+        args.cuda_allow_tf32 = True
+        args.cuda_cudnn_benchmark = True
     args.max_train_steps = p["max_steps"]
     args.save_every_n_steps = _compute_save_interval(p["max_steps"])
     args.save_state = False

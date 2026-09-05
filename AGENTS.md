@@ -51,6 +51,7 @@ For single-character LoRAs. Compact rank, aggressive LR for fast convergence.
 | caption_tag_dropout_rate | 0.1 |
 | keep_tokens | 1 |
 | rebalance_buckets | True |
+| compile | False (opt-in `--compile`; per-block torch.compile via triton-windows) |
 
 ### Style (`--type style`)
 

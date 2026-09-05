@@ -23,6 +23,7 @@ CHARACTER_DEFAULTS = {
     "caption_tag_dropout_rate": 0.1,
     "keep_tokens": 1,
     "rebalance_buckets": True,
+    "compile": False,
 }
 
 # ── Style training defaults ─────────────────────────────────────────────
@@ -47,6 +48,7 @@ SHARED_DEFAULTS = {
     "caption_tag_dropout_rate": 0.1,
     "keep_tokens": 1,
     "rebalance_buckets": True,
+    "compile": False,
 }
 
 # ── Validation limits ────────────────────────────────────────────────────

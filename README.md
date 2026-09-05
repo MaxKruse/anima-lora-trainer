@@ -251,6 +251,7 @@ echo > jobs/<lora-name>.cancel
 | `--cache-text-encoder` | off | Enable text encoder caching (also freezes the text encoder and disables caption shuffle + dropout) |
 | `--rebalance-buckets` | on | Detect dominant bucket skew and add random-crop augmented samples |
 | `--no-rebalance-buckets` | off | Disable bucket rebalancing |
+| `--compile` | off | Opt-in per-block torch.compile (triton-windows); adds VRAM + per-bucket recompile overhead |
 | `--bucket-dominance-threshold` | 0.20 | Dominant bucket share that triggers rebalance |
 | `--bucket-rebalance-max-aug` | 64 | Max augmented crops for rebalance |
 | `--bucket-rebalance-seed` | 42 | RNG seed for rebalance crop generation |

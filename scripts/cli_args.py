@@ -199,6 +199,12 @@ Examples:
         default=42,
         help="Random seed for bucket rebalance crop selection [default: 42]",
     )
+    parser.add_argument(
+        "--compile",
+        action="store_true",
+        default=SHARED_DEFAULTS["compile"],
+        help="Per-block torch.compile for the DiT (requires triton-windows); adds VRAM + per-bucket recompile overhead [default: off]",
+    )
 
     # Evaluation
     parser.add_argument(
@@ -249,6 +255,7 @@ def parse_params(
         "bucket_dominance_threshold": args.bucket_dominance_threshold,
         "bucket_rebalance_max_aug": args.bucket_rebalance_max_aug,
         "bucket_rebalance_seed": args.bucket_rebalance_seed,
+        "compile": args.compile,
     }
 
 
