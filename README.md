@@ -240,7 +240,7 @@ echo > jobs/<lora-name>.cancel
 | `--max-steps`, `--ss` | auto | Max training steps (auto from batch_size and type) |
 | `--optimizer` | AdamW8Bit | Optimizer type |
 | `--scheduler`, `-s` | cosine | LR scheduler |
-| `--resolution` | 1024 | Image resolution (768-1024) |
+| `--resolution` | 768 | Image resolution (768-1024) |
 | `--repeats`, `-r` | auto | Override num_repeats (auto: single epoch covering the full step budget) |
 | `--mixed-precision` | bf16 | fp16 / bf16 / no |
 | `--timestep-sampling` | sigmoid | sigma / uniform / sigmoid / shift / flux_shift |

@@ -14,7 +14,7 @@ CHARACTER_DEFAULTS = {
     "max_steps": 600,          # auto-scaled from batch_size
     "optimizer": "AdamW8Bit",
     "scheduler": "cosine",
-    "resolution": 1024,
+    "resolution": 768,
     "mixed_precision": "bf16",
     "timestep_sampling": "sigmoid",
     "gradient_checkpointing": True,
@@ -38,7 +38,7 @@ STYLE_DEFAULTS = {
 SHARED_DEFAULTS = {
     "optimizer": "AdamW8Bit",
     "scheduler": "cosine",
-    "resolution": 1024,
+    "resolution": 768,
     "mixed_precision": "bf16",
     "timestep_sampling": "sigmoid",
     "gradient_checkpointing": True,

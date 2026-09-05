@@ -32,7 +32,7 @@ class TestGenerateDatasetToml:
         # Check datasets section
         assert "datasets" in data
         dataset = data["datasets"][0]
-        assert dataset["resolution"] == 1024
+        assert dataset["resolution"] == 768
         assert dataset["batch_size"] == 4
 
         # Check subsets

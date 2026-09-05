@@ -73,7 +73,7 @@ def generate_dataset_toml(
     batch_size: int = 4,
     num_repeats: int = 1,
     output_path: str = "dataset.toml",
-    resolution: int = 1024,
+    resolution: int = 768,
     cache_text_encoder_outputs: bool = False,
     caption_tag_dropout_rate: float = 0.1,
     keep_tokens: int = 1,
@@ -91,7 +91,7 @@ def generate_dataset_toml(
         batch_size: Training batch size.
         num_repeats: How many times each image is repeated per epoch.
         output_path: Path to write the TOML file.
-        resolution: Image resolution (default: 1024).
+        resolution: Image resolution (default: 768).
         cache_text_encoder_outputs: If True, disable shuffle_caption,
             token_warmup_step, and caption_tag_dropout_rate (required by
             kohya-ss when --cache_text_encoder_outputs is used).

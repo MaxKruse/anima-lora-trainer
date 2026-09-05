@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 # Includes Anima-native portrait (832x1216) from Forge Neo preset.
 EVAL_RESOLUTIONS = [
     (832, 1216),   # Anima native portrait
-    (1024, 1024),  # Square (training resolution)
+    (1024, 1024),  # Square
     (1280, 768),   # Landscape
 ]
 

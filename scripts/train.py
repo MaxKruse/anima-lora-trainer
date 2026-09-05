@@ -530,7 +530,7 @@ def run_single_training(
         dominance_threshold=params.get("bucket_dominance_threshold", 0.20),
         max_augmented_images=params.get("bucket_rebalance_max_aug", 64),
         seed=params.get("bucket_rebalance_seed", 42),
-        resolution=params.get("resolution", 1024),
+        resolution=params.get("resolution", 768),
     )
     if rebalance_subsets is not None:
         logger.info("Bucket rebalance: using %d rebalanced subsets", len(rebalance_subsets))
@@ -549,7 +549,7 @@ def run_single_training(
         epochs=4,
         num_repeats=base_repeats,
         output_path=str(dataset_toml_path),
-        resolution=params.get("resolution", 1024),
+        resolution=params.get("resolution", 768),
         cache_text_encoder_outputs=params.get("cache_text_encoder", False),
         caption_tag_dropout_rate=params.get("caption_tag_dropout_rate", 0.1),
         keep_tokens=params.get("keep_tokens", 1),

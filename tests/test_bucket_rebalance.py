@@ -95,7 +95,7 @@ def test_assign_bucket_resolution_matches_kohya_max_area_behavior():
         (1408, 1968),
     ]
 
-    buckets = [assign_bucket_resolution(w, h) for w, h in sizes]
+    buckets = [assign_bucket_resolution(w, h, resolution=1024) for w, h in sizes]
     assert len(set(buckets)) == 1
     assert buckets[0] == (864, 1200)
 

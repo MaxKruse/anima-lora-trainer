@@ -60,7 +60,7 @@ def _get_kohya_bucket_manager(resolution, min_bucket_reso, max_bucket_reso, reso
 
 def assign_bucket_resolution(
     width: int, height: int,
-    resolution: int = 1024, min_bucket_reso: int = 768,
+    resolution: int = 768, min_bucket_reso: int = 768,
     max_bucket_reso: int = 1024, reso_steps: int = 16,
 ) -> tuple[int, int]:
     """Assign bucket resolution using kohya's select_bucket behavior."""
@@ -121,7 +121,7 @@ def plan_bucket_rebalance(
 
 
 def collect_bucket_members(
-    training_images, resolution=1024, min_bucket_reso=768,
+    training_images, resolution=768, min_bucket_reso=768,
     max_bucket_reso=1024, reso_steps=16,
 ):
     """Collect bucket counts and source members from dataset root + subdirs.
@@ -253,7 +253,7 @@ def _random_crop_to_bucket(image, target_bucket, rng):
 # ── Main rebalance entry point ───────────────────────────────────────────
 def maybe_build_bucket_rebalance_subset(
     training_images, output_dir, num_repeats, enabled,
-    dominance_threshold, max_augmented_images, seed, resolution=1024,
+    dominance_threshold, max_augmented_images, seed, resolution=768,
 ):
     """Redistribute excess images from a dominant bucket.
 
