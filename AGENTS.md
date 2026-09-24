@@ -17,7 +17,7 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
   - `scripts/zip_training_data.py` — archives training images into a backup zip
   - `scripts/training_chart.py` — per-step metrics collector, ASCII terminal chart, PNG chart generation
-- **Utility scripts**: `infer_batch.py`, `list_loras.py`, `model_verify.py`, `prompt_generator.py`, `tag_extractor.py`, `setup_env.py`
+- **Utility scripts**: `dedupe_images.py`, `infer_batch.py`, `list_loras.py`, `model_verify.py`, `prompt_generator.py`, `tag_extractor.py`, `setup_env.py`
 
 ## Dataset Structure
 
@@ -30,6 +30,15 @@ datasets/<name>/
 ```
 
 `--dataset` points to the parent folder (e.g., `datasets/emiru/`).
+
+## Dataset Deduplication
+
+Download batches contain the same picture at multiple resolutions plus re-uploads with added captions or edits. Before training, dedupe the download folder:
+
+    uv run python scripts/dedupe_images.py datasets/<name>/downloads/          # dry run
+    uv run python scripts/dedupe_images.py datasets/<name>/downloads/ --apply  # delete lower-quality copies
+
+Keeps the highest-quality file per group (pixels, then file size, then name). Detection: dHash pre-filter + normalized pixel MAD with per-block limits + unmatched-edge verification (added text/overlays keep a file distinct).
 
 ## Training Types
 

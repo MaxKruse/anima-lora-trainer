@@ -156,6 +156,17 @@ Each subdirectory gets its own `[[datasets.subsets]]` entry in the generated `da
 
 **Recommended:** 12-20 total images (across all folders) spanning different poses, outfits, and aspect ratios.
 
+### Deduplicate Download Batches
+
+Download batches often contain the same picture at multiple resolutions (full PNG plus a downscaled JPEG preview) or re-uploads with added captions or minor edits. Training on all of them double-weights the duplicates, so dedupe the download folder before moving images into `img/`:
+
+```bash
+uv run python scripts/dedupe_images.py datasets/<name>/downloads/           # dry run: groups + space to free
+uv run python scripts/dedupe_images.py datasets/<name>/downloads/ --apply    # delete lower-quality copies
+```
+
+Each duplicate group keeps the highest-quality file (most pixels, then largest file size). Detection is three-stage: a resolution-robust dHash pre-filter, normalized pixel-difference (MAD) checks with per-block limits, and an unmatched-edge check that keeps re-uploads with added text or overlays distinct from the originals.
+
 ### Validate Before Training (Mandatory)
 
 ```bash
@@ -395,6 +406,7 @@ scripts/
   model_verify.py           ← verify .safetensors headers
   setup_env.py              ← environment setup helper
   list_loras.py             ← print LoRA tags for prompt use
+  dedupe_images.py          ← find near-duplicate images, keep highest quality (dry run default, --apply deletes)
 sd-scripts/                 ← kohya-ss/sd-scripts (training engine)
 models/                     ← downloaded base models
 datasets/                   ← training datasets
