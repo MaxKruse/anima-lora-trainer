@@ -395,6 +395,7 @@ scripts/
   model_verify.py           ← verify .safetensors headers
   setup_env.py              ← environment setup helper
   list_loras.py             ← print LoRA tags for prompt use
+  dedupe_images.py          ← find near-duplicate images, keep highest quality (dry run default, --apply deletes)
 sd-scripts/                 ← kohya-ss/sd-scripts (training engine)
 models/                     ← downloaded base models
 datasets/                   ← training datasets
