@@ -141,6 +141,11 @@ Examples:
         help="Disable latent caching",
     )
     parser.add_argument(
+        "--no-qwen-image-vae-2d",
+        action="store_true",
+        help="Use the default 3D Qwen-Image VAE instead of the image-only 2D VAE (slower, more VRAM; 2D is numerically equivalent for images)",
+    )
+    parser.add_argument(
         "--cache-text-encoder",
         action="store_true",
         help="Enable text encoder output caching",
@@ -247,6 +252,7 @@ def parse_params(
         "timestep_sampling": args.timestep_sampling,
         "gradient_checkpointing": not args.no_gradient_checkpointing,
         "cache_latents": not args.no_cache_latents,
+        "qwen_image_vae_2d": not args.no_qwen_image_vae_2d,
         "cache_text_encoder": args.cache_text_encoder,
         "caption_tag_dropout_rate": args.caption_dropout,
         "keep_tokens": args.keep_tokens,

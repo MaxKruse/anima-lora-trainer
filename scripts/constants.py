@@ -20,6 +20,7 @@ CHARACTER_DEFAULTS = {
     "gradient_checkpointing": True,
     "cache_latents": True,
     "cache_text_encoder": False,
+    "qwen_image_vae_2d": True,   # image-only 2D VAE (numerically equivalent, faster, less VRAM)
     "caption_tag_dropout_rate": 0.1,
     "keep_tokens": 1,
     "rebalance_buckets": True,
@@ -45,6 +46,7 @@ SHARED_DEFAULTS = {
     "gradient_checkpointing": True,
     "cache_latents": True,
     "cache_text_encoder": False,
+    "qwen_image_vae_2d": True,
     "caption_tag_dropout_rate": 0.1,
     "keep_tokens": 1,
     "rebalance_buckets": True,

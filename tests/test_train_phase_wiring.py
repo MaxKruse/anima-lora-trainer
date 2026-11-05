@@ -58,6 +58,61 @@ class TestConfigPhases:
         expected = build_training_phases("character", 4, 1000, 0.0002)
         assert config["phases"] == expected
 
+    def test_config_records_vae_2d_flag(self):
+        assert _build_config_from_params(self._params(), "character")["qwen_image_vae_2d"] is True
+        p = self._params()
+        p["qwen_image_vae_2d"] = False
+        assert _build_config_from_params(p, "character")["qwen_image_vae_2d"] is False
+
+
+class TestKohyaArgsVae:
+    """VAE selection in _build_kohya_args: image-only 2D VAE by default."""
+
+    @staticmethod
+    def _build(params, tmp_path):
+        from argparse import Namespace
+
+        from scripts.train import _build_kohya_args
+
+        class _Parser:
+            def parse_args(self, argv=None):
+                return Namespace()
+
+        phase = {"steps": 100, "learning_rate": 0.0001, "init_from_previous": False}
+        return _build_kohya_args(
+            params, phase, "Name", [], _Parser(), tmp_path / "tb", None, None
+        )
+
+    @staticmethod
+    def _params(**overrides):
+        p = {
+            "dataset_config": "ds.toml",
+            "output_dir": "out",
+            "network_dim": 8,
+            "network_alpha": 1,
+            "batch_size": 4,
+            "optimizer": "AdamW8Bit",
+            "scheduler": "cosine",
+            "timestep_sampling": "sigmoid",
+            "mixed_precision": "bf16",
+        }
+        p.update(overrides)
+        return p
+
+    def test_2d_vae_is_default(self, tmp_path):
+        args = self._build(self._params(), tmp_path)
+        assert args.qwen_image_vae_2d is True
+        # 3D VAE tuning must not be applied to the 2D VAE: spatial chunking
+        # has little effect on its peak memory and cache disabling is a no-op.
+        assert getattr(args, "vae_chunk_size", None) is None
+        assert getattr(args, "vae_disable_cache", None) is None
+
+    def test_3d_vae_on_opt_out(self, tmp_path):
+        args = self._build(self._params(qwen_image_vae_2d=False), tmp_path)
+        assert args.qwen_image_vae_2d is False
+        assert args.vae_chunk_size == 64
+        assert args.vae_disable_cache is True
+
 
 class TestCheckpointBookkeeping:
     """Phase-local step files are cleaned and renumbered to overall steps."""

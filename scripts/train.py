@@ -197,6 +197,7 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
         "timestep_sampling": params.get("timestep_sampling"),
         "gradient_checkpointing": params.get("gradient_checkpointing", True),
         "cache_latents": params.get("cache_latents", True),
+        "qwen_image_vae_2d": params.get("qwen_image_vae_2d", True),
         "cache_text_encoder": params.get("cache_text_encoder", False),
         "caption_tag_dropout_rate": params.get("caption_tag_dropout_rate"),
         "keep_tokens": params.get("keep_tokens"),
@@ -424,8 +425,14 @@ def _build_kohya_args(
     args.cache_latents = p.get("cache_latents", True)
     args.cache_text_encoder_outputs = p.get("cache_text_encoder", False)
     args.network_train_unet_only = p.get("cache_text_encoder", False)
-    args.vae_chunk_size = 64
-    args.vae_disable_cache = True
+    # Image-only 2D Qwen-Image VAE (sd-scripts #2382): numerically equivalent
+    # to the 3D VAE for single-image inputs, ~2x faster encode and ~1/3 peak
+    # VRAM. Opt out with --no-qwen-image-vae-2d.
+    args.qwen_image_vae_2d = p.get("qwen_image_vae_2d", True)
+    if not args.qwen_image_vae_2d:
+        # 3D VAE memory tuning; a no-op on the 2D VAE (no temporal cache).
+        args.vae_chunk_size = 64
+        args.vae_disable_cache = True
     tb_logs_dir.mkdir(parents=True, exist_ok=True)
     args.logging_dir = str(tb_logs_dir)
     args.log_with = "tensorboard"
