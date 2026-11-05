@@ -190,7 +190,7 @@ For single-character LoRAs. Uses compact rank and aggressive learning rate for f
 uv run python scripts/train.py --type character --dataset datasets/emiru/ --name Emiru-Anima
 ```
 
-**Defaults:** dim=8, alpha=1, lr=0.0002, steps=600 (bs=4)
+**Defaults:** dim=8, alpha=1, lr=0.0002, steps=1000 total (bs=4), two phases: 400 @ lr, then 600 @ lr/5
 
 ### Style Training (`--type style`)
 
@@ -248,7 +248,7 @@ echo > jobs/<lora-name>.cancel
 | `--alpha`, `-a` | 1 | LoRA alpha (effective scale = alpha/dim) |
 | `--learning-rate`, `--lr` | 0.0002 (char) / 0.0001 (style) | Learning rate |
 | `--batch-size`, `--bs` | 4 | Training batch size |
-| `--max-steps`, `--ss` | auto | Max training steps (auto from batch_size and type) |
+| `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; character splits 40/60 into phases) |
 | `--optimizer` | AdamW8Bit | Optimizer type |
 | `--scheduler`, `-s` | cosine | LR scheduler |
 | `--resolution` | 768 | Image resolution (768-1024) |
@@ -298,9 +298,9 @@ Evaluation runs by starting `sd-server` itself (binary path from the eval config
 |-----------|-------|-----|
 | `network_dim` | 8 | Compact rank - enough for character identity without overfitting |
 | `network_alpha` | 1 | Effective scale 0.125 - lets you prompt detail in/out |
-| `learning_rate` | 0.0002 | Aggressive but stable with cosine decay |
+| `learning_rate` | 0.0002 | Aggressive but stable with cosine decay; the phase 2 detail pass runs at 1/5 of this LR |
 | `batch_size` | 4 | Balanced gradient signal vs VRAM (~17GB), sweet spot for default params |
-| `max_steps` | 600 (bs=4) | Auto-scaled from batch_size (see below) |
+| `max_steps` | 1000 total (bs=4) | Two phases: 40% at full LR (identity) + 60% at LR/5 (shading/detail), auto-scaled from batch_size (see below) |
 | `optimizer` | AdamW8Bit | Memory-efficient, no convergence sacrifice |
 | `scheduler` | cosine | Smooth decay from peak LR to near-zero |
 | `mixed_precision` | bf16 | Required for Anima/Qwen3 |
@@ -317,22 +317,22 @@ Same as character, with these differences:
 |-----------|-------|-----|
 | `network_dim` | 16 | Higher rank for broader style capture |
 | `learning_rate` | 0.0001 | Half of character - slower, more stable for style |
-| `max_steps` | 1200 (bs=4) | Double character steps - style needs more training |
+| `max_steps` | 1200 (bs=4) | Single phase (no LR split) - style trains in one run |
 
 ### Auto max_steps by Batch Size
 
-The max_steps value auto-adjusts based on batch_size and training type so the total "theoretical" training stays stable across configurations. Scaling is slightly less than linear:
+The total step budget auto-adjusts with batch_size and training type so the total data seen (`steps x batch_size`) stays around 4000 samples across configurations.
 
-**Character:**
+**Character (two phases: 40% at full LR, 60% at LR/5):**
 
-| Batch Size | Auto max_steps |
-|------------|----------------|
-| 4 (default) | 600 |
-| 3 | 800 |
-| 2 | 1000 |
-| 1 | 1600 |
+| Batch Size | Auto max_steps total | Phase split |
+|------------|----------------------|-------------|
+| 4 (default) | 1000 | 400 + 600 |
+| 3 | 1350 | 540 + 810 |
+| 2 | 2000 | 800 + 1200 |
+| 1 | 4000 | 1600 + 2400 |
 
-**Style (2x character):**
+**Style (single phase):**
 
 | Batch Size | Auto max_steps |
 |------------|----------------|
@@ -341,7 +341,7 @@ The max_steps value auto-adjusts based on batch_size and training type so the to
 | 2 | 2000 |
 | 1 | 3200 |
 
-Override with `--max-steps` to set a fixed value.
+Override with `--max-steps` to set a fixed total (character splits it 40/60). `--lr` sets the phase 1 starting LR; the phase 2 detail pass always runs at 1/5 of it.
 
 ### Repeats Calculation
 
@@ -349,7 +349,7 @@ Override with `--max-steps` to set a fixed value.
 
     repeats = ceil(max_steps x batch_size / num_images)
 
-The many-small-batches property comes from the step budget itself (max_steps batches of batch_size images), while a single epoch minimizes per-epoch reshuffle overhead. What matters for quality is pair coverage: every image should be batched with most of the other images at least once. At the default budgets this is complete - e.g. 12 images, bs=4, 600 steps gives repeats=200 and each image meets all 11 others with probability ~1.0.
+The many-small-batches property comes from the step budget itself (max_steps batches of batch_size images), while a single epoch minimizes per-epoch reshuffle overhead. What matters for quality is pair coverage: every image should be batched with most of the other images at least once. At the default budgets this is complete - e.g. 12 images, bs=4, 1000 steps gives repeats=334 and each image meets all 11 others with probability ~1.0.
 
 The pair-coverage model (`scripts/coverage_model.py`) computes the exact per-pair meet probability for any (repeats, budget) plan, and the minimum step budget for 95% partner coverage at 95% confidence. The plan and its statistics are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 
@@ -370,10 +370,11 @@ datasets/emiru/
       dataset.toml              ← generated dataset config
       job_manifest.json         ← progress/status
       .tb_logs/                 ← TensorBoard events (chart metrics source)
-      Emiru-Anima-step00000300.safetensors   ← 50% checkpoint
-      Emiru-Anima-step00000450.safetensors   ← 75% checkpoint
+      Emiru-Anima-step00000400.safetensors   ← phase 1 final (40% of total)
+      Emiru-Anima-step00000500.safetensors   ← 50% checkpoint
+      Emiru-Anima-step00000750.safetensors   ← 75% checkpoint
+      Emiru-Anima-step00001000.safetensors   ← 100% checkpoint (same weights as final)
       Emiru-Anima.safetensors   ← final model (in work dir)
-      Emiru-Anima-step00000300-state/  ← accelerator state (for resume)
       training-data.zip         ← backup of training data
     .validation.json            ← validation marker
     Emiru-Anima.safetensors     ← copied final model
@@ -419,10 +420,11 @@ tests/                      ← test suite
 - A full kohya argument namespace is built from upstream defaults, then wrapper values override
 - `--validate` writes a `.validation.json` marker - training checks for this before starting
 - `--rebalance-buckets` (on by default) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
-- Checkpoints saved at 50% and 75% of training (final model always saved)
-- Auto max_steps: character (bs4=600, bs3=800, bs2=1000, bs1=1600), style (2x: bs4=1200, bs3=1600, bs2=2000, bs1=3200)
+- Character training is two sequential in-process kohya runs: 40% of the budget at the starting LR (lock in identity), then 60% at 1/5 LR trained on top of phase 1's LoRA via `--network_weights` (slow shading/detail pass). Each phase has a fresh optimizer and cosine schedule. Style training stays a single run.
+- Checkpoints saved at 50% and 75% of the total budget (final model always saved); character training also keeps the phase 1 boundary as a checkpoint (step 400 at bs=4)
+- Auto max_steps (total across phases): character (bs4=1000, bs3=1350, bs2=2000, bs1=4000), style (bs4=1200, bs3=1600, bs2=2000, bs1=3200)
 - Auto repeats: single epoch, `repeats = ceil(max_steps x batch_size / num_images)`; pair-coverage stats (per-pair meet probability, expected partners seen, min steps for 95% coverage) reported by `--validate`, at training start, and in `training_config.json`
-- Auto-resume: incomplete runs are detected via `job_manifest.json` status and accelerator state dirs
+- Auto-resume: completed phases are skipped (their model files exist in the work dir) and the in-flight phase restarts; incomplete runs are detected via `job_manifest.json`
 - Progress is tracked via `job_manifest.json`
 - `training_config.json` artifact written after successful training for reproducibility
 - Output overwrite protection: aborts if `{name}.safetensors` already exists at the output path
