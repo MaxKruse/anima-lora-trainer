@@ -60,6 +60,7 @@ For single-character LoRAs. Compact rank, two-phase LR schedule: an aggressive i
 | caption_tag_dropout_rate | 0.1 |
 | keep_tokens | 1 |
 | rebalance_buckets | True |
+| qwen_image_vae_2d | True (image-only 2D VAE; `--no-qwen-image-vae-2d` falls back to the 3D causal VAE) |
 | compile | False (opt-in `--compile`; per-block torch.compile via triton-windows) |
 
 ### Style (`--type style`)
@@ -77,6 +78,8 @@ Same as character, with:
 **Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`, where max_steps is the total budget. A single epoch minimizes reshuffle overhead; pair coverage (each image batched with most others at least once) is driven by total exposure `max_steps × batch_size / num_images`, not the epoch split - at default budgets coverage is complete. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 
 **Checkpoints**: saved at 50% and 75% of the TOTAL budget plus the final model, so character training keeps `{name}-step00000400` (phase 1 boundary, i.e. phase 1's final model), `{name}-step00000500`, `{name}-step00000750` at bs=4. Kohya's native `save_every_n_steps` does the saving (per-phase stride = GCD of the phase length and its kept points, from `compute_save_interval()`). In multi-phase runs every phase (including the last) trains under a `{name}-phaseN` output name so phase-local step files can never collide with overall-numbered checkpoints; after each phase, non-kept saves are deleted (`_cleanup_extra_checkpoints`), step files are renamed to overall step numbers, and the phase's final model is rolled into the sequence (`_rename_checkpoints_to_total` - last phase's final becomes `{name}.safetensors`).
+
+**VAE**: image-only 2D Qwen-Image VAE by default (sd-scripts #2382, `library/qwen_image_autoencoder_kl_2d.py`). The official 3D causal Conv3d weights are converted on load (kernel `weight[:, :, -1]`, temporal `time_conv` dropped - 44.6M vs 126.9M params). For single-image inputs the conversion is numerically exact (verified against the real weights: max latent diff 4.6e-6 in float32; in bf16 the diff is pure conv-kernel rounding, mean 1.9e-5). ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE (with `vae_chunk_size=64` + `vae_disable_cache=True` tuning, which are no-ops on the 2D VAE). The 2D VAE hard-rejects T>1 inputs - fine here, training only ever encodes 4D image batches.
 
 **Resume**: a phase is complete iff its model file exists in the work dir (phase finals: intermediate phases as `{name}-stepNNNNNNNN`, last phase as `{name}.safetensors`). Completed phases are skipped; the in-flight phase restarts from scratch (kohya state dirs are not saved, `save_state=False`). `job_manifest.json` carries `phase`, `phase_count` and overall `current_step`/`total_steps`.
 
