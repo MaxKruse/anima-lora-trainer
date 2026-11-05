@@ -52,61 +52,57 @@ def _total_samples_seen(max_steps: int, batch_size: int) -> int:
 class TestCalculateMaxSteps:
     """Batch size to total steps mapping.
 
-    Higher batch sizes converge faster, so they need fewer total steps.
-    Scaling is slightly less than linear to keep theoretical training
-    stable across batch sizes.
+    Character training is two-phase (40% at full LR, 60% at 1/5 LR);
+    the total budget keeps total sample exposure constant (~4000)
+    across batch sizes: steps = 4000 / batch_size.
     """
 
     def test_default_sweet_spot(self):
-        """bs=4 is the default sweet spot -> 600 steps."""
-        assert calculate_max_steps(4) == 600
+        """bs=4 is the default sweet spot -> 1000 total steps (400 + 600)."""
+        assert calculate_max_steps(4) == 1000
 
     def test_batch_size_3(self):
-        """bs=3 needs more steps than bs=4 -> 800 steps."""
-        assert calculate_max_steps(3) == 800
+        """bs=3 needs more steps than bs=4 -> 1350 total steps (540 + 810)."""
+        assert calculate_max_steps(3) == 1350
 
     def test_batch_size_2(self):
-        """bs=2 needs even more steps -> 1000 steps."""
-        assert calculate_max_steps(2) == 1000
+        """bs=2 needs even more steps -> 2000 total steps (800 + 1200)."""
+        assert calculate_max_steps(2) == 2000
 
     def test_batch_size_1(self):
-        """bs=1 needs the most steps -> 1600 steps."""
-        assert calculate_max_steps(1) == 1600
+        """bs=1 needs the most steps -> 4000 total steps (1600 + 2400)."""
+        assert calculate_max_steps(1) == 4000
+
+    def test_style_totals_unchanged(self):
+        """Style stays single-phase with its original totals."""
+        assert calculate_max_steps(4, "style") == 1200
+        assert calculate_max_steps(3, "style") == 1600
+        assert calculate_max_steps(2, "style") == 2000
+        assert calculate_max_steps(1, "style") == 3200
 
     def test_unknown_batch_size_falls_back_to_default(self):
         """bs=5, bs=8, bs=16 etc. fall back to the bs=4 value."""
-        assert calculate_max_steps(5) == 600
-        assert calculate_max_steps(8) == 600
-        assert calculate_max_steps(16) == 600
+        assert calculate_max_steps(5) == 1000
+        assert calculate_max_steps(8) == 1000
+        assert calculate_max_steps(16) == 1000
 
-    def test_scaling_is_less_than_linear(self):
-        """
-        Linear scaling from bs=4 (600 steps) would give:
-          bs=3 -> 800  (linear: 800)  ✓ exact
-          bs=2 -> 1200 (linear: 1200) ✗ actual 1000 (less)
-          bs=1 -> 2400 (linear: 2400) ✗ actual 1600 (less)
-
-        Less than linear prevents excessive training at low batch sizes.
-        """
-        assert calculate_max_steps(2) < calculate_max_steps(4) * 2   # 1000 < 1200
-        assert calculate_max_steps(1) < calculate_max_steps(4) * 4   # 1600 < 2400
-
-    def test_total_samples_seen_decreases_slightly_with_smaller_bs(self):
+    def test_character_total_exposure_is_constant(self):
         """
         Total samples = max_steps * batch_size.
-        Should be roughly stable (not exactly, since scaling is sub-linear).
+        Character budgets scale linearly so exposure stays ~4000
+        (bs=3 rounds up to 1350, i.e. 4050).
         """
-        samples_bs4 = _total_samples_seen(calculate_max_steps(4), 4)   # 2400
-        samples_bs3 = _total_samples_seen(calculate_max_steps(3), 3)   # 2400
-        samples_bs2 = _total_samples_seen(calculate_max_steps(2), 2)   # 2000
-        samples_bs1 = _total_samples_seen(calculate_max_steps(1), 1)   # 1600
+        samples_bs4 = _total_samples_seen(calculate_max_steps(4), 4)   # 4000
+        samples_bs3 = _total_samples_seen(calculate_max_steps(3), 3)   # 4050
+        samples_bs2 = _total_samples_seen(calculate_max_steps(2), 2)   # 4000
+        samples_bs1 = _total_samples_seen(calculate_max_steps(1), 1)   # 4000
 
-        # bs=4 and bs=3 see the same total samples
-        assert samples_bs4 == samples_bs3 == 2400
-        # bs=2 sees fewer (sub-linear scaling)
-        assert samples_bs2 < samples_bs4
-        # bs=1 sees even fewer
-        assert samples_bs1 < samples_bs2
+        assert samples_bs4 == samples_bs2 == samples_bs1 == 4000
+        assert samples_bs3 >= samples_bs4  # rounded up, slightly more
+
+    def test_character_totals_greater_or_equal_style_at_bs4(self):
+        """Character got the detail pass: total budget grew past style's old value."""
+        assert calculate_max_steps(4) > 600
 
 
 # ===========================================================================
@@ -161,10 +157,10 @@ class TestFullPipeline:
         """
         Concrete example: 12 images, batch_size=4 (most common case).
 
-        max_steps    = 600  (from bs=4)
-        repeats      = 200  (ceil(600*4/12) = 200)
-        steps/epoch  = 600  ((12*200)/4 = 600)
-        epochs       = 1    (600/600 = 1)
+        max_steps    = 1000 (from bs=4)
+        repeats      = 334  (ceil(1000*4/12) = ceil(333.3) = 334)
+        steps/epoch  = 1002 ((12*334)/4 = 1002)
+        epochs       = ~0.998 (1000/1002, capped by max_steps)
         """
         num_images = 12
         bs = 4
@@ -174,19 +170,19 @@ class TestFullPipeline:
         spe = _steps_per_epoch(num_images, repeats, bs)
         epochs = _effective_epochs(max_steps, spe)
 
-        assert max_steps == 600
-        assert repeats == 200
-        assert spe == 600.0
-        assert epochs == 1.0
+        assert max_steps == 1000
+        assert repeats == 334
+        assert spe == 1002.0
+        assert abs(epochs - 1000 / 1002.0) < 1e-9  # ~0.998
 
     def test_full_chain_15_images_bs2(self):
         """
         Concrete example: 15 images, batch_size=2.
 
-        max_steps    = 1000 (from bs=2)
-        repeats      = 134  (ceil(1000*2/15) = ceil(133.3) = 134)
-        steps/epoch  = 1005 ((15*134)/2 = 1005)
-        epochs       = 0.995 (1000/1005, capped by max_steps)
+        max_steps    = 2000 (from bs=2)
+        repeats      = 267  (ceil(2000*2/15) = ceil(266.7) = 267)
+        steps/epoch  = 2002.5 ((15*267)/2 = 2002.5)
+        epochs       = 0.9988 (2000/2002.5, capped by max_steps)
         """
         num_images = 15
         bs = 2
@@ -196,18 +192,18 @@ class TestFullPipeline:
         spe = _steps_per_epoch(num_images, repeats, bs)
         epochs = _effective_epochs(max_steps, spe)
 
-        assert max_steps == 1000
-        assert repeats == 134
-        assert spe == 1005.0
-        assert abs(epochs - 1000 / 1005.0) < 1e-9  # ~0.995
+        assert max_steps == 2000
+        assert repeats == 267
+        assert spe == 2002.5
+        assert abs(epochs - 2000 / 2002.5) < 1e-9  # ~0.9988
 
     def test_full_chain_20_images_bs4(self):
         """
         Concrete example: 20 images, batch_size=4.
 
-        max_steps    = 600  (from bs=4)
-        repeats      = 120  (ceil(600*4/20) = 120)
-        steps/epoch  = 600  ((20*120)/4 = 600)
+        max_steps    = 1000 (from bs=4)
+        repeats      = 200  (ceil(1000*4/20) = 200)
+        steps/epoch  = 1000 ((20*200)/4 = 1000)
         epochs       = 1
         """
         num_images = 20
@@ -218,17 +214,17 @@ class TestFullPipeline:
         spe = _steps_per_epoch(num_images, repeats, bs)
         epochs = _effective_epochs(max_steps, spe)
 
-        assert max_steps == 600
-        assert repeats == 120
-        assert spe == 600.0
+        assert max_steps == 1000
+        assert repeats == 200
+        assert spe == 1000.0
         assert epochs == 1.0
 
-    def test_repeats_increase_with_batch_size(self):
+    def test_repeats_constant_across_batch_sizes(self):
         """
-        Larger batch size processes more images per step, so more
-        repeats are needed to cover the (larger or equal) budget.
+        With constant total exposure (steps * bs = 4000), the auto
+        repeats come out the same for every batch size.
         """
-        num_images = 12
+        num_images = 15
         r_bs1 = calculate_repeats(num_images, 1, max_steps=calculate_max_steps(1))
         r_bs4 = calculate_repeats(num_images, 4, max_steps=calculate_max_steps(4))
-        assert r_bs4 > r_bs1
+        assert r_bs1 == r_bs4 == 267

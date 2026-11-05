@@ -46,7 +46,7 @@ Examples:
         "--type", "-t",
         choices=["character", "style"],
         required=True,
-        help="Training type: character (dim=8, lr=0.0002, steps=600) or style (dim=16, lr=0.0001, steps=1200)",
+        help="Training type: character (dim=8, lr=0.0002, 2 phases: 40%% at LR + 60%% at LR/5) or style (dim=16, lr=0.0001, single phase)",
     )
 
     # Validate
@@ -104,7 +104,7 @@ Examples:
         "--max-steps", "--ss",
         type=str,
         default=None,
-        help=f"Max training steps [default: auto from batch_size and type (char bs4=600, style bs4=1200), manual override]",
+        help=f"Total training steps [default: auto from batch_size and type (char bs4=1000 as 400+600, style bs4=1200), manual override]",
     )
     parser.add_argument(
         "--optimizer",

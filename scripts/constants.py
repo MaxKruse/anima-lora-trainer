@@ -9,9 +9,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CHARACTER_DEFAULTS = {
     "network_dim": 8,
     "network_alpha": 1,
-    "learning_rate": 0.0002,
+    "learning_rate": 0.0002,   # phase 1 starts at this LR; phase 2 runs at 1/5 of it
     "batch_size": 4,
-    "max_steps": 600,          # auto-scaled from batch_size
+    "max_steps": 1000,         # auto-scaled from batch_size; two phases: 40% at LR, 60% at LR/5
     "optimizer": "AdamW8Bit",
     "scheduler": "cosine",
     "resolution": 768,
@@ -27,12 +27,12 @@ CHARACTER_DEFAULTS = {
 }
 
 # ── Style training defaults ─────────────────────────────────────────────
-# Same as character but: half LR, double steps, higher dim
+# Same as character but: half LR, single phase, higher dim
 STYLE_DEFAULTS = {
     **CHARACTER_DEFAULTS,
     "network_dim": 16,
     "learning_rate": 0.0001,
-    "max_steps": 1200,         # auto-scaled from batch_size (2x character)
+    "max_steps": 1200,         # auto-scaled from batch_size (single phase, no LR split)
 }
 
 # ── Shared defaults (used by args that don't vary by type) ───────────────

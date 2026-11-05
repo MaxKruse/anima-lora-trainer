@@ -187,25 +187,122 @@ def write_validation_marker(
     return marker_path
 
 
+# ── Auto step budgets (total training steps, all phases) ────────────────
+# Character budgets keep total sample exposure constant (~4000 images seen):
+# steps = 4000 / batch_size (bs=3 rounds up to 1350).
+_CHARACTER_TOTAL_STEPS = {
+    4: 1000,   # 400 + 600
+    3: 1350,   # 540 + 810
+    2: 2000,   # 800 + 1200
+    1: 4000,   # 1600 + 2400
+}
+_STYLE_TOTAL_STEPS = {
+    4: 1200,
+    3: 1600,
+    2: 2000,
+    1: 3200,
+}
+
+# Fraction of the character budget spent in phase 1 (identity lock-in at full
+# LR); the remainder is the detail pass at reduced LR.
+_CHARACTER_PHASE1_FRACTION = 0.4
+# Phase 2 learning rate divisor: phase 2 runs at (phase 1 LR) / 5.
+_CHARACTER_PHASE2_LR_DIVISOR = 5
+
+
 def calculate_max_steps(batch_size: int = 4, training_type: str = "character") -> int:
-    """Calculate auto max_steps based on batch size and training type.
+    """Calculate auto max_steps (total budget, all phases) from batch size.
 
-    Character training (bs=4): 600 steps
-    Style training (bs=4): 1200 steps (2x character)
-
-    Scaling with batch size (slightly less than linear):
-      Character: bs4=600, bs3=800, bs2=1000, bs1=1600
-      Style:     bs4=1200, bs3=1600, bs2=2000, bs1=3200
+    Character (two-phase): bs4=1000, bs3=1350, bs2=2000, bs1=4000
+    Style (single phase):  bs4=1200, bs3=1600, bs2=2000, bs1=3200
     """
-    character_steps = {
-        4: 600,
-        3: 800,
-        2: 1000,
-        1: 1600,
-    }.get(batch_size, 600)
+    table = _STYLE_TOTAL_STEPS if training_type == "style" else _CHARACTER_TOTAL_STEPS
+    default_bs = 4
+    return table.get(batch_size, table[default_bs])
 
-    multiplier = 2 if training_type == "style" else 1
-    return character_steps * multiplier
+
+def build_training_phases(
+    training_type: str,
+    batch_size: int,
+    max_steps: int | None,
+    learning_rate: float,
+) -> list[dict[str, Any]]:
+    """Build the per-phase training plan.
+
+    Character training runs as two sequential kohya jobs:
+      phase 1: 40% of the budget at the given LR (lock in character identity)
+      phase 2: 60% of the budget at 1/5 of the starting LR (refine shading
+               and detail slowly), initialized from phase 1's LoRA weights.
+
+    Style training stays a single phase.
+
+    ``max_steps=None`` resolves to the auto budget for (batch_size, type).
+    Each phase dict: {"steps": int, "learning_rate": float,
+    "init_from_previous": bool}.
+    """
+    total = max_steps if max_steps is not None else calculate_max_steps(batch_size, training_type)
+
+    if training_type == "style" or total < 2:
+        return [
+            {
+                "steps": max(1, total),
+                "learning_rate": learning_rate,
+                "init_from_previous": False,
+            }
+        ]
+
+    phase1 = max(1, min(int(round(total * _CHARACTER_PHASE1_FRACTION)), total - 1))
+    return [
+        {
+            "steps": phase1,
+            "learning_rate": learning_rate,
+            "init_from_previous": False,
+        },
+        {
+            "steps": total - phase1,
+            "learning_rate": learning_rate / _CHARACTER_PHASE2_LR_DIVISOR,
+            "init_from_previous": True,
+        },
+    ]
+
+
+def _total_checkpoint_positions(total_steps: int) -> list[int]:
+    """Checkpoint positions across the full budget: 50%, 75%, 100%."""
+    positions = [
+        max(1, int(round(total_steps * p)))
+        for p in (0.50, 0.75, 1.00)
+    ]
+    return list(dict.fromkeys(positions))  # dedupe, keep order
+
+
+def relative_keep_points(total_steps: int, offset: int, phase_steps: int) -> list[int]:
+    """Map the global checkpoint positions into one phase's step range.
+
+    Returns the kept positions (in phase-local steps) that fall in
+    (offset, offset + phase_steps], shifted by the phase offset.
+    """
+    keep = [
+        sp - offset
+        for sp in _total_checkpoint_positions(total_steps)
+        if offset < sp <= offset + phase_steps
+    ]
+    return keep
+
+
+def compute_save_interval(phase_steps: int, keep_points: list[int]) -> int | None:
+    """Stepwise save stride for one phase.
+
+    kohya saves at every ``stride``-th step; the stride is the GCD of the
+    phase length and every kept position in it, so saves land exactly on
+    the kept points. Returns None when the phase has no kept positions
+    (no stepwise saves for this phase).
+    """
+    if not keep_points:
+        return None
+    interval = phase_steps
+    for sp in keep_points:
+        interval = math.gcd(interval, sp)
+    return max(1, interval)
 
 
 def calculate_repeats(

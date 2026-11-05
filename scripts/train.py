@@ -54,11 +54,14 @@ from scripts.coverage_model import (
     pair_coverage_probability,
 )
 from scripts.validation import (
+    build_training_phases,
     calculate_max_steps,
     calculate_repeats,
     check_validation,
+    compute_save_interval,
     get_dataset_img_dir,
     get_dataset_out_dir,
+    relative_keep_points,
     validate_dataset,
 )
 from scripts.evaluation import (
@@ -183,6 +186,9 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
         "batch_size": params.get("batch_size"),
         "max_steps": effective_steps,
         "max_steps_auto": params.get("max_steps") is None,
+        "phases": build_training_phases(
+            training_type, batch_size, effective_steps, params.get("learning_rate")
+        ),
         "optimizer": params.get("optimizer"),
         "scheduler": params.get("scheduler"),
         "resolution": params.get("resolution"),
@@ -242,12 +248,12 @@ def _count_images_in_dir(image_dir: str) -> int:
     )
 
 
-def _find_latest_state_dir(perm_dir: Path, lora_name: str) -> Path | None:
-    """Find the latest accelerator state directory for resume."""
+def _find_latest_state_dir(perm_dir: Path, phase_output_name: str) -> Path | None:
+    """Find the latest accelerator state directory for a phase (for resume)."""
     if not perm_dir.exists():
         return None
 
-    pattern_prefix = f"{lora_name}-step"
+    pattern_prefix = f"{phase_output_name}-step"
     suffix = "-state"
     state_dirs = [
         d for d in perm_dir.iterdir()
@@ -259,45 +265,29 @@ def _find_latest_state_dir(perm_dir: Path, lora_name: str) -> Path | None:
         state_dirs.sort(key=lambda d: d.name)
         return state_dirs[-1]
 
-    final_state = perm_dir / f"{lora_name}-state"
+    final_state = perm_dir / f"{phase_output_name}-state"
     if final_state.is_dir():
         return final_state
 
     return None
 
 
-def _is_incomplete(perm_dir: Path) -> bool:
-    """Check if a run is incomplete (has no final model)."""
+def _get_resume_info(perm_dir: Path) -> dict[str, Any]:
+    """Get resume info for an incomplete run (status + last reported step)."""
     manifest = perm_dir / "job_manifest.json"
     if not manifest.exists():
-        return False
-    try:
-        data = json.loads(manifest.read_text())
-        return data.get("status", "") in ("running", "failed", "cancelled")
-    except (json.JSONDecodeError, OSError):
-        return False
-
-
-def _get_resume_info(perm_dir: Path, lora_name: str) -> dict[str, Any]:
-    """Get resume info for an incomplete run."""
-    manifest = perm_dir / "job_manifest.json"
-    if not manifest.exists():
-        return {"incomplete": False, "current_step": 0, "total_steps": 0, "state_dir": None}
+        return {"incomplete": False, "current_step": 0, "total_steps": 0}
 
     try:
         data = json.loads(manifest.read_text())
     except (json.JSONDecodeError, OSError):
-        return {"incomplete": False, "current_step": 0, "total_steps": 0, "state_dir": None}
+        return {"incomplete": False, "current_step": 0, "total_steps": 0}
 
     status = data.get("status", "")
-    incomplete = status in ("running", "failed", "cancelled")
-    state_dir = _find_latest_state_dir(perm_dir, lora_name) if incomplete else None
-
     return {
-        "incomplete": incomplete,
+        "incomplete": status in ("running", "failed", "cancelled"),
         "current_step": data.get("current_step", 0),
         "total_steps": data.get("total_steps", 0),
-        "state_dir": state_dir,
     }
 
 
@@ -329,96 +319,75 @@ class _TqdmProgressWrapper(tqdm):
         return super().update(n)
 
 
-# ── Custom save points (monkey-patch kohya-ss) ──────────────────────────
-_save_points: set[int] = set()
-_50p_step_global: int = 0
-_original_save_fn: Any = None
+# ── Per-phase checkpoint bookkeeping ────────────────────────────────────
+def _cleanup_extra_checkpoints(output_dir: Path, phase_name: str, keep_points: set[int]) -> None:
+    """Remove phase checkpoint files that aren't at kept positions.
 
-
-def _calculate_save_steps(max_steps: int) -> list[int]:
-    """Calculate checkpoint save steps at 50% and 75%."""
-    percentages = [0.50, 0.75]
-    return [max(1, int(round(max_steps * p))) for p in percentages]
-
-
-def _compute_save_interval(max_steps: int) -> int:
-    """Compute a save interval that hits all configured save points."""
-    from math import gcd
-    save_points = _calculate_save_steps(max_steps)
-    interval = max_steps
-    for sp in save_points:
-        interval = gcd(interval, sp)
-    return max(1, interval)
-
-
-def _cleanup_extra_checkpoints(output_dir: Path, lora_name: str, max_steps: int) -> None:
-    """Remove checkpoint files that aren't at configured save points."""
-    keep_steps = set(_calculate_save_steps(max_steps)) | {max_steps}
-    step_pattern = f"{lora_name}-step"
+    ``keep_points`` are phase-local steps (see relative_keep_points);
+    kohya saved a step file at every save interval, the rest are noise.
+    """
+    step_pattern = f"{phase_name}-step"
 
     for entry in output_dir.iterdir():
         name = entry.name
-        if name.endswith("-state") or name == f"{lora_name}.safetensors":
+        if name.endswith("-state"):
             continue
         if not name.startswith(step_pattern) or not name.endswith(".safetensors"):
             continue
         try:
             step_str = name[len(step_pattern) : -len(".safetensors")]
             step = int(step_str)
-            if step not in keep_steps:
+            if step not in keep_points:
                 entry.unlink()
                 logger.info("Removed extra checkpoint: %s", name)
         except (ValueError, OSError):
             pass
 
 
-def _setup_save_filter() -> bool:
-    """Monkey-patch kohya-ss model save to only save at configured steps."""
-    global _original_save_fn
+def _rename_checkpoints_to_total(output_dir: Path, lora_name: str, phase_name: str, offset: int) -> None:
+    """Rename a phase's checkpoint files to overall (total) step numbers.
 
-    try:
-        from library import anima_train_utils
-    except ImportError:
-        return False
-
-    if not hasattr(anima_train_utils, "save_anima_model_on_epoch_end_or_stepwise"):
-        return False
-
-    _original_save_fn = anima_train_utils.save_anima_model_on_epoch_end_or_stepwise
-
-    def _filtered_save(*args: Any, **kwargs: Any) -> None:
-        global _50p_step_global
-        global_step = kwargs.get("global_step", args[6] if len(args) > 6 else 0)
-        accelerator = kwargs.get("accelerator", args[2] if len(args) > 2 else None)
-
-        if global_step in _save_points:
-            _original_save_fn(*args, **kwargs)  # type: ignore[misc]
-            if (accelerator is not None
-                    and abs(global_step - _50p_step_global) <= 2):
-                logger.info("Saving accelerator state at step %d (50%%)", global_step)
-                accelerator.save_state()
-
-    anima_train_utils.save_anima_model_on_epoch_end_or_stepwise = _filtered_save
-    return True
-
-
-def _restore_save() -> None:
-    """Restore original kohya-ss save function."""
-    global _original_save_fn
-    if _original_save_fn is not None:
+    kohya names stepwise checkpoints by the step within the current run;
+    multi-phase training wants the overall step in the filename
+    (phase 2's local step 100 of a 1000-step run -> step 500). The phase
+    prefix is dropped ({name}-phase2-step00000100 -> {name}-step00000500).
+    """
+    if phase_name == lora_name and offset == 0:
+        return  # single phase at the origin: names already match
+    step_pattern = f"{phase_name}-step"
+    for entry in output_dir.iterdir():
+        name = entry.name
+        if name.endswith("-state") or not name.startswith(step_pattern) or not name.endswith(".safetensors"):
+            continue
         try:
-            from library import anima_train_utils
-            anima_train_utils.save_anima_model_on_epoch_end_or_stepwise = _original_save_fn
-        except ImportError:
-            pass
-        _original_save_fn = None
+            step = int(name[len(step_pattern) : -len(".safetensors")])
+        except ValueError:
+            continue
+        target = output_dir / f"{lora_name}-step{step + offset:08d}.safetensors"
+        if entry == target:
+            continue  # already in place
+        if target.exists():
+            # os.rename does not overwrite on Windows; a stale file can only
+            # exist here from an interrupted run.
+            target.unlink()
+        entry.rename(target)
 
 
-_current_step_global = 0
+def _build_kohya_args(
+    params: dict[str, Any],
+    phase: dict[str, Any],
+    phase_output_name: str,
+    keep_points: list[int],
+    kohya_parser: Any,
+    tb_logs_dir: Path,
+    network_weights: str | None,
+    resume: Path | None,
+) -> Any:
+    """Build a full kohya-ss Namespace using parser defaults + overrides.
 
-
-def _build_kohya_args(params: dict[str, Any], kohya_parser: Any, tb_logs_dir: Path) -> Any:
-    """Build a full kohya-ss Namespace using parser defaults + overrides."""
+    One kohya run per phase: the phase dict carries its own step budget,
+    learning rate and (optionally) the previous phase's LoRA to load.
+    """
     p = params
     args = kohya_parser.parse_args([])
     args.pretrained_model_name_or_path = MODEL_PATHS["diffusion_model"]
@@ -426,12 +395,14 @@ def _build_kohya_args(params: dict[str, Any], kohya_parser: Any, tb_logs_dir: Pa
     args.vae = MODEL_PATHS["vae"]
     args.dataset_config = p["dataset_config"]
     args.output_dir = p["output_dir"]
-    args.output_name = p["lora_name"]
+    args.output_name = phase_output_name
     args.save_model_as = "safetensors"
     args.network_module = "networks.lora_anima"
     args.network_dim = p["network_dim"]
     args.network_alpha = p["network_alpha"]
-    args.learning_rate = p["learning_rate"]
+    args.learning_rate = phase["learning_rate"]
+    if network_weights:
+        args.network_weights = network_weights
     args.train_batch_size = p["batch_size"]
     args.optimizer_type = p["optimizer"]
     args.lr_scheduler = p["scheduler"]
@@ -446,8 +417,8 @@ def _build_kohya_args(params: dict[str, Any], kohya_parser: Any, tb_logs_dir: Pa
         args.compile_cache_size_limit = 32
         args.cuda_allow_tf32 = True
         args.cuda_cudnn_benchmark = True
-    args.max_train_steps = p["max_steps"]
-    args.save_every_n_steps = _compute_save_interval(p["max_steps"])
+    args.max_train_steps = phase["steps"]
+    args.save_every_n_steps = compute_save_interval(phase["steps"], keep_points)
     args.save_state = False
     args.gradient_checkpointing = p.get("gradient_checkpointing", True)
     args.cache_latents = p.get("cache_latents", True)
@@ -458,9 +429,8 @@ def _build_kohya_args(params: dict[str, Any], kohya_parser: Any, tb_logs_dir: Pa
     tb_logs_dir.mkdir(parents=True, exist_ok=True)
     args.logging_dir = str(tb_logs_dir)
     args.log_with = "tensorboard"
-    resume_path = p.get("resume")
-    if resume_path:
-        args.resume = str(resume_path)
+    if resume:
+        args.resume = str(resume)
     return args
 
 
@@ -480,22 +450,10 @@ def run_single_training(
     params: dict[str, Any],
     output_dir: Path,
     job_id: str,
-    resume: Path | None = None,
 ) -> dict[str, Any]:
-    """Run a single training job in-process."""
+    """Run a training job in-process (one kohya run per phase)."""
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = output_dir / "job_manifest.json"
-
-    manifest: dict[str, Any] = {
-        "jobId": job_id,
-        "status": "running",
-        "params": {k: v for k, v in params.items() if k != "output_dir"},
-        "output_dir": str(output_dir),
-        "current_step": 0,
-        "total_steps": params.get("max_steps", 800),
-        "avg_loss": None,
-    }
-    _write_json(manifest_path, manifest)
 
     # Discover subsets and calculate repeats
     subsets = discover_subsets(params["training_images"])
@@ -506,11 +464,31 @@ def run_single_training(
     total_images = sum(s["num_images"] for s in subsets)
     batch_size = params.get("batch_size", 4)
 
-    # Auto-calculate max_steps from batch_size and type
+    # Auto-calculate max_steps (total budget) from batch_size and type
     training_type = params.get("training_type", "character")
     auto_max = calculate_max_steps(batch_size, training_type)
     if params.get("max_steps") is None:
         params["max_steps"] = auto_max
+
+    # Phase plan: character = 40% at full LR + 60% at LR/5 (two kohya runs),
+    # style = single run.
+    phases = build_training_phases(
+        training_type, batch_size, params["max_steps"], params["learning_rate"]
+    )
+    total_steps = sum(p["steps"] for p in phases)
+
+    manifest: dict[str, Any] = {
+        "jobId": job_id,
+        "status": "running",
+        "params": {k: v for k, v in params.items() if k != "output_dir"},
+        "output_dir": str(output_dir),
+        "phase": 0,
+        "phase_count": len(phases),
+        "current_step": 0,
+        "total_steps": total_steps,
+        "avg_loss": None,
+    }
+    _write_json(manifest_path, manifest)
 
     manual_repeats = params.get("repeats")
     base_repeats = (
@@ -575,26 +553,28 @@ def run_single_training(
     sd_scripts_dir = str(_project_root / "sd-scripts")
     if sd_scripts_dir not in sys.path:
         sys.path.insert(0, sd_scripts_dir)
-    _reset_kohya_global_state()
     params["dataset_config"] = str(dataset_toml_path)
-    params["resume"] = str(resume) if resume else None
 
     current_step = 0
-    total_steps = params.get("max_steps", 800)
     avg_loss: float | None = None
     error_message: str | None = None
+    exit_code = 0
     cancel_path = _project_root / "jobs" / f"{job_id}.cancel"
     tb_logs_dir = output_dir / ".tb_logs"
+    lora_name = params["lora_name"]
+    # Phase context for the step callback (updated per phase).
+    phase_ctx = {"no": 0, "offset": 0}
+    # (phase_name, keep_points, offset) of the phase currently training,
+    # for checkpoint cleanup if the run is interrupted.
+    active_phase: tuple[str, list[int], int] | None = None
 
     def _on_step(step: int, bar: Any) -> None:
-        nonlocal current_step, total_steps, avg_loss
-        global _current_step_global
-        current_step = step
-        _current_step_global = step
-        total_steps = bar.total if bar.total else total_steps
+        nonlocal current_step, avg_loss
+        current_step = phase_ctx["offset"] + step
         if hasattr(bar, "format_dict") and "avr_loss" in bar.format_dict:
             avg_loss = round(float(bar.format_dict["avr_loss"]), 6)
         if step % 20 == 0 and step > 0:
+            manifest["phase"] = phase_ctx["no"]
             manifest["current_step"] = current_step
             manifest["total_steps"] = total_steps
             manifest["avg_loss"] = avg_loss
@@ -606,27 +586,100 @@ def run_single_training(
     tqdm_module.tqdm = _TqdmProgressWrapper
 
     try:
-        import torch
         from anima_train_network import AnimaNetworkTrainer, setup_parser as setup_anima_parser
         import library.train_util as train_util
 
-        args = _build_kohya_args(params, setup_anima_parser(), tb_logs_dir)
         os.environ["OMP_NUM_THREADS"] = "1"
         os.environ["PYTHONIOENCODING"] = "utf-8"
+        kohya_parser = setup_anima_parser()
 
-        train_util.verify_command_line_training_args(args)
+        offset = 0
+        for phase_no, phase in enumerate(phases, start=1):
+            is_last = phase_no == len(phases)
+            # Multi-phase runs: every phase (including the last) writes to a
+            # phase-prefixed name so phase-local step files can never collide
+            # with overall-numbered checkpoints; single-phase runs keep the
+            # plain final name.
+            phase_output_name = (
+                lora_name if len(phases) == 1 else f"{lora_name}-phase{phase_no}"
+            )
+            phase_ctx["no"] = phase_no
+            phase_ctx["offset"] = offset
 
-        _save_points.clear()
-        _save_points.update(_calculate_save_steps(params["max_steps"]))
-        _50p_step_global = max(1, int(round(params["max_steps"] * 0.5)))
-        _setup_save_filter()
+            # A phase is complete once its model file exists (the final
+            # phase as the final model, earlier phases as a step checkpoint).
+            phase_model = (
+                output_dir / f"{lora_name}.safetensors" if is_last
+                else output_dir / f"{lora_name}-step{offset + phase['steps']:08d}.safetensors"
+            )
+            if phase_model.exists():
+                logger.info("Phase %d/%d already complete (%s) - skipping",
+                            phase_no, len(phases), phase_model.name)
+                offset += phase["steps"]
+                continue
 
-        if hasattr(args, "attn_mode") and args.attn_mode == "sdpa":
-            args.attn_mode = "torch"
+            keep_points = relative_keep_points(total_steps, offset, phase["steps"])
+            previous_model = (
+                output_dir / f"{lora_name}-step{offset:08d}.safetensors"
+                if phase["init_from_previous"] else None
+            )
+            state_dir = _find_latest_state_dir(output_dir, phase_output_name)
+            resume_phase = state_dir if state_dir else None
+            logger.info(
+                "Phase %d/%d: %d steps @ lr=%.6g%s",
+                phase_no, len(phases), phase["steps"], phase["learning_rate"],
+                f" (resuming from state)" if resume_phase else "",
+            )
+            if previous_model is not None:
+                logger.info("  initializing from previous phase: %s", previous_model.name)
 
-        trainer = AnimaNetworkTrainer()
-        trainer.train(args)
-        exit_code = 0
+            active_phase = (phase_output_name, keep_points, offset)
+            _reset_kohya_global_state()
+            args = _build_kohya_args(
+                params, phase, phase_output_name, keep_points, kohya_parser,
+                tb_logs_dir,
+                network_weights=str(previous_model)
+                if previous_model is not None and resume_phase is None else None,
+                resume=resume_phase,
+            )
+            train_util.verify_command_line_training_args(args)
+
+            if hasattr(args, "attn_mode") and args.attn_mode == "sdpa":
+                args.attn_mode = "torch"
+
+            trainer = AnimaNetworkTrainer()
+            trainer.train(args)
+            del trainer
+
+            # Checkpoint bookkeeping: drop non-kept saves, renumber step
+            # files to overall step numbers, and roll the phase's final
+            # model into the checkpoint sequence.
+            try:
+                _cleanup_extra_checkpoints(output_dir, phase_output_name, set(keep_points))
+                _rename_checkpoints_to_total(output_dir, lora_name, phase_output_name, offset)
+                src = output_dir / f"{phase_output_name}.safetensors"
+                dst = (
+                    output_dir / f"{lora_name}.safetensors" if is_last
+                    else output_dir / f"{lora_name}-step{offset + phase['steps']:08d}.safetensors"
+                )
+                if src.exists() and src != dst:
+                    src.rename(dst)
+                    logger.info(
+                        "%s: %s",
+                        "Final model saved" if is_last else f"Phase {phase_no} model saved",
+                        dst.name,
+                    )
+            except Exception:
+                pass
+            active_phase = None
+
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+            offset += phase["steps"]
     except KeyboardInterrupt:
         exit_code = -1
     except Exception as e:
@@ -635,13 +688,13 @@ def run_single_training(
         logger.debug("Traceback:\n%s", traceback.format_exc())
         exit_code = 1
     finally:
-        _restore_save()
-        _save_points.clear()
-
-        try:
-            _cleanup_extra_checkpoints(output_dir, params["lora_name"], params["max_steps"])
-        except Exception:
-            pass
+        if active_phase is not None:
+            try:
+                pname, keep_points, offset = active_phase
+                _cleanup_extra_checkpoints(output_dir, pname, set(keep_points))
+                _rename_checkpoints_to_total(output_dir, lora_name, pname, offset)
+            except Exception:
+                pass
 
         manifest["current_step"] = current_step
         manifest["total_steps"] = total_steps
@@ -708,38 +761,40 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
 
     (_project_root / "jobs").mkdir(exist_ok=True)
 
-    # Auto-resume: check for incomplete run
-    resume_path: Path | None = None
-    resume_info = _get_resume_info(work_dir, lora_name)
+    # Auto-resume: completed phases are skipped (their model files exist);
+    # the in-flight phase restarts fresh, so an incomplete run always works.
+    resume_info = _get_resume_info(work_dir)
     if resume_info["incomplete"]:
-        if resume_info["state_dir"]:
-            resume_path = resume_info["state_dir"]
-            logger.info(
-                "Resuming from step %d/%d (state: %s)",
-                resume_info["current_step"], resume_info["total_steps"],
-                resume_path.name,
-            )
-        else:
-            logger.warning(
-                "Incomplete run (step %d/%d) but no state dir found \u2014 restarting",
-                resume_info["current_step"], resume_info["total_steps"],
-            )
+        logger.info(
+            "Resuming incomplete run (was at step %d/%d)",
+            resume_info["current_step"], resume_info["total_steps"],
+        )
 
-    # Print effective params
+    # Print effective params (including the phase plan)
     effective_steps = params.get("max_steps") or calculate_max_steps(
         params.get("batch_size", 4), training_type
     )
+    phase_plan = build_training_phases(
+        training_type,
+        params.get("batch_size", 4),
+        effective_steps,
+        params.get("learning_rate", 0.0002),
+    )
     type_label = "style" if training_type == "style" else "character"
     logger.info(
-        "Starting %s training: %s (dim=%d, lr=%.4f, steps=%d, bs=%d)",
+        "Starting %s training: %s (dim=%d, lr=%.6g, steps=%d, bs=%d)",
         type_label, lora_name,
         params.get("network_dim", 8),
         params.get("learning_rate", 0.0002),
         effective_steps,
         params.get("batch_size", 4),
     )
+    for i, ph in enumerate(phase_plan, start=1):
+        extra = " (initializes from previous phase)" if ph["init_from_previous"] else ""
+        logger.info("  phase %d/%d: %d steps @ lr=%.6g%s",
+                    i, len(phase_plan), ph["steps"], ph["learning_rate"], extra)
 
-    result = run_single_training(params, work_dir, lora_name, resume=resume_path)
+    result = run_single_training(params, work_dir, lora_name)
     if result["status"] == "completed":
         # Swap tag-frequency metadata with clean .tags data (all .safetensors files)
         swap_metadata_on_all(str(work_dir), str(img_dir))
