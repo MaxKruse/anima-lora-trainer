@@ -18,7 +18,7 @@ from scripts.constants import (
     MAX_IMAGES_BASE,
     MAX_IMAGES_PER_FOLDER,
     MIN_IMAGES_PER_FOLDER,
-    MIN_IMAGES_PER_OUTFIT,
+    MAX_IMAGES_PER_OUTFIT,
     VALIDATION_MARKER,
 )
 from scripts.coverage_model import plan_for_repeats
@@ -389,7 +389,6 @@ def validate_dataset(
 
     # ── Per-folder checks ──────────────────────────────────────────────
     num_subsets = len(subsets)
-    is_base = True
 
     for s in subsets:
         folder = Path(s["image_dir"])
@@ -408,7 +407,11 @@ def validate_dataset(
         folder_label = f"img/{rel_str}/" if rel_str else "img/"
         print(f"  {folder_label}  \u2014  {img_count} images, {cap_status}")
 
-        max_allowed = MAX_IMAGES_BASE if is_base else MIN_IMAGES_PER_OUTFIT
+        # Only the img/ root folder is the "base" set (max 25); every
+        # subdirectory is an outfit (max 15), determined by path rather
+        # than by which subset was seen first.
+        is_base = folder.resolve() == img_dir
+        max_allowed = MAX_IMAGES_BASE if is_base else MAX_IMAGES_PER_OUTFIT
 
         if img_count < MIN_IMAGES_PER_FOLDER:
             msg = (
@@ -422,8 +425,6 @@ def validate_dataset(
                 f"(recommended max: {max_allowed})"
             )
             warnings.append(msg)
-
-        is_base = False
 
     print(f"  Total: {total_images} images, {total_captions} captions")
     _print_coverage_plan(
@@ -439,13 +440,13 @@ def validate_dataset(
 
     # ── Total image count check ────────────────────────────────────────
     num_outfits = max(0, num_subsets - 1)
-    max_recommended = MAX_IMAGES_BASE + (MIN_IMAGES_PER_OUTFIT * num_outfits)
+    max_recommended = MAX_IMAGES_BASE + (MAX_IMAGES_PER_OUTFIT * num_outfits)
 
     if total_images > max_recommended:
         msg = (
             f"Total images ({total_images}) exceeds recommended max "
             f"({max_recommended} = {MAX_IMAGES_BASE} base + "
-            f"{MIN_IMAGES_PER_OUTFIT} x {num_outfits} outfits)"
+            f"{MAX_IMAGES_PER_OUTFIT} x {num_outfits} outfits)"
         )
         print(f"  WARNING: {msg}", file=sys.stderr)
         warnings.append(msg)

@@ -44,7 +44,7 @@ STYLE_DEFAULTS = {
 # ── Validation limits ────────────────────────────────────────────────────
 MIN_IMAGES_PER_FOLDER = 10
 MAX_IMAGES_PER_FOLDER = 25
-MIN_IMAGES_PER_OUTFIT = 15
+MAX_IMAGES_PER_OUTFIT = 15
 MAX_IMAGES_BASE = 25
 
 VALIDATION_MARKER = ".validation.json"

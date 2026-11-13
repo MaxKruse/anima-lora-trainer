@@ -161,7 +161,7 @@ def _count_unique_tags(freq: dict[str, Any]) -> int:
 def _swap_single_file(model_path: Path, clean_freq: dict[str, dict[str, int]]) -> int:
     """Swap metadata on a single safetensors file.
 
-    Returns the new unique tag count (for reporting), or 0 if skipped.
+    Returns the old unique tag count (for reporting), or 0 if skipped.
     """
     header, _ = _read_safetensors_header(model_path)
     meta = header.get("__metadata__", {})
