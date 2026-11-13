@@ -76,10 +76,12 @@ def _count_images_in_dir(dir_path: Path) -> int:
 
 def _parse_tags_file(path: Path) -> list[str]:
     """Parse a .tags file into a list of cleaned tag strings."""
+    from scripts.tag_extractor import split_tags
+
     text = path.read_text(encoding="utf-8").strip()
     if not text:
         return []
-    return [tag.strip() for tag in text.split(",") if tag.strip()]
+    return split_tags(text)
 
 
 def _discover_tag_files(img_dir: str) -> dict[str, list[str]]:
@@ -159,7 +161,7 @@ def _count_unique_tags(freq: dict[str, Any]) -> int:
 def _swap_single_file(model_path: Path, clean_freq: dict[str, dict[str, int]]) -> int:
     """Swap metadata on a single safetensors file.
 
-    Returns the new unique tag count (for reporting), or 0 if skipped.
+    Returns the old unique tag count (for reporting), or 0 if skipped.
     """
     header, _ = _read_safetensors_header(model_path)
     meta = header.get("__metadata__", {})

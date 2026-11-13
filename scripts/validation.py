@@ -17,16 +17,14 @@ from scripts.constants import (
     IMAGE_EXTENSIONS,
     MAX_IMAGES_BASE,
     MAX_IMAGES_PER_FOLDER,
+    MAX_IMAGES_PER_OUTFIT,
     MIN_IMAGES_PER_FOLDER,
-    MIN_IMAGES_PER_OUTFIT,
     VALIDATION_MARKER,
 )
-from scripts.coverage_model import (
-    min_steps_for_coverage,
-    pair_coverage_probability,
-)
+from scripts.coverage_model import plan_for_repeats
 from scripts.dataset_toml import discover_subsets
 from scripts.swap_metadata import check_tags_coverage
+from scripts.util import write_json
 
 # Extensions that should be converted to .jpg during validation
 _CONVERTIBLE_EXTENSIONS = {".png", ".webp", ".bmp", ".tiff", ".tif", ".jfif", ".jif"}
@@ -100,13 +98,6 @@ def convert_images_to_jpg(img_dir: Path) -> int:
                 print(f"  Converted {entry.name} -> {entry.with_suffix('.jpg').name}")
 
     return converted
-
-
-def _write_json(path: Path, data: dict[str, Any]) -> None:
-    """Atomic JSON write."""
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    tmp.replace(path)
 
 
 def get_dataset_img_dir(dataset_dir: str) -> Path:
@@ -183,7 +174,7 @@ def write_validation_marker(
         "warnings": warnings,
     }
 
-    _write_json(marker_path, marker_data)
+    write_json(marker_path, marker_data)
     return marker_path
 
 
@@ -326,13 +317,13 @@ def calculate_repeats(
 def _print_coverage_plan(total_images: int, batch_size: int, max_steps: int) -> None:
     """Print the single-epoch coverage plan for a dataset size."""
     repeats = calculate_repeats(total_images, batch_size, max_steps)
-    steps_per_epoch = math.ceil(total_images * repeats / batch_size)
-    s = pair_coverage_probability(total_images, batch_size, repeats, max_steps)
+    plan = plan_for_repeats(total_images, batch_size, repeats, max_steps)
     print(f"\n  Coverage plan (single epoch, batch size {batch_size}):")
-    print(f"    repeats={repeats}, steps/epoch={steps_per_epoch} (budget {max_steps}), epochs=1")
-    if s is None:
+    print(f"    repeats={plan.repeats}, steps/epoch={plan.steps_per_epoch} (budget {max_steps}), epochs={plan.epochs}")
+    if plan.pair_meet_probability is None:
         print("    pair coverage: n/a (needs batch size >= 2 and at least 2 images)")
         return
+    s = plan.pair_meet_probability
     if s >= 1.0 - 1e-12:
         print("    per-pair meet probability: 100.0% (complete)")
         expected = float(total_images - 1)
@@ -340,9 +331,8 @@ def _print_coverage_plan(total_images: int, batch_size: int, max_steps: int) -> 
         print(f"    per-pair meet probability: {s * 100:.1f}%")
         expected = (total_images - 1) * s
     print(f"    expected partners seen: {expected:.1f} / {total_images - 1}")
-    m_star = min_steps_for_coverage(total_images, batch_size)
-    if m_star is not None:
-        print(f"    min steps for 95% partners at 95% confidence: {m_star}")
+    if plan.min_steps_for_target is not None:
+        print(f"    min steps for 95% partners at 95% confidence: {plan.min_steps_for_target}")
 
 
 def validate_dataset(
@@ -399,7 +389,6 @@ def validate_dataset(
 
     # ── Per-folder checks ──────────────────────────────────────────────
     num_subsets = len(subsets)
-    is_base = True
 
     for s in subsets:
         folder = Path(s["image_dir"])
@@ -418,7 +407,11 @@ def validate_dataset(
         folder_label = f"img/{rel_str}/" if rel_str else "img/"
         print(f"  {folder_label}  \u2014  {img_count} images, {cap_status}")
 
-        max_allowed = MAX_IMAGES_BASE if is_base else MIN_IMAGES_PER_OUTFIT
+        # Only the img/ root folder is the "base" set (max 25); every
+        # subdirectory is an outfit (max 15), determined by path rather
+        # than by which subset was seen first.
+        is_base = folder.resolve() == img_dir
+        max_allowed = MAX_IMAGES_BASE if is_base else MAX_IMAGES_PER_OUTFIT
 
         if img_count < MIN_IMAGES_PER_FOLDER:
             msg = (
@@ -432,8 +425,6 @@ def validate_dataset(
                 f"(recommended max: {max_allowed})"
             )
             warnings.append(msg)
-
-        is_base = False
 
     print(f"  Total: {total_images} images, {total_captions} captions")
     _print_coverage_plan(
@@ -449,13 +440,13 @@ def validate_dataset(
 
     # ── Total image count check ────────────────────────────────────────
     num_outfits = max(0, num_subsets - 1)
-    max_recommended = MAX_IMAGES_BASE + (MIN_IMAGES_PER_OUTFIT * num_outfits)
+    max_recommended = MAX_IMAGES_BASE + (MAX_IMAGES_PER_OUTFIT * num_outfits)
 
     if total_images > max_recommended:
         msg = (
             f"Total images ({total_images}) exceeds recommended max "
             f"({max_recommended} = {MAX_IMAGES_BASE} base + "
-            f"{MIN_IMAGES_PER_OUTFIT} x {num_outfits} outfits)"
+            f"{MAX_IMAGES_PER_OUTFIT} x {num_outfits} outfits)"
         )
         print(f"  WARNING: {msg}", file=sys.stderr)
         warnings.append(msg)

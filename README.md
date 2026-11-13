@@ -7,7 +7,7 @@ Train Anima character and style LoRA models via a lightweight CLI wrapper around
 - **Python 3.10+** with [uv](https://docs.astral.sh/uv/)
 - **NVIDIA GPU** (RTX 30-series or newer, CUDA-enabled)
 - **Base model files** (see [Model Setup](#model-setup) below)
-- **sd.cpp** (`sd-server` binary) - only needed for evaluation (`--evaluate`, `lora-evaluate`)
+- **sd.cpp** (`sd-cli` binary) - only needed for batch inference on existing LoRAs (`scripts/infer_batch.py`), not for training
 
 ## Installation
 
@@ -49,18 +49,16 @@ uv run python scripts/train.py --type character --dataset datasets/my-char/ --va
 
 ### CLI Commands
 
-After `uv sync`, two commands are registered and available from the venv:
+After `uv sync`, the following command is registered and available from the venv:
 
 | Command | Description |
 |---------|-------------|
 | `lora-train` | Train LoRAs (character or style) |
-| `lora-evaluate` | Run inference on trained LoRAs for comparison |
 
-Use them with `uv run` (no activation needed):
+Use it with `uv run` (no activation needed):
 ```bash
 uv run lora-train --type character --dataset datasets/my-char/ --validate
 uv run lora-train --type character --dataset datasets/my-char/ --name MyChar
-uv run lora-evaluate --dataset datasets/my-char/img/ --output datasets/my-char/out/
 ```
 
 Or activate the venv first and call them directly:
@@ -261,35 +259,11 @@ echo > jobs/<lora-name>.cancel
 | `--no-cache-latents` | off | Disable latent caching |
 | `--no-qwen-image-vae-2d` | off | Use the default 3D Qwen-Image VAE instead of the image-only 2D VAE (slower, more VRAM; 2D is numerically equivalent for images) |
 | `--cache-text-encoder` | off | Enable text encoder caching (also freezes the text encoder and disables caption shuffle + dropout) |
-| `--rebalance-buckets` | on | Detect dominant bucket skew and add random-crop augmented samples |
-| `--no-rebalance-buckets` | off | Disable bucket rebalancing |
+| `--no-rebalance-buckets` | off | Disable bucket rebalancing (on by default: detects dominant bucket skew and adds random-crop augmented samples) |
 | `--compile` | off | Opt-in per-block torch.compile (triton-windows); adds VRAM + per-bucket recompile overhead |
 | `--bucket-dominance-threshold` | 0.20 | Dominant bucket share that triggers rebalance |
 | `--bucket-rebalance-max-aug` | 64 | Max augmented crops for rebalance |
 | `--bucket-rebalance-seed` | 42 | RNG seed for rebalance crop generation |
-
-### Evaluation
-
-| Flag | Description |
-|------|-------------|
-| `--evaluate` | Run sd.cpp inference after training |
-| `--eval-config` | Path to eval config JSON |
-
-Evaluation runs by starting `sd-server` itself (binary path from the eval config) and stopping it when done. It generates images at fixed resolutions (832x1216, 1024x1024, 1280x768) with a 1.5x hires fix for every LoRA found in the output directory. `eval.config.json` is created automatically with defaults if missing - see `eval.config.example.json`.
-
-`lora-evaluate` (standalone registered CLI command) flags:
-
-| Flag | Description |
-|------|-------------|
-| `--dataset`, `-d` | Dataset `img/` directory (required, used to pick a caption) |
-| `--output`, `-o` | Training output directory to scan for LoRAs (required) |
-| `--caption`, `-c` | Caption for all images (default: random pick from dataset) |
-| `--seed` | Inference seed (default: from config or 42) |
-| `--eval-config` | Path to eval config JSON |
-| `--sd-server-path` | Path to `sd-server` binary (default: from config) |
-| `--server-url` | sd-server URL (default: from config or `http://127.0.0.1:1234`) |
-| `--dry-run` | List discovered LoRAs without generating images |
-| `--verbose`, `-v` | Enable debug logging |
 
 ## Default Parameters
 
@@ -398,14 +372,11 @@ scripts/
   dataset_toml.py           ← kohya-ss dataset config generation
   zip_training_data.py      ← training data zip backups
   training_chart.py         ← TensorBoard metrics parsing, ASCII + PNG charts
+  util.py                   ← shared atomic JSON writer
   swap_metadata.py          ← clean ss_tag_frequency metadata from .tags files
-  evaluation.py             ← sd.cpp inference engine (sd-server lifecycle + HTTP)
-  evaluate.py               ← standalone evaluation runner (lora-evaluate)
-  debug_sd_server.py        ← sd-server capability/payload debugging helper
   infer_batch.py            ← batch inference on existing LoRAs (needs sd-cli)
   prompt_generator.py       ← generate test prompts from tags
   tag_extractor.py          ← extract tags from .txt captions
-  model_verify.py           ← verify .safetensors headers
   setup_env.py              ← environment setup helper
   list_loras.py             ← print LoRA tags for prompt use
   dedupe_images.py          ← find near-duplicate images, keep highest quality (dry run default, --apply deletes)
@@ -421,7 +392,7 @@ tests/                      ← test suite
 - A full kohya argument namespace is built from upstream defaults, then wrapper values override
 - The image-only 2D Qwen-Image VAE is used by default (official weights are converted on load): numerically equivalent to the 3D VAE for single images, ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE
 - `--validate` writes a `.validation.json` marker - training checks for this before starting
-- `--rebalance-buckets` (on by default) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
+- Bucket rebalancing (on by default, disable with `--no-rebalance-buckets`) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
 - Character training is two sequential in-process kohya runs: 40% of the budget at the starting LR (lock in identity), then 60% at 1/5 LR trained on top of phase 1's LoRA via `--network_weights` (slow shading/detail pass). Each phase has a fresh optimizer and cosine schedule. Style training stays a single run.
 - Checkpoints saved at 50% and 75% of the total budget (final model always saved); character training also keeps the phase 1 boundary as a checkpoint (step 400 at bs=4)
 - Auto max_steps (total across phases): character (bs4=1000, bs3=1350, bs2=2000, bs1=4000), style (bs4=1200, bs3=1600, bs2=2000, bs1=3200)

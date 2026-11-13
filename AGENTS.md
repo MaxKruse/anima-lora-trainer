@@ -12,12 +12,13 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/cli_args.py` — argument parser, param parsing
   - `scripts/constants.py` — character/style defaults, model paths, validation limits
   - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place) + training plan math: auto step budgets (`calculate_max_steps`), phase plan (`build_training_phases`), checkpoint placement (`relative_keep_points`, `compute_save_interval`)
-  - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target
+  - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target. `plan_for_repeats(num_images, batch_size, repeats, max_steps)` is the single math path from a (repeats, budget) plan to coverage stats; `plan_coverage` derives the auto repeats and delegates
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
   - `scripts/zip_training_data.py` — archives training images into a backup zip
   - `scripts/training_chart.py` — per-step metrics collector, ASCII terminal chart, PNG chart generation
-- **Utility scripts**: `dedupe_images.py`, `infer_batch.py`, `list_loras.py`, `model_verify.py`, `prompt_generator.py`, `tag_extractor.py`, `setup_env.py`
+  - `scripts/util.py` — shared atomic `write_json` (tmp file + rename)
+- **Utility scripts**: `dedupe_images.py`, `infer_batch.py`, `list_loras.py`, `prompt_generator.py`, `tag_extractor.py`, `setup_env.py`
 
 ## Dataset Structure
 
@@ -102,4 +103,4 @@ datasets/emiru/img/
   image001.txt    ← comma-separated tags
 ```
 
-Recommended: 12-20 images. `--validate` warns below 10 or above 25 images per folder (15 per outfit folder).
+Recommended: 12-20 images. `--validate` warns below 10 images per folder, above 25 for the `img/` root folder, and above 15 for outfit subfolders (the 25 base max applies to the root path only, never to the first-discovered subset).

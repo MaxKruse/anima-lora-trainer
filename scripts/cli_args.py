@@ -175,16 +175,11 @@ Examples:
         help=f"Keep first N tokens from shuffle [default: {SHARED_DEFAULTS['keep_tokens']}]",
     )
     parser.add_argument(
-        "--rebalance-buckets",
-        action="store_true",
-        default=SHARED_DEFAULTS["rebalance_buckets"],
-        help="Detect dominant bucket skew (>20%% default) and redistribute by cropping excess images to adjacent buckets [default: on]",
-    )
-    parser.add_argument(
         "--no-rebalance-buckets",
         action="store_false",
         dest="rebalance_buckets",
-        help="Disable bucket rebalancing",
+        default=SHARED_DEFAULTS["rebalance_buckets"],
+        help="Disable bucket rebalancing (on by default)",
     )
     parser.add_argument(
         "--bucket-dominance-threshold",
@@ -209,19 +204,6 @@ Examples:
         action="store_true",
         default=SHARED_DEFAULTS["compile"],
         help="Per-block torch.compile for the DiT (requires triton-windows); adds VRAM + per-bucket recompile overhead [default: off]",
-    )
-
-    # Evaluation
-    parser.add_argument(
-        "--evaluate",
-        action="store_true",
-        help="Run sd.cpp inference on the trained LoRA after training completes",
-    )
-    parser.add_argument(
-        "--eval-config",
-        type=str,
-        default=None,
-        help="Path to eval config JSON",
     )
 
     return parser

@@ -31,15 +31,9 @@ _project_root = str(Path(__file__).resolve().parent.parent)
 if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
+from scripts.constants import MODEL_PATHS
 from scripts.prompt_generator import generate_test_prompt
-from scripts.tag_extractor import extract_tags
-
-# Default model paths for sd-cli inference
-_DEFAULT_MODELS = {
-    "diffusion_model": "models/diffusion_model/anima-base-v1.0.safetensors",
-    "vae": "models/vae/qwen_image_vae.safetensors",
-    "text_encoder": "models/text_encoder/qwen_3_06b_base.safetensors",
-}
+from scripts.tag_extractor import extract_tags, split_tags
 
 # Anima-optimized inference defaults
 _NEGATIVE_PROMPT = "worst quality, low quality, blurry, bad anatomy, deformed hands"
@@ -87,7 +81,7 @@ def find_trigger_word(directory: str) -> str | None:
         content = f.read_text(encoding="utf-8", errors="replace").strip()
         if not content:
             continue
-        tags = {t.strip().lower() for t in content.split(",") if t.strip()}
+        tags = {t.lower() for t in split_tags(content)}
         all_file_tags.append(tags)
 
     if len(all_file_tags) < 2:
@@ -226,17 +220,17 @@ def main():
     )
     parser.add_argument(
         "--diffusion-model",
-        default=_DEFAULT_MODELS["diffusion_model"],
+        default=MODEL_PATHS["diffusion_model"],
         help="Path to diffusion model",
     )
     parser.add_argument(
         "--vae",
-        default=_DEFAULT_MODELS["vae"],
+        default=MODEL_PATHS["vae"],
         help="Path to VAE model",
     )
     parser.add_argument(
         "--llm",
-        default=_DEFAULT_MODELS["text_encoder"],
+        default=MODEL_PATHS["text_encoder"],
         help="Path to text encoder / LLM model",
     )
     parser.add_argument(

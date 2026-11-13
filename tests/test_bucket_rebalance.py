@@ -33,43 +33,56 @@ def test_plan_bucket_rebalance_detects_skew():
     assert plan is not None
     assert plan["dominant_bucket"] == (848, 1184)
     assert plan["dominant_share"] > 0.35
-    assert plan["augment_count"] > 0
+    assert plan["images_to_move"] > 0
+    assert len(plan["target_buckets"]) == 3
 
 
-def test_plan_bucket_rebalance_ensures_min_coverage():
-    """When there are many small buckets, augment_count >= number of target buckets."""
-    # 14 dominant + 10 buckets with 1 image each = 24 total
-    # needed = ceil(14/0.35 - 24) = ceil(40 - 24) = 16
-    # But there are 10 target buckets, so min coverage = 10
-    # augment_count = max(16, 10) = 16 (needed wins)
+def test_plan_bucket_rebalance_moves_exact_formula():
+    """images_to_move = min(dominant_count, max_augmented_images, max(1, needed))."""
+    # dominant 14 of 20, threshold 0.35:
+    # needed = ceil(14/0.35 - 20) = 20; move = min(14, 64, 20) = 14
     counts = {
         (848, 1184): 14,
+        (1024, 1024): 2,
+        (784, 1312): 2,
+        (912, 1136): 2,
     }
-    for i in range(10):
-        counts[(700 + i * 16, 1300 + (i % 3) * 16)] = 1
 
     plan = plan_bucket_rebalance(counts, dominance_threshold=0.35, max_augmented_images=64)
 
     assert plan is not None
-    assert plan["augment_count"] >= len(plan["target_buckets"])
+    assert plan["images_to_move"] == 14
 
 
-def test_plan_bucket_rebalance_min_coverage_when_needed_is_low():
-    """When needed < target bucket count, use target bucket count."""
-    # 10 dominant + 8 buckets with 1 image each = 18 total
-    # needed = ceil(10/0.35 - 18) = ceil(28.57 - 18) = 11
-    # target buckets = 8
-    # augment_count = max(11, 8) = 11
+def test_plan_bucket_rebalance_respects_max_augmented_images():
+    # same distribution, cap 3 -> 3
     counts = {
-        (848, 1184): 10,
+        (848, 1184): 14,
+        (1024, 1024): 2,
+        (784, 1312): 2,
+        (912, 1136): 2,
     }
-    for i in range(8):
-        counts[(700 + i * 16, 1300 + (i % 2) * 16)] = 1
 
-    plan = plan_bucket_rebalance(counts, dominance_threshold=0.35, max_augmented_images=64)
+    plan = plan_bucket_rebalance(counts, dominance_threshold=0.35, max_augmented_images=3)
 
     assert plan is not None
-    assert plan["augment_count"] >= len(plan["target_buckets"])
+    assert plan["images_to_move"] == 3
+
+
+def test_plan_bucket_rebalance_moves_needed_when_small():
+    # dominant 9 of 18, threshold 0.4:
+    # needed = ceil(9/0.4 - 18) = 5; move = min(9, 64, 5) = 5
+    counts = {
+        (848, 1184): 9,
+        (700, 1300): 3,
+        (716, 1316): 3,
+        (732, 1332): 3,
+    }
+
+    plan = plan_bucket_rebalance(counts, dominance_threshold=0.4, max_augmented_images=64)
+
+    assert plan is not None
+    assert plan["images_to_move"] == 5
 
 
 def test_plan_bucket_rebalance_skips_balanced_distribution():

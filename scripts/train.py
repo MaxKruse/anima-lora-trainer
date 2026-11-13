@@ -49,10 +49,8 @@ from scripts.dataset_toml import (
     discover_subsets,
     generate_dataset_toml,
 )
-from scripts.coverage_model import (
-    min_steps_for_coverage,
-    pair_coverage_probability,
-)
+from scripts.coverage_model import plan_for_repeats
+from scripts.util import write_json
 from scripts.validation import (
     build_training_phases,
     calculate_max_steps,
@@ -64,14 +62,9 @@ from scripts.validation import (
     relative_keep_points,
     validate_dataset,
 )
-from scripts.evaluation import (
-    load_eval_config,
-    pick_caption,
-    run_evaluation,
-)
 from scripts.training_chart import (
     generate_png_chart,
-    parse_tensorboard_events,
+    parse_multi_phase_events,
     print_training_summary,
 )
 from scripts.swap_metadata import swap_metadata_on_all
@@ -83,13 +76,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     datefmt="%H:%M:%S",
 )
-
-
-def _write_json(path: Path, data: dict[str, Any]) -> None:
-    """Atomic JSON write."""
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    tmp.replace(path)
 
 
 # ── Utility functions ────────────────────────────────────────────────────
@@ -135,17 +121,16 @@ def _log_coverage_plan(
     auto: bool,
 ) -> None:
     """Log pair-coverage stats for the planned (repeats, budget)."""
-    s = pair_coverage_probability(total_images, batch_size, repeats, max_steps)
-    steps_per_epoch = math.ceil(total_images * repeats / batch_size)
+    plan = plan_for_repeats(total_images, batch_size, repeats, max_steps)
     source = "auto" if auto else "manual"
-    epochs = max(1, math.ceil(max_steps / steps_per_epoch)) if steps_per_epoch else 1
     logger.info(
         "Coverage plan (%s repeats=%d): %d steps/epoch, %d epoch(s) over %d steps",
-        source, repeats, steps_per_epoch, epochs, max_steps,
+        source, plan.repeats, plan.steps_per_epoch, plan.epochs, max_steps,
     )
-    if s is None:
+    if plan.pair_meet_probability is None:
         logger.info("  pair coverage: n/a (needs batch size >= 2 and at least 2 images)")
         return
+    s = plan.pair_meet_probability
     if s >= 1.0 - 1e-12:
         logger.info("  per-pair meet probability: 100.0%% (complete)")
         expected = float(total_images - 1)
@@ -153,9 +138,8 @@ def _log_coverage_plan(
         logger.info("  per-pair meet probability: %.1f%%", s * 100)
         expected = (total_images - 1) * s
     logger.info("  expected partners seen: %.1f / %d", expected, total_images - 1)
-    m_star = min_steps_for_coverage(total_images, batch_size)
-    if m_star is not None:
-        logger.info("  min steps for 95%% partners at 95%% confidence: %d", m_star)
+    if plan.min_steps_for_target is not None:
+        logger.info("  min steps for 95%% partners at 95%% confidence: %d", plan.min_steps_for_target)
 
 
 def _build_config_from_params(params: dict[str, Any], training_type: str) -> dict[str, Any]:
@@ -167,16 +151,13 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
     repeats = params.get("repeats")
     if total_images and repeats is None:
         repeats = calculate_repeats(total_images, batch_size, effective_steps)
-    s = (
-        pair_coverage_probability(total_images, batch_size, repeats, effective_steps)
+    plan = (
+        plan_for_repeats(total_images, batch_size, repeats, effective_steps)
         if total_images and repeats
         else None
     )
-    m_star = (
-        min_steps_for_coverage(total_images, batch_size)
-        if total_images and s is not None
-        else None
-    )
+    s = plan.pair_meet_probability if plan else None
+    m_star = plan.min_steps_for_target if plan else None
 
     return {
         "training_type": training_type,
@@ -233,7 +214,7 @@ def _write_training_config(
     }
 
     config_path = output_dir / "training_config.json"
-    _write_json(config_path, config)
+    write_json(config_path, config)
     logger.info("Wrote training config: %s", config_path)
 
 
@@ -247,30 +228,6 @@ def _count_images_in_dir(image_dir: str) -> int:
         for entry in path.iterdir()
         if entry.is_file() and entry.suffix.lower() in IMAGE_EXTENSIONS
     )
-
-
-def _find_latest_state_dir(perm_dir: Path, phase_output_name: str) -> Path | None:
-    """Find the latest accelerator state directory for a phase (for resume)."""
-    if not perm_dir.exists():
-        return None
-
-    pattern_prefix = f"{phase_output_name}-step"
-    suffix = "-state"
-    state_dirs = [
-        d for d in perm_dir.iterdir()
-        if d.is_dir()
-        and d.name.startswith(pattern_prefix)
-        and d.name.endswith(suffix)
-    ]
-    if state_dirs:
-        state_dirs.sort(key=lambda d: d.name)
-        return state_dirs[-1]
-
-    final_state = perm_dir / f"{phase_output_name}-state"
-    if final_state.is_dir():
-        return final_state
-
-    return None
 
 
 def _get_resume_info(perm_dir: Path) -> dict[str, Any]:
@@ -309,15 +266,58 @@ class _TqdmProgressWrapper(tqdm):
 
     def update(self, n: int = 1) -> Any:
         self._step_count += n
-        for cb in self._callbacks:
-            try:
-                cb(self._step_count, self)
-            except Exception:
-                pass
+        # Only the main training bar (desc="steps") drives the step
+        # callback; kohya also creates validation bars that would
+        # otherwise pollute the step count.
+        if getattr(self, "desc", None) == "steps":
+            for cb in self._callbacks:
+                try:
+                    cb(self._step_count, self)
+                except Exception:
+                    pass
         if self._cancel_path and self._cancel_path.exists():
             logger.info("Cancel signal detected")
             raise KeyboardInterrupt("Training cancelled")
         return super().update(n)
+
+
+_original_tqdm: Any = None
+
+
+def _install_progress_tracking() -> None:
+    """Patch tqdm on kohya's own module binding.
+
+    train_network does `from tqdm import tqdm`, so its `tqdm` name is
+    resolved at its import time - patching the tqdm module later would
+    miss it. Patching both keeps the wrapper active no matter which
+    binding kohya (or library modules) use.
+    """
+    global _original_tqdm
+    import tqdm as tqdm_module
+
+    try:
+        import train_network
+    except ImportError:
+        return  # kohya not importable yet; nothing to patch
+    _original_tqdm = tqdm_module.tqdm
+    tqdm_module.tqdm = _TqdmProgressWrapper
+    train_network.tqdm = _TqdmProgressWrapper
+
+
+def _uninstall_progress_tracking() -> None:
+    """Restore the original tqdm bindings (no-op if never installed)."""
+    global _original_tqdm
+    if _original_tqdm is None:
+        return
+    import tqdm as tqdm_module
+
+    tqdm_module.tqdm = _original_tqdm
+    try:
+        import train_network
+        train_network.tqdm = _original_tqdm
+    except ImportError:
+        pass
+    _original_tqdm = None
 
 
 # ── Per-phase checkpoint bookkeeping ────────────────────────────────────
@@ -382,7 +382,6 @@ def _build_kohya_args(
     kohya_parser: Any,
     tb_logs_dir: Path,
     network_weights: str | None,
-    resume: Path | None,
 ) -> Any:
     """Build a full kohya-ss Namespace using parser defaults + overrides.
 
@@ -436,8 +435,6 @@ def _build_kohya_args(
     tb_logs_dir.mkdir(parents=True, exist_ok=True)
     args.logging_dir = str(tb_logs_dir)
     args.log_with = "tensorboard"
-    if resume:
-        args.resume = str(resume)
     return args
 
 
@@ -495,7 +492,7 @@ def run_single_training(
         "total_steps": total_steps,
         "avg_loss": None,
     }
-    _write_json(manifest_path, manifest)
+    write_json(manifest_path, manifest)
 
     manual_repeats = params.get("repeats")
     base_repeats = (
@@ -539,9 +536,6 @@ def run_single_training(
     dataset_toml_path = output_dir / "dataset.toml"
     generate_dataset_toml(
         batch_size=params["batch_size"],
-        num_images=total_images,
-        epochs=4,
-        num_repeats=base_repeats,
         output_path=str(dataset_toml_path),
         resolution=params.get("resolution", 768),
         cache_text_encoder_outputs=params.get("cache_text_encoder", False),
@@ -568,6 +562,9 @@ def run_single_training(
     exit_code = 0
     cancel_path = _project_root / "jobs" / f"{job_id}.cancel"
     tb_logs_dir = output_dir / ".tb_logs"
+    # (phase TB dir, overall step offset) of each phase actually trained,
+    # for merging the per-phase events into one chart series.
+    tb_phases: list[tuple[Path, int]] = []
     lora_name = params["lora_name"]
     # Phase context for the step callback (updated per phase).
     phase_ctx = {"no": 0, "offset": 0}
@@ -585,12 +582,10 @@ def run_single_training(
             manifest["current_step"] = current_step
             manifest["total_steps"] = total_steps
             manifest["avg_loss"] = avg_loss
-            _write_json(manifest_path, manifest)
+            write_json(manifest_path, manifest)
 
     _TqdmProgressWrapper.set_callbacks([_on_step], cancel_path)
-    import tqdm as tqdm_module
-    _real_tqdm = tqdm_module.tqdm
-    tqdm_module.tqdm = _TqdmProgressWrapper
+    _install_progress_tracking()
 
     try:
         from anima_train_network import AnimaNetworkTrainer, setup_parser as setup_anima_parser
@@ -625,17 +620,19 @@ def run_single_training(
                 offset += phase["steps"]
                 continue
 
+            # Each phase logs to its own dir (kohya appends a timestamp
+            # subdir); the offset places it on the overall step axis.
+            phase_tb_dir = tb_logs_dir / f"phase{phase_no}"
+            tb_phases.append((phase_tb_dir, offset))
+
             keep_points = relative_keep_points(total_steps, offset, phase["steps"])
             previous_model = (
                 output_dir / f"{lora_name}-step{offset:08d}.safetensors"
                 if phase["init_from_previous"] else None
             )
-            state_dir = _find_latest_state_dir(output_dir, phase_output_name)
-            resume_phase = state_dir if state_dir else None
             logger.info(
-                "Phase %d/%d: %d steps @ lr=%.6g%s",
+                "Phase %d/%d: %d steps @ lr=%.6g",
                 phase_no, len(phases), phase["steps"], phase["learning_rate"],
-                f" (resuming from state)" if resume_phase else "",
             )
             if previous_model is not None:
                 logger.info("  initializing from previous phase: %s", previous_model.name)
@@ -644,10 +641,9 @@ def run_single_training(
             _reset_kohya_global_state()
             args = _build_kohya_args(
                 params, phase, phase_output_name, keep_points, kohya_parser,
-                tb_logs_dir,
+                phase_tb_dir,
                 network_weights=str(previous_model)
-                if previous_model is not None and resume_phase is None else None,
-                resume=resume_phase,
+                if previous_model is not None else None,
             )
             train_util.verify_command_line_training_args(args)
 
@@ -713,7 +709,7 @@ def run_single_training(
         )
         if error_message:
             manifest["error"] = error_message
-        _write_json(manifest_path, manifest)
+        write_json(manifest_path, manifest)
 
         try:
             import torch
@@ -721,11 +717,11 @@ def run_single_training(
                 torch.cuda.empty_cache()
         except Exception:
             pass
-        tqdm_module.tqdm = _real_tqdm
+        _uninstall_progress_tracking()
         if cancel_path.exists():
             cancel_path.unlink(missing_ok=True)
 
-        m_steps, m_loss, m_lr = parse_tensorboard_events(tb_logs_dir)
+        m_steps, m_loss, m_lr = parse_multi_phase_events(tb_phases)
 
         return {
             "status": manifest["status"],
@@ -838,12 +834,6 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
                 logger.warning(
                     "matplotlib not installed \u2014 skip PNG chart. Install with: uv add matplotlib"
                 )
-
-        # Post-training evaluation
-        if args.evaluate:
-            print(f"\n--- Running evaluation ---")
-            eval_config = load_eval_config(args.eval_config)
-            run_evaluation(eval_config, str(img_dir), str(work_dir))
     else:
         print(f"\n\u2717 Training {result['status']}: exit code {result.get('exit_code')}", file=sys.stderr)
         sys.exit(1)

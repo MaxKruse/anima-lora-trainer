@@ -27,13 +27,20 @@ def _find_events_file(tb_dir: Path) -> Path | None:
 
 def parse_tensorboard_events(
     tb_dir: Path,
+    step_offset: int = 0,
 ) -> tuple[list[int], list[float], list[float]]:
     """Parse TensorBoard events from a kohya-ss training run.
 
     Reads the events file and extracts per-step loss and learning rate values.
 
+    Args:
+        tb_dir: Directory containing (or under which) the events file lives.
+        step_offset: Added to every parsed step. Multi-phase runs log each
+            phase to its own dir with steps restarting at 1; the offset
+            places a phase's series on the overall step axis.
+
     Returns:
-        (steps, avg_loss, lr_values) — parallel lists indexed by step.
+        (steps, avg_loss, lr_values) - parallel lists indexed by step.
         Empty lists if no events file found or parsing fails.
     """
     events_path = _find_events_file(tb_dir)
@@ -88,16 +95,42 @@ def parse_tensorboard_events(
     if loss_tag is not None:
         loss_events = ea.Scalars(loss_tag)
         for ev in loss_events:
-            steps.append(ev.step)
+            steps.append(ev.step + step_offset)
             avg_loss.append(ev.value)
 
     if lr_tag is not None and steps:
         lr_events = ea.Scalars(lr_tag)
-        lr_by_step = {ev.step: ev.value for ev in lr_events}
+        lr_by_step = {ev.step + step_offset: ev.value for ev in lr_events}
         for step in steps:
             lr_values.append(lr_by_step.get(step, 0.0))
 
     return steps, avg_loss, lr_values
+
+
+def parse_multi_phase_events(
+    phases: list[tuple[Path, int]],
+) -> tuple[list[int], list[float], list[float]]:
+    """Parse TensorBoard events across per-phase log dirs.
+
+    Each kohya phase logs to its own directory (phase 1, phase 2, ...)
+    with steps restarting at 1. *phases* carries (dir, step_offset) for
+    each phase actually trained, in phase order; the result is one merged
+    series on the overall step axis, sorted by step.
+    """
+    steps: list[int] = []
+    losses: list[float] = []
+    lrs: list[float] = []
+    for dir_path, offset in phases:
+        p_steps, p_loss, p_lr = parse_tensorboard_events(dir_path, step_offset=offset)
+        steps.extend(p_steps)
+        losses.extend(p_loss)
+        lrs.extend(p_lr)
+
+    if not steps:
+        return [], [], []
+    order = sorted(range(len(steps)), key=lambda i: steps[i])
+    merged_lr = [lrs[i] for i in order] if len(lrs) == len(steps) else []
+    return [steps[i] for i in order], [losses[i] for i in order], merged_lr
 
 
 # ── ASCII chart ──────────────────────────────────────────────────────────

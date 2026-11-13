@@ -80,7 +80,7 @@ class TestKohyaArgsVae:
 
         phase = {"steps": 100, "learning_rate": 0.0001, "init_from_previous": False}
         return _build_kohya_args(
-            params, phase, "Name", [], _Parser(), tmp_path / "tb", None, None
+            params, phase, "Name", [], _Parser(), tmp_path / "tb", None
         )
 
     @staticmethod
