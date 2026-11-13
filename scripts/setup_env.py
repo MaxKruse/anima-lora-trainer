@@ -122,7 +122,6 @@ dependencies = [
 
 [project.scripts]
 lora-train = "scripts.train:main"
-lora-evaluate = "scripts.evaluate:main"
 
 [dependency-groups]
 dev = [

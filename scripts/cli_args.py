@@ -206,19 +206,6 @@ Examples:
         help="Per-block torch.compile for the DiT (requires triton-windows); adds VRAM + per-bucket recompile overhead [default: off]",
     )
 
-    # Evaluation
-    parser.add_argument(
-        "--evaluate",
-        action="store_true",
-        help="Run sd.cpp inference on the trained LoRA after training completes",
-    )
-    parser.add_argument(
-        "--eval-config",
-        type=str,
-        default=None,
-        help="Path to eval config JSON",
-    )
-
     return parser
 
 

@@ -7,7 +7,7 @@ Train Anima character and style LoRA models via a lightweight CLI wrapper around
 - **Python 3.10+** with [uv](https://docs.astral.sh/uv/)
 - **NVIDIA GPU** (RTX 30-series or newer, CUDA-enabled)
 - **Base model files** (see [Model Setup](#model-setup) below)
-- **sd.cpp** (`sd-server` binary) - only needed for evaluation (`--evaluate`, `lora-evaluate`)
+- **sd.cpp** (`sd-cli` binary) - only needed for batch inference on existing LoRAs (`scripts/infer_batch.py`), not for training
 
 ## Installation
 
@@ -49,18 +49,16 @@ uv run python scripts/train.py --type character --dataset datasets/my-char/ --va
 
 ### CLI Commands
 
-After `uv sync`, two commands are registered and available from the venv:
+After `uv sync`, the following command is registered and available from the venv:
 
 | Command | Description |
 |---------|-------------|
 | `lora-train` | Train LoRAs (character or style) |
-| `lora-evaluate` | Run inference on trained LoRAs for comparison |
 
-Use them with `uv run` (no activation needed):
+Use it with `uv run` (no activation needed):
 ```bash
 uv run lora-train --type character --dataset datasets/my-char/ --validate
 uv run lora-train --type character --dataset datasets/my-char/ --name MyChar
-uv run lora-evaluate --dataset datasets/my-char/img/ --output datasets/my-char/out/
 ```
 
 Or activate the venv first and call them directly:
@@ -267,29 +265,6 @@ echo > jobs/<lora-name>.cancel
 | `--bucket-rebalance-max-aug` | 64 | Max augmented crops for rebalance |
 | `--bucket-rebalance-seed` | 42 | RNG seed for rebalance crop generation |
 
-### Evaluation
-
-| Flag | Description |
-|------|-------------|
-| `--evaluate` | Run sd.cpp inference on all LoRAs in the output dir after training (samples go to `out/samples/`) |
-| `--eval-config` | Path to eval config JSON |
-
-Evaluation (both the post-training `--evaluate` flag and the standalone runner) uses one shared pipeline: it starts `sd-server` itself (binary path from the eval config), discovers every LoRA in the output directory (top-level files, `.work/` checkpoints, and per-perm subdirectories), generates images at fixed resolutions (832x1216, 1024x1024, 1280x768) with a 1.5x hires fix for each, then stops the server. Samples are written to `<output>/samples/`. `eval.config.json` is created automatically with defaults if missing - see `eval.config.example.json`.
-
-`lora-evaluate` (standalone registered CLI command) flags:
-
-| Flag | Description |
-|------|-------------|
-| `--dataset`, `-d` | Dataset `img/` directory (required, used to pick a caption) |
-| `--output`, `-o` | Training output directory to scan for LoRAs (required) |
-| `--caption`, `-c` | Caption for all images (default: random pick from dataset) |
-| `--seed` | Inference seed (default: from config or 42) |
-| `--eval-config` | Path to eval config JSON |
-| `--sd-server-path` | Path to `sd-server` binary (default: from config) |
-| `--server-url` | sd-server URL (default: from config or `http://127.0.0.1:1234`) |
-| `--dry-run` | List discovered LoRAs without generating images |
-| `--verbose`, `-v` | Enable debug logging |
-
 ## Default Parameters
 
 ### Character Training
@@ -399,8 +374,6 @@ scripts/
   training_chart.py         ← TensorBoard metrics parsing, ASCII + PNG charts
   util.py                   ← shared atomic JSON writer
   swap_metadata.py          ← clean ss_tag_frequency metadata from .tags files
-  evaluation.py             ← sd.cpp inference engine (sd-server lifecycle + HTTP)
-  evaluate.py               ← standalone evaluation runner (lora-evaluate)
   infer_batch.py            ← batch inference on existing LoRAs (needs sd-cli)
   prompt_generator.py       ← generate test prompts from tags
   tag_extractor.py          ← extract tags from .txt captions

@@ -62,10 +62,6 @@ from scripts.validation import (
     relative_keep_points,
     validate_dataset,
 )
-from scripts.evaluation import (
-    load_eval_config,
-    run_evaluation,
-)
 from scripts.training_chart import (
     generate_png_chart,
     parse_multi_phase_events,
@@ -838,12 +834,6 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
                 logger.warning(
                     "matplotlib not installed \u2014 skip PNG chart. Install with: uv add matplotlib"
                 )
-
-        # Post-training evaluation
-        if args.evaluate:
-            print(f"\n--- Running evaluation ---")
-            eval_config = load_eval_config(args.eval_config)
-            run_evaluation(eval_config, str(output_base), str(img_dir))
     else:
         print(f"\n\u2717 Training {result['status']}: exit code {result.get('exit_code')}", file=sys.stderr)
         sys.exit(1)

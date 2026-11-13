@@ -1,4 +1,4 @@
-"""Generate evaluation and test prompts from a pool of tags."""
+"""Generate test prompts from a pool of tags."""
 
 import random
 

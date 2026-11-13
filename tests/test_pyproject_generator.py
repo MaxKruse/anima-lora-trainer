@@ -73,7 +73,6 @@ class TestGeneratePyprojectToml:
         parsed = toml.loads(output_path.read_text())
         scripts = parsed["project"].get("scripts", {})
         assert scripts.get("lora-train") == "scripts.train:main"
-        assert scripts.get("lora-evaluate") == "scripts.evaluate:main"
 
     def test_generated_toml_is_valid(self, tmp_path):
         """Generated toml should parse round-trip."""
