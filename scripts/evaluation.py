@@ -204,6 +204,51 @@ def discover_lora_files(output_dir: str) -> list[tuple[Path, str]]:
     return results
 
 
+def discover_all_loras(output_dir: Path) -> list[tuple[Path, str]]:
+    """Discover all .safetensors LoRA files in a training output dir.
+
+    Handles three layouts:
+      1. Single run:  output_dir/.work/<name>.safetensors
+      2. Matrix run:  output_dir/<perm-name>/<name>.safetensors
+      3. Flat:        output_dir/<name>.safetensors (top-level files)
+
+    Returns list of (file_path, display_label) tuples, sorted by label.
+    Subdirectory labels are prefixed with the parent folder name; a
+    top-level copy of a LoRA already found in .work/ is skipped.
+    """
+    results: list[tuple[Path, str]] = []
+
+    if not output_dir.is_dir():
+        logger.error("Output directory does not exist: %s", output_dir)
+        return results
+
+    # Single-run .work/ subdirectory
+    work_dir = output_dir / ".work"
+    if work_dir.is_dir():
+        for lora_path, lora_name in discover_lora_files(str(work_dir)):
+            results.append((lora_path, lora_name))
+
+    # Immediate subdirectories (matrix runs)
+    perm_dirs = sorted(
+        d for d in output_dir.iterdir()
+        if d.is_dir() and d.name != ".work" and d.name != "samples"
+    )
+    for perm_dir in perm_dirs:
+        for lora_path, lora_name in discover_lora_files(str(perm_dir)):
+            results.append((lora_path, f"{perm_dir.name}/{lora_name}"))
+
+    # Top-level .safetensors (copied final models), deduped by stem
+    existing_stems = {r[0].stem for r in results}
+    for entry in output_dir.iterdir():
+        if (entry.is_file()
+                and entry.suffix.lower() == ".safetensors"
+                and entry.stem not in existing_stems):
+            results.append((entry, entry.stem))
+
+    results.sort(key=lambda x: x[1])
+    return results
+
+
 # ── sd-server lifecycle ──────────────────────────────────────────────────
 
 def _build_server_command(config: dict, lora_dirs: list[str]) -> list[str]:
@@ -705,24 +750,27 @@ def run_inference(
 
 def run_evaluation(
     config: dict,
-    dataset_dir: str,
     output_dir: str,
+    dataset_dir: str | None = None,
     caption: str | None = None,
 ) -> int:
     """Run full evaluation: start server, generate images, stop server.
 
-    Starts sd-server with the configured model and LoRA directories,
-    waits for it to be ready, runs inference for each LoRA at all
-    resolutions, then stops the server.
+    The single evaluation orchestrator used by both the standalone
+    --evaluate runner and post-training evaluation.
 
-    For each LoRA file in output_dir, generates images at all configured
-    resolutions via sd-server. Images are saved to output_dir/samples/.
+    Starts sd-server with the configured model and LoRA directories,
+    waits for readiness, discovers all LoRAs in output_dir (flat,
+    .work/, and per-perm subdirectory layouts), runs inference for
+    each at all EVAL_RESOLUTIONS, then stops the server. Images are
+    saved to output_dir/samples/.
 
     Args:
         config: Eval config dict (from load_eval_config).
-        dataset_dir: Path to dataset img/ directory (for caption selection).
         output_dir: Path to directory containing LoRA .safetensors files.
-        caption: Pre-selected caption string. If None, picks one randomly.
+        dataset_dir: Path to dataset img/ directory, used to pick a
+            random caption when *caption* is None.
+        caption: Pre-selected caption string.
 
     Returns:
         Number of successful inferences.
@@ -733,26 +781,24 @@ def run_evaluation(
     proc: subprocess.Popen | None = None
 
     try:
-        # Start sd-server
         proc = _start_server(config, out_path)
 
-        # Wait for server to be ready
         if not _wait_for_server_ready(server_url, startup_timeout):
             return 0
 
-        # Pick caption
         if caption is None:
+            if dataset_dir is None:
+                logger.error("No caption given and no dataset_dir to pick one from")
+                return 0
             try:
                 caption = pick_caption(dataset_dir)
             except ValueError as e:
                 logger.error("Cannot pick caption for evaluation: %s", e)
                 return 0
 
-        # Discover LoRA files (use the discover_all_loras from evaluate.py instead)
-        # But we keep the simple version here for the library API
-        lora_files = discover_lora_files(output_dir)
+        lora_files = discover_all_loras(out_path)
         if not lora_files:
-            logger.warning("No LoRA files found in %s — skipping evaluation", output_dir)
+            logger.warning("No LoRA files found in %s - skipping evaluation", output_dir)
             return 0
 
         samples_dir = out_path / "samples"
@@ -760,13 +806,15 @@ def run_evaluation(
 
         total = len(lora_files) * len(EVAL_RESOLUTIONS)
         success_count = 0
+        failed_count = 0
 
-        for lora_path, lora_name in lora_files:
+        for lora_idx, (lora_path, label) in enumerate(lora_files, 1):
+            logger.info("[%d/%d] Evaluating: %s", lora_idx, len(lora_files), label)
             for width, height in EVAL_RESOLUTIONS:
                 ok = run_inference(
                     config,
                     lora_path,
-                    lora_name,
+                    lora_path.stem,
                     caption,
                     width,
                     height,
@@ -775,11 +823,14 @@ def run_evaluation(
                 if ok:
                     success_count += 1
                 else:
-                    (samples_dir / f"{lora_name}-{width}x{height}.png").unlink(missing_ok=True)
+                    failed_count += 1
+                    (samples_dir / f"{lora_path.stem}-{width}x{height}.png").unlink(
+                        missing_ok=True
+                    )
 
         logger.info(
-            "Evaluation complete: %d/%d images generated in %s",
-            success_count, total, samples_dir,
+            "Evaluation complete: %d/%d images generated in %s (%d failed)",
+            success_count, total, samples_dir, failed_count,
         )
         return success_count
 

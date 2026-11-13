@@ -63,7 +63,6 @@ from scripts.validation import (
 )
 from scripts.evaluation import (
     load_eval_config,
-    pick_caption,
     run_evaluation,
 )
 from scripts.training_chart import (
@@ -850,7 +849,7 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
         if args.evaluate:
             print(f"\n--- Running evaluation ---")
             eval_config = load_eval_config(args.eval_config)
-            run_evaluation(eval_config, str(img_dir), str(work_dir))
+            run_evaluation(eval_config, str(output_base), str(img_dir))
     else:
         print(f"\n\u2717 Training {result['status']}: exit code {result.get('exit_code')}", file=sys.stderr)
         sys.exit(1)
