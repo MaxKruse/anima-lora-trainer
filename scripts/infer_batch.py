@@ -33,7 +33,7 @@ if _project_root not in sys.path:
 
 from scripts.constants import MODEL_PATHS
 from scripts.prompt_generator import generate_test_prompt
-from scripts.tag_extractor import extract_tags
+from scripts.tag_extractor import extract_tags, split_tags
 
 # Anima-optimized inference defaults
 _NEGATIVE_PROMPT = "worst quality, low quality, blurry, bad anatomy, deformed hands"
@@ -81,7 +81,7 @@ def find_trigger_word(directory: str) -> str | None:
         content = f.read_text(encoding="utf-8", errors="replace").strip()
         if not content:
             continue
-        tags = {t.strip().lower() for t in content.split(",") if t.strip()}
+        tags = {t.lower() for t in split_tags(content)}
         all_file_tags.append(tags)
 
     if len(all_file_tags) < 2:

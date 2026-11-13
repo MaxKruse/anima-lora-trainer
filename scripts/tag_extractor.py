@@ -3,11 +3,20 @@
 from pathlib import Path
 
 
+def split_tags(text: str) -> list[str]:
+    """Split a comma-separated tag string into clean tag strings.
+
+    Strips whitespace around each tag and drops empty entries. No case
+    change - callers that need lowercase tags apply .lower() themselves.
+    """
+    return [tag.strip() for tag in text.split(",") if tag.strip()]
+
+
 def extract_tags(directory: str) -> list[str]:
     """Read all .txt files in *directory* and return a sorted list of unique tags.
 
-    Tags are comma-separated (e.g. "1girl, red hair, large breasts").
-    Empty captions are ignored.
+    Tags are comma-separated (e.g. "1girl, red hair, large breasts");
+    spaces inside a tag are kept. Empty captions are ignored.
     """
     tags: set[str] = set()
 
@@ -16,10 +25,7 @@ def extract_tags(directory: str) -> list[str]:
         if not content:
             continue
 
-        # Tags are comma or space separated
-        for tag in content.replace(",", " ").split():
-            tag = tag.strip().lower()
-            if tag:
-                tags.add(tag)
+        for tag in split_tags(content):
+            tags.add(tag.lower())
 
     return sorted(tags)
