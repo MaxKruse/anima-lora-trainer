@@ -85,8 +85,14 @@ def plan_bucket_rebalance(
 ) -> dict | None:
     """Create a rebalance plan when one bucket dominates too strongly.
 
-    Returns a plan dict with keys: dominant_bucket, dominant_share,
-    augment_count, target_buckets. Returns None if no rebalancing needed.
+    The single math core for bucket rebalancing. images_to_move is
+    min(dominant_count, max_augmented_images, max(1, needed)) where
+    needed = ceil(dominant_count / dominance_threshold - total).
+
+    Returns a plan dict with keys: dominant_bucket, dominant_count,
+    dominant_share, images_to_move, target_buckets. Returns None if no
+    rebalancing is needed (fewer than 3 buckets, no images, or the
+    dominant bucket is below the threshold).
     """
     if len(bucket_counts) < 3:
         return None
@@ -100,23 +106,14 @@ def plan_bucket_rebalance(
         return None
 
     needed = max(0, math.ceil(dominant_count / dominance_threshold - total))
-    available = dominant_count
-    augment_count = min(available, max_augmented_images, max(1, needed))
-
-    # Target buckets: all non-dominant buckets
-    target_buckets = [
-        b for b in bucket_counts if b != dominant_bucket
-    ]
-    # Ensure min coverage: at least one augmented image per target bucket
-    if target_buckets:
-        augment_count = max(augment_count, len(target_buckets))
+    images_to_move = min(dominant_count, max_augmented_images, max(1, needed))
 
     return {
         "dominant_bucket": dominant_bucket,
         "dominant_count": dominant_count,
         "dominant_share": dominant_share,
-        "augment_count": augment_count,
-        "target_buckets": target_buckets,
+        "images_to_move": images_to_move,
+        "target_buckets": [b for b in bucket_counts if b != dominant_bucket],
     }
 
 
@@ -298,8 +295,13 @@ def maybe_build_bucket_rebalance_subset(
         )
         return None
 
-    needed = max(0, math.ceil(dominant_count / dominance_threshold - total))
-    images_to_move = min(dominant_count, max_augmented_images, max(1, needed))
+    plan = plan_bucket_rebalance(
+        bucket_counts, dominance_threshold, max_augmented_images,
+    )
+    if plan is None:
+        logger.info("Bucket rebalance: no plan produced — skipping")
+        return None
+    images_to_move = plan["images_to_move"]
     if images_to_move <= 0:
         logger.info("Bucket rebalance: calculated 0 images to move — skipping")
         return None
