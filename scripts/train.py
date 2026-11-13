@@ -71,7 +71,7 @@ from scripts.evaluation import (
 )
 from scripts.training_chart import (
     generate_png_chart,
-    parse_tensorboard_events,
+    parse_multi_phase_events,
     print_training_summary,
 )
 from scripts.swap_metadata import swap_metadata_on_all
@@ -541,6 +541,9 @@ def run_single_training(
     exit_code = 0
     cancel_path = _project_root / "jobs" / f"{job_id}.cancel"
     tb_logs_dir = output_dir / ".tb_logs"
+    # (phase TB dir, overall step offset) of each phase actually trained,
+    # for merging the per-phase events into one chart series.
+    tb_phases: list[tuple[Path, int]] = []
     lora_name = params["lora_name"]
     # Phase context for the step callback (updated per phase).
     phase_ctx = {"no": 0, "offset": 0}
@@ -598,6 +601,11 @@ def run_single_training(
                 offset += phase["steps"]
                 continue
 
+            # Each phase logs to its own dir (kohya appends a timestamp
+            # subdir); the offset places it on the overall step axis.
+            phase_tb_dir = tb_logs_dir / f"phase{phase_no}"
+            tb_phases.append((phase_tb_dir, offset))
+
             keep_points = relative_keep_points(total_steps, offset, phase["steps"])
             previous_model = (
                 output_dir / f"{lora_name}-step{offset:08d}.safetensors"
@@ -614,7 +622,7 @@ def run_single_training(
             _reset_kohya_global_state()
             args = _build_kohya_args(
                 params, phase, phase_output_name, keep_points, kohya_parser,
-                tb_logs_dir,
+                phase_tb_dir,
                 network_weights=str(previous_model)
                 if previous_model is not None else None,
             )
@@ -694,7 +702,7 @@ def run_single_training(
         if cancel_path.exists():
             cancel_path.unlink(missing_ok=True)
 
-        m_steps, m_loss, m_lr = parse_tensorboard_events(tb_logs_dir)
+        m_steps, m_loss, m_lr = parse_multi_phase_events(tb_phases)
 
         return {
             "status": manifest["status"],
