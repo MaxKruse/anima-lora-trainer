@@ -285,15 +285,58 @@ class _TqdmProgressWrapper(tqdm):
 
     def update(self, n: int = 1) -> Any:
         self._step_count += n
-        for cb in self._callbacks:
-            try:
-                cb(self._step_count, self)
-            except Exception:
-                pass
+        # Only the main training bar (desc="steps") drives the step
+        # callback; kohya also creates validation bars that would
+        # otherwise pollute the step count.
+        if getattr(self, "desc", None) == "steps":
+            for cb in self._callbacks:
+                try:
+                    cb(self._step_count, self)
+                except Exception:
+                    pass
         if self._cancel_path and self._cancel_path.exists():
             logger.info("Cancel signal detected")
             raise KeyboardInterrupt("Training cancelled")
         return super().update(n)
+
+
+_original_tqdm: Any = None
+
+
+def _install_progress_tracking() -> None:
+    """Patch tqdm on kohya's own module binding.
+
+    train_network does `from tqdm import tqdm`, so its `tqdm` name is
+    resolved at its import time - patching the tqdm module later would
+    miss it. Patching both keeps the wrapper active no matter which
+    binding kohya (or library modules) use.
+    """
+    global _original_tqdm
+    import tqdm as tqdm_module
+
+    try:
+        import train_network
+    except ImportError:
+        return  # kohya not importable yet; nothing to patch
+    _original_tqdm = tqdm_module.tqdm
+    tqdm_module.tqdm = _TqdmProgressWrapper
+    train_network.tqdm = _TqdmProgressWrapper
+
+
+def _uninstall_progress_tracking() -> None:
+    """Restore the original tqdm bindings (no-op if never installed)."""
+    global _original_tqdm
+    if _original_tqdm is None:
+        return
+    import tqdm as tqdm_module
+
+    tqdm_module.tqdm = _original_tqdm
+    try:
+        import train_network
+        train_network.tqdm = _original_tqdm
+    except ImportError:
+        pass
+    _original_tqdm = None
 
 
 # ── Per-phase checkpoint bookkeeping ────────────────────────────────────
@@ -564,9 +607,7 @@ def run_single_training(
             _write_json(manifest_path, manifest)
 
     _TqdmProgressWrapper.set_callbacks([_on_step], cancel_path)
-    import tqdm as tqdm_module
-    _real_tqdm = tqdm_module.tqdm
-    tqdm_module.tqdm = _TqdmProgressWrapper
+    _install_progress_tracking()
 
     try:
         from anima_train_network import AnimaNetworkTrainer, setup_parser as setup_anima_parser
@@ -698,7 +739,7 @@ def run_single_training(
                 torch.cuda.empty_cache()
         except Exception:
             pass
-        tqdm_module.tqdm = _real_tqdm
+        _uninstall_progress_tracking()
         if cancel_path.exists():
             cancel_path.unlink(missing_ok=True)
 
