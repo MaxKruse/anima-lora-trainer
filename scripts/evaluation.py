@@ -206,9 +206,6 @@ def discover_lora_files(output_dir: str) -> list[tuple[Path, str]]:
 
 # ── sd-server lifecycle ──────────────────────────────────────────────────
 
-_server_process: subprocess.Popen | None = None
-
-
 def _build_server_command(config: dict, lora_dirs: list[str]) -> list[str]:
     """Build the sd-server command-line argument list.
 
@@ -406,21 +403,6 @@ def _http_get(url: str) -> bytes:
     req = urllib_request.Request(url)
     with urllib_request.urlopen(req, timeout=30) as resp:
         return resp.read()
-
-
-def _check_server(server_url: str) -> bool:
-    """Check if the sd-server is reachable and loaded.
-
-    Returns True if the server responds to /sdcpp/v1/capabilities.
-    """
-    try:
-        url = f"{server_url.rstrip('/')}/sdcpp/v1/capabilities"
-        _http_get(url)
-        logger.debug("sd-server is reachable at %s", server_url)
-        return True
-    except (urllib_error.URLError, OSError, Exception) as e:
-        logger.error("Cannot reach sd-server at %s: %s", server_url, e)
-        return False
 
 
 def _submit_job(server_url: str, payload: dict) -> dict | None:
@@ -745,8 +727,6 @@ def run_evaluation(
     Returns:
         Number of successful inferences.
     """
-    global _server_process
-
     server_url = config.get("server_url", "http://127.0.0.1:1234")
     startup_timeout = config.get("server_startup_timeout", 120)
     out_path = Path(output_dir).resolve()
@@ -755,7 +735,6 @@ def run_evaluation(
     try:
         # Start sd-server
         proc = _start_server(config, out_path)
-        _server_process = proc
 
         # Wait for server to be ready
         if not _wait_for_server_ready(server_url, startup_timeout):
@@ -810,4 +789,3 @@ def run_evaluation(
 
     finally:
         _stop_server(proc)
-        _server_process = None

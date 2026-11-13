@@ -401,11 +401,9 @@ scripts/
   swap_metadata.py          ← clean ss_tag_frequency metadata from .tags files
   evaluation.py             ← sd.cpp inference engine (sd-server lifecycle + HTTP)
   evaluate.py               ← standalone evaluation runner (lora-evaluate)
-  debug_sd_server.py        ← sd-server capability/payload debugging helper
   infer_batch.py            ← batch inference on existing LoRAs (needs sd-cli)
   prompt_generator.py       ← generate test prompts from tags
   tag_extractor.py          ← extract tags from .txt captions
-  model_verify.py           ← verify .safetensors headers
   setup_env.py              ← environment setup helper
   list_loras.py             ← print LoRA tags for prompt use
   dedupe_images.py          ← find near-duplicate images, keep highest quality (dry run default, --apply deletes)

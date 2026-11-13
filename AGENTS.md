@@ -17,7 +17,7 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
   - `scripts/zip_training_data.py` — archives training images into a backup zip
   - `scripts/training_chart.py` — per-step metrics collector, ASCII terminal chart, PNG chart generation
-- **Utility scripts**: `dedupe_images.py`, `infer_batch.py`, `list_loras.py`, `model_verify.py`, `prompt_generator.py`, `tag_extractor.py`, `setup_env.py`
+- **Utility scripts**: `dedupe_images.py`, `infer_batch.py`, `list_loras.py`, `prompt_generator.py`, `tag_extractor.py`, `setup_env.py`
 
 ## Dataset Structure
 
