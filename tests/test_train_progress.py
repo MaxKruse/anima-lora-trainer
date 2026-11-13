@@ -20,9 +20,9 @@ if SD_SCRIPTS not in sys.path:
     sys.path.insert(0, SD_SCRIPTS)
 
 # Import kohya BEFORE any install call: worst-case import order.
-import train_network  # noqa: E402
+import train_network
 
-import scripts.train as train  # noqa: E402
+from scripts import train
 
 
 @pytest.fixture(autouse=True)

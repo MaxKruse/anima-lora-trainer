@@ -17,8 +17,8 @@ from scripts.constants import (
     IMAGE_EXTENSIONS,
     MAX_IMAGES_BASE,
     MAX_IMAGES_PER_FOLDER,
-    MIN_IMAGES_PER_FOLDER,
     MAX_IMAGES_PER_OUTFIT,
+    MIN_IMAGES_PER_FOLDER,
     VALIDATION_MARKER,
 )
 from scripts.coverage_model import plan_for_repeats

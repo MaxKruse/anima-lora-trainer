@@ -58,7 +58,7 @@ class TestParseSinglePhase:
 class TestStepOffset:
     def test_offset_shifts_steps(self, tmp_path: Path):
         _write_events(tmp_path, loss_points=[(1, 0.9), (2, 0.8)])
-        steps, loss, lr = parse_tensorboard_events(tmp_path, step_offset=400)
+        steps, loss, _lr = parse_tensorboard_events(tmp_path, step_offset=400)
         assert steps == [401, 402]
         assert loss == pytest.approx([0.9, 0.8])
 

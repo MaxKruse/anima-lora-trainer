@@ -5,7 +5,6 @@ validation.py must import it instead of keeping their own copies.
 """
 
 import json
-
 from pathlib import Path
 
 from scripts.util import write_json
