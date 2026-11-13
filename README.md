@@ -7,7 +7,6 @@ Train Anima character and style LoRA models via a lightweight CLI wrapper around
 - **Python 3.10+** with [uv](https://docs.astral.sh/uv/)
 - **NVIDIA GPU** (RTX 30-series or newer, CUDA-enabled)
 - **Base model files** (see [Model Setup](#model-setup) below)
-- **sd.cpp** (`sd-cli` binary) - only needed for batch inference on existing LoRAs (`scripts/infer_batch.py`), not for training
 
 ## Installation
 
@@ -374,8 +373,6 @@ scripts/
   training_chart.py         ← TensorBoard metrics parsing, ASCII + PNG charts
   util.py                   ← shared atomic JSON writer
   swap_metadata.py          ← clean ss_tag_frequency metadata from .tags files
-  infer_batch.py            ← batch inference on existing LoRAs (needs sd-cli)
-  prompt_generator.py       ← generate test prompts from tags
   tag_extractor.py          ← extract tags from .txt captions
   setup_env.py              ← environment setup helper
   list_loras.py             ← print LoRA tags for prompt use
