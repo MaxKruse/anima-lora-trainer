@@ -262,7 +262,7 @@ def maybe_build_bucket_rebalance_subset(
     Returns list of subset dicts (ready for dataset TOML), or None.
     """
     if not enabled:
-        logger.info("Bucket rebalance: not requested (pass --rebalance-buckets to enable)")
+        logger.info("Bucket rebalance: disabled (--no-rebalance-buckets)")
         return None
 
     logger.info("Bucket rebalance: scanning images for bucket distribution...")

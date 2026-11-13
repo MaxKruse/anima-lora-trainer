@@ -261,8 +261,7 @@ echo > jobs/<lora-name>.cancel
 | `--no-cache-latents` | off | Disable latent caching |
 | `--no-qwen-image-vae-2d` | off | Use the default 3D Qwen-Image VAE instead of the image-only 2D VAE (slower, more VRAM; 2D is numerically equivalent for images) |
 | `--cache-text-encoder` | off | Enable text encoder caching (also freezes the text encoder and disables caption shuffle + dropout) |
-| `--rebalance-buckets` | on | Detect dominant bucket skew and add random-crop augmented samples |
-| `--no-rebalance-buckets` | off | Disable bucket rebalancing |
+| `--no-rebalance-buckets` | off | Disable bucket rebalancing (on by default: detects dominant bucket skew and adds random-crop augmented samples) |
 | `--compile` | off | Opt-in per-block torch.compile (triton-windows); adds VRAM + per-bucket recompile overhead |
 | `--bucket-dominance-threshold` | 0.20 | Dominant bucket share that triggers rebalance |
 | `--bucket-rebalance-max-aug` | 64 | Max augmented crops for rebalance |
@@ -419,7 +418,7 @@ tests/                      ← test suite
 - A full kohya argument namespace is built from upstream defaults, then wrapper values override
 - The image-only 2D Qwen-Image VAE is used by default (official weights are converted on load): numerically equivalent to the 3D VAE for single images, ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE
 - `--validate` writes a `.validation.json` marker - training checks for this before starting
-- `--rebalance-buckets` (on by default) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
+- Bucket rebalancing (on by default, disable with `--no-rebalance-buckets`) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
 - Character training is two sequential in-process kohya runs: 40% of the budget at the starting LR (lock in identity), then 60% at 1/5 LR trained on top of phase 1's LoRA via `--network_weights` (slow shading/detail pass). Each phase has a fresh optimizer and cosine schedule. Style training stays a single run.
 - Checkpoints saved at 50% and 75% of the total budget (final model always saved); character training also keeps the phase 1 boundary as a checkpoint (step 400 at bs=4)
 - Auto max_steps (total across phases): character (bs4=1000, bs3=1350, bs2=2000, bs1=4000), style (bs4=1200, bs3=1600, bs2=2000, bs1=3200)

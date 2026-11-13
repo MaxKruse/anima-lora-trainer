@@ -175,16 +175,11 @@ Examples:
         help=f"Keep first N tokens from shuffle [default: {SHARED_DEFAULTS['keep_tokens']}]",
     )
     parser.add_argument(
-        "--rebalance-buckets",
-        action="store_true",
-        default=SHARED_DEFAULTS["rebalance_buckets"],
-        help="Detect dominant bucket skew (>20%% default) and redistribute by cropping excess images to adjacent buckets [default: on]",
-    )
-    parser.add_argument(
         "--no-rebalance-buckets",
         action="store_false",
         dest="rebalance_buckets",
-        help="Disable bucket rebalancing",
+        default=SHARED_DEFAULTS["rebalance_buckets"],
+        help="Disable bucket rebalancing (on by default)",
     )
     parser.add_argument(
         "--bucket-dominance-threshold",
