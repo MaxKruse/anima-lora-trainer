@@ -249,30 +249,6 @@ def _count_images_in_dir(image_dir: str) -> int:
     )
 
 
-def _find_latest_state_dir(perm_dir: Path, phase_output_name: str) -> Path | None:
-    """Find the latest accelerator state directory for a phase (for resume)."""
-    if not perm_dir.exists():
-        return None
-
-    pattern_prefix = f"{phase_output_name}-step"
-    suffix = "-state"
-    state_dirs = [
-        d for d in perm_dir.iterdir()
-        if d.is_dir()
-        and d.name.startswith(pattern_prefix)
-        and d.name.endswith(suffix)
-    ]
-    if state_dirs:
-        state_dirs.sort(key=lambda d: d.name)
-        return state_dirs[-1]
-
-    final_state = perm_dir / f"{phase_output_name}-state"
-    if final_state.is_dir():
-        return final_state
-
-    return None
-
-
 def _get_resume_info(perm_dir: Path) -> dict[str, Any]:
     """Get resume info for an incomplete run (status + last reported step)."""
     manifest = perm_dir / "job_manifest.json"
@@ -382,7 +358,6 @@ def _build_kohya_args(
     kohya_parser: Any,
     tb_logs_dir: Path,
     network_weights: str | None,
-    resume: Path | None,
 ) -> Any:
     """Build a full kohya-ss Namespace using parser defaults + overrides.
 
@@ -436,8 +411,6 @@ def _build_kohya_args(
     tb_logs_dir.mkdir(parents=True, exist_ok=True)
     args.logging_dir = str(tb_logs_dir)
     args.log_with = "tensorboard"
-    if resume:
-        args.resume = str(resume)
     return args
 
 
@@ -630,12 +603,9 @@ def run_single_training(
                 output_dir / f"{lora_name}-step{offset:08d}.safetensors"
                 if phase["init_from_previous"] else None
             )
-            state_dir = _find_latest_state_dir(output_dir, phase_output_name)
-            resume_phase = state_dir if state_dir else None
             logger.info(
-                "Phase %d/%d: %d steps @ lr=%.6g%s",
+                "Phase %d/%d: %d steps @ lr=%.6g",
                 phase_no, len(phases), phase["steps"], phase["learning_rate"],
-                f" (resuming from state)" if resume_phase else "",
             )
             if previous_model is not None:
                 logger.info("  initializing from previous phase: %s", previous_model.name)
@@ -646,8 +616,7 @@ def run_single_training(
                 params, phase, phase_output_name, keep_points, kohya_parser,
                 tb_logs_dir,
                 network_weights=str(previous_model)
-                if previous_model is not None and resume_phase is None else None,
-                resume=resume_phase,
+                if previous_model is not None else None,
             )
             train_util.verify_command_line_training_args(args)
 
