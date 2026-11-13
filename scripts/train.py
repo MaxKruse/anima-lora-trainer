@@ -50,6 +50,7 @@ from scripts.dataset_toml import (
     generate_dataset_toml,
 )
 from scripts.coverage_model import plan_for_repeats
+from scripts.util import write_json
 from scripts.validation import (
     build_training_phases,
     calculate_max_steps,
@@ -79,13 +80,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(message)s",
     datefmt="%H:%M:%S",
 )
-
-
-def _write_json(path: Path, data: dict[str, Any]) -> None:
-    """Atomic JSON write."""
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    tmp.replace(path)
 
 
 # ── Utility functions ────────────────────────────────────────────────────
@@ -224,7 +218,7 @@ def _write_training_config(
     }
 
     config_path = output_dir / "training_config.json"
-    _write_json(config_path, config)
+    write_json(config_path, config)
     logger.info("Wrote training config: %s", config_path)
 
 
@@ -502,7 +496,7 @@ def run_single_training(
         "total_steps": total_steps,
         "avg_loss": None,
     }
-    _write_json(manifest_path, manifest)
+    write_json(manifest_path, manifest)
 
     manual_repeats = params.get("repeats")
     base_repeats = (
@@ -592,7 +586,7 @@ def run_single_training(
             manifest["current_step"] = current_step
             manifest["total_steps"] = total_steps
             manifest["avg_loss"] = avg_loss
-            _write_json(manifest_path, manifest)
+            write_json(manifest_path, manifest)
 
     _TqdmProgressWrapper.set_callbacks([_on_step], cancel_path)
     _install_progress_tracking()
@@ -719,7 +713,7 @@ def run_single_training(
         )
         if error_message:
             manifest["error"] = error_message
-        _write_json(manifest_path, manifest)
+        write_json(manifest_path, manifest)
 
         try:
             import torch

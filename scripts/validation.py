@@ -24,6 +24,7 @@ from scripts.constants import (
 from scripts.coverage_model import plan_for_repeats
 from scripts.dataset_toml import discover_subsets
 from scripts.swap_metadata import check_tags_coverage
+from scripts.util import write_json
 
 # Extensions that should be converted to .jpg during validation
 _CONVERTIBLE_EXTENSIONS = {".png", ".webp", ".bmp", ".tiff", ".tif", ".jfif", ".jif"}
@@ -97,13 +98,6 @@ def convert_images_to_jpg(img_dir: Path) -> int:
                 print(f"  Converted {entry.name} -> {entry.with_suffix('.jpg').name}")
 
     return converted
-
-
-def _write_json(path: Path, data: dict[str, Any]) -> None:
-    """Atomic JSON write."""
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2))
-    tmp.replace(path)
 
 
 def get_dataset_img_dir(dataset_dir: str) -> Path:
@@ -180,7 +174,7 @@ def write_validation_marker(
         "warnings": warnings,
     }
 
-    _write_json(marker_path, marker_data)
+    write_json(marker_path, marker_data)
     return marker_path
 
 
