@@ -271,10 +271,10 @@ echo > jobs/<lora-name>.cancel
 
 | Flag | Description |
 |------|-------------|
-| `--evaluate` | Run sd.cpp inference after training |
+| `--evaluate` | Run sd.cpp inference on all LoRAs in the output dir after training (samples go to `out/samples/`) |
 | `--eval-config` | Path to eval config JSON |
 
-Evaluation runs by starting `sd-server` itself (binary path from the eval config) and stopping it when done. It generates images at fixed resolutions (832x1216, 1024x1024, 1280x768) with a 1.5x hires fix for every LoRA found in the output directory. `eval.config.json` is created automatically with defaults if missing - see `eval.config.example.json`.
+Evaluation (both the post-training `--evaluate` flag and the standalone runner) uses one shared pipeline: it starts `sd-server` itself (binary path from the eval config), discovers every LoRA in the output directory (top-level files, `.work/` checkpoints, and per-perm subdirectories), generates images at fixed resolutions (832x1216, 1024x1024, 1280x768) with a 1.5x hires fix for each, then stops the server. Samples are written to `<output>/samples/`. `eval.config.json` is created automatically with defaults if missing - see `eval.config.example.json`.
 
 `lora-evaluate` (standalone registered CLI command) flags:
 
@@ -397,6 +397,7 @@ scripts/
   dataset_toml.py           ← kohya-ss dataset config generation
   zip_training_data.py      ← training data zip backups
   training_chart.py         ← TensorBoard metrics parsing, ASCII + PNG charts
+  util.py                   ← shared atomic JSON writer
   swap_metadata.py          ← clean ss_tag_frequency metadata from .tags files
   evaluation.py             ← sd.cpp inference engine (sd-server lifecycle + HTTP)
   evaluate.py               ← standalone evaluation runner (lora-evaluate)
