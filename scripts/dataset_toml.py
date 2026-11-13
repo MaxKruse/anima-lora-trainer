@@ -71,16 +71,12 @@ def discover_subsets(image_dir: str) -> list[dict[str, Any]]:
 def generate_dataset_toml(
     *,
     batch_size: int = 4,
-    num_repeats: int = 1,
     output_path: str = "dataset.toml",
     resolution: int = 768,
     cache_text_encoder_outputs: bool = False,
     caption_tag_dropout_rate: float = 0.1,
     keep_tokens: int = 1,
-    subsets: list[dict[str, Any]] | None = None,
-    image_dir: str | None = None,
-    num_images: int = 0,
-    epochs: int = 2,
+    subsets: list[dict[str, Any]],
 ) -> str:
     """Generate a .toml dataset config for training.
 
@@ -89,7 +85,6 @@ def generate_dataset_toml(
 
     Args:
         batch_size: Training batch size.
-        num_repeats: How many times each image is repeated per epoch.
         output_path: Path to write the TOML file.
         resolution: Image resolution (default: 768).
         cache_text_encoder_outputs: If True, disable shuffle_caption,
@@ -98,12 +93,9 @@ def generate_dataset_toml(
         caption_tag_dropout_rate: Probability of dropping each caption tag
             (default: 0.1). Overridden to 0.0 when caching is enabled.
         keep_tokens: Number of leading tokens to preserve from caption shuffle.
-        subsets: List of subset dicts for multi-folder datasets.
-            Each dict: {"image_dir": str, "num_repeats": int}.
-            When provided, *image_dir* and *num_repeats* are ignored.
-        image_dir: Legacy single-folder path. Used only when *subsets* is None.
-        num_images: Legacy, ignored when *subsets* is provided.
-        epochs: Legacy, passed for API compat (set via CLI).
+        subsets: List of subset dicts for the dataset (base folder first,
+            then outfit subfolders). Each dict: {"image_dir": str,
+            "num_repeats": int}.
 
     Returns:
         Path to the generated TOML file.
@@ -133,16 +125,7 @@ def generate_dataset_toml(
         effective_dropout = caption_tag_dropout_rate
 
     # Build subsets list
-    if subsets is not None:
-        subsets_list = subsets
-    else:
-        # Legacy: single folder
-        subsets_list = [
-            {
-                "image_dir": image_dir,
-                "num_repeats": num_repeats,
-            }
-        ]
+    subsets_list = subsets
 
     config = {
         "general": {

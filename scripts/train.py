@@ -555,9 +555,6 @@ def run_single_training(
     dataset_toml_path = output_dir / "dataset.toml"
     generate_dataset_toml(
         batch_size=params["batch_size"],
-        num_images=total_images,
-        epochs=4,
-        num_repeats=base_repeats,
         output_path=str(dataset_toml_path),
         resolution=params.get("resolution", 768),
         cache_text_encoder_outputs=params.get("cache_text_encoder", False),

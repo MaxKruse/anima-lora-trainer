@@ -6,17 +6,20 @@ import toml
 from scripts.dataset_toml import generate_dataset_toml
 
 
+def _subsets(**overrides):
+    s = {"image_dir": "/images", "num_repeats": 1}
+    s.update(overrides)
+    return [s]
+
+
 class TestGenerateDatasetToml:
     """Test dataset TOML config generation."""
 
     def test_produces_valid_toml_with_correct_structure(self, tmp_path):
         output_path = tmp_path / "dataset.toml"
         generate_dataset_toml(
-            image_dir="/path/to/images",
+            subsets=_subsets(),
             batch_size=4,
-            num_images=100,
-            epochs=10,
-            num_repeats=1,
             output_path=str(output_path),
         )
 
@@ -37,16 +40,13 @@ class TestGenerateDatasetToml:
 
         # Check subsets
         subset = dataset["subsets"][0]
-        assert subset["image_dir"] == "/path/to/images"
+        assert subset["image_dir"] == "/images"
 
     def test_num_repeats_passed_through(self, tmp_path):
         output_path = tmp_path / "dataset.toml"
         generate_dataset_toml(
-            image_dir="/images",
+            subsets=_subsets(num_repeats=10),
             batch_size=1,
-            num_images=10,
-            epochs=5,
-            num_repeats=10,
             output_path=str(output_path),
         )
 
@@ -59,11 +59,8 @@ class TestGenerateDatasetToml:
         output_path = tmp_path / "dataset.toml"
         # 7 images, 15 repeats
         generate_dataset_toml(
-            image_dir="/images",
+            subsets=_subsets(num_repeats=15),
             batch_size=1,
-            num_images=7,
-            epochs=1,
-            num_repeats=15,
             output_path=str(output_path),
         )
 
@@ -74,11 +71,8 @@ class TestGenerateDatasetToml:
     def test_sets_caption_extension_txt(self, tmp_path):
         output_path = tmp_path / "dataset.toml"
         generate_dataset_toml(
-            image_dir="/images",
+            subsets=_subsets(),
             batch_size=1,
-            num_images=50,
-            epochs=10,
-            num_repeats=1,
             output_path=str(output_path),
         )
 
@@ -88,11 +82,8 @@ class TestGenerateDatasetToml:
     def test_sets_shuffle_caption_true(self, tmp_path):
         output_path = tmp_path / "dataset.toml"
         generate_dataset_toml(
-            image_dir="/images",
+            subsets=_subsets(),
             batch_size=1,
-            num_images=50,
-            epochs=10,
-            num_repeats=1,
             output_path=str(output_path),
         )
 
@@ -102,11 +93,8 @@ class TestGenerateDatasetToml:
     def test_writes_to_specified_output_path(self, tmp_path):
         custom_path = tmp_path / "custom" / "dir" / "my_dataset.toml"
         generate_dataset_toml(
-            image_dir="/images",
+            subsets=_subsets(),
             batch_size=2,
-            num_images=20,
-            epochs=5,
-            num_repeats=1,
             output_path=str(custom_path),
         )
 
@@ -115,11 +103,8 @@ class TestGenerateDatasetToml:
     def test_custom_resolution(self, tmp_path):
         output_path = tmp_path / "dataset.toml"
         generate_dataset_toml(
-            image_dir="/images",
+            subsets=_subsets(),
             batch_size=1,
-            num_images=50,
-            epochs=10,
-            num_repeats=1,
             resolution=1024,
             output_path=str(output_path),
         )
@@ -130,11 +115,8 @@ class TestGenerateDatasetToml:
     def test_custom_keep_tokens(self, tmp_path):
         output_path = tmp_path / "dataset.toml"
         generate_dataset_toml(
-            image_dir="/images",
+            subsets=_subsets(),
             batch_size=1,
-            num_images=50,
-            epochs=10,
-            num_repeats=1,
             keep_tokens=2,
             output_path=str(output_path),
         )
@@ -145,13 +127,37 @@ class TestGenerateDatasetToml:
     def test_default_keep_tokens_is_one(self, tmp_path):
         output_path = tmp_path / "dataset.toml"
         generate_dataset_toml(
-            image_dir="/images",
+            subsets=_subsets(),
             batch_size=1,
-            num_images=50,
-            epochs=10,
-            num_repeats=1,
             output_path=str(output_path),
         )
 
         data = toml.load(str(output_path))
         assert data["general"]["keep_tokens"] == 1
+
+    def test_multi_folder_subsets(self, tmp_path):
+        """Base folder + outfit subfolder become two subset entries."""
+        output_path = tmp_path / "dataset.toml"
+        generate_dataset_toml(
+            subsets=[
+                {"image_dir": "/images", "num_repeats": 334},
+                {"image_dir": "/images/outfit1", "num_repeats": 334},
+            ],
+            batch_size=4,
+            output_path=str(output_path),
+        )
+
+        data = toml.load(str(output_path))
+        subsets = data["datasets"][0]["subsets"]
+        assert [s["image_dir"] for s in subsets] == ["/images", "/images/outfit1"]
+        assert all(s["num_repeats"] == 334 for s in subsets)
+
+    def test_legacy_single_folder_kwargs_rejected(self, tmp_path):
+        """The pre-subsets signature (image_dir/num_images/epochs) is gone."""
+        with pytest.raises(TypeError):
+            generate_dataset_toml(
+                image_dir="/images",
+                num_images=16,
+                epochs=4,
+                output_path=str(tmp_path / "dataset.toml"),
+            )
