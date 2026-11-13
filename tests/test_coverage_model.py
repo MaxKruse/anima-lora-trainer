@@ -19,6 +19,7 @@ from scripts.coverage_model import (
     pair_coverage_probability,
     per_epoch_pair_probability,
     plan_coverage,
+    plan_for_repeats,
     r1_bound,
 )
 
@@ -126,6 +127,36 @@ def test_pair_coverage_none_cases():
     assert pair_coverage_probability(12, 1, 3, 100) is None
     assert pair_coverage_probability(12, 4, 0, 100) is None
     assert pair_coverage_probability(12, 4, 3, 0) is None
+
+
+# ── plan_for_repeats (fixed repeats, full statistics) ────────────────────
+def test_plan_for_repeats_manual_plan():
+    """R=4 over 300 steps: 25 reshuffled epochs of 12 steps, stats from
+    the model (no recomputation in the plan)."""
+    plan = plan_for_repeats(12, 4, 4, 300)
+    assert plan.repeats == 4
+    assert plan.steps_per_epoch == 12
+    assert plan.epochs == 25
+    assert plan.pair_meet_probability == pytest.approx(
+        pair_coverage_probability(12, 4, 4, 300), rel=1e-12
+    )
+    assert plan.expected_partners_seen == pytest.approx(
+        11 * plan.pair_meet_probability, rel=1e-12
+    )
+    assert plan.min_steps_for_target == min_steps_for_coverage(12, 4)
+
+
+def test_plan_coverage_is_auto_repeats_of_plan_for_repeats():
+    """plan_coverage derives repeats = ceil(M*B/n), then delegates."""
+    n, B, M = 12, 4, 300
+    r = max(1, math.ceil(M * B / n))
+    assert plan_coverage(n, B, M) == plan_for_repeats(n, B, r, M)
+
+
+def test_plan_for_repeats_degenerate_single_image():
+    plan = plan_for_repeats(1, 4, 2, 100)
+    assert plan.pair_meet_probability is None
+    assert plan.expected_partners_seen is None
 
 
 # ── plan_coverage (epochs + repeats + statistics) ─────────────────────────

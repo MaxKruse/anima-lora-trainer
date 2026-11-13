@@ -49,10 +49,7 @@ from scripts.dataset_toml import (
     discover_subsets,
     generate_dataset_toml,
 )
-from scripts.coverage_model import (
-    min_steps_for_coverage,
-    pair_coverage_probability,
-)
+from scripts.coverage_model import plan_for_repeats
 from scripts.validation import (
     build_training_phases,
     calculate_max_steps,
@@ -135,17 +132,16 @@ def _log_coverage_plan(
     auto: bool,
 ) -> None:
     """Log pair-coverage stats for the planned (repeats, budget)."""
-    s = pair_coverage_probability(total_images, batch_size, repeats, max_steps)
-    steps_per_epoch = math.ceil(total_images * repeats / batch_size)
+    plan = plan_for_repeats(total_images, batch_size, repeats, max_steps)
     source = "auto" if auto else "manual"
-    epochs = max(1, math.ceil(max_steps / steps_per_epoch)) if steps_per_epoch else 1
     logger.info(
         "Coverage plan (%s repeats=%d): %d steps/epoch, %d epoch(s) over %d steps",
-        source, repeats, steps_per_epoch, epochs, max_steps,
+        source, plan.repeats, plan.steps_per_epoch, plan.epochs, max_steps,
     )
-    if s is None:
+    if plan.pair_meet_probability is None:
         logger.info("  pair coverage: n/a (needs batch size >= 2 and at least 2 images)")
         return
+    s = plan.pair_meet_probability
     if s >= 1.0 - 1e-12:
         logger.info("  per-pair meet probability: 100.0%% (complete)")
         expected = float(total_images - 1)
@@ -153,9 +149,8 @@ def _log_coverage_plan(
         logger.info("  per-pair meet probability: %.1f%%", s * 100)
         expected = (total_images - 1) * s
     logger.info("  expected partners seen: %.1f / %d", expected, total_images - 1)
-    m_star = min_steps_for_coverage(total_images, batch_size)
-    if m_star is not None:
-        logger.info("  min steps for 95%% partners at 95%% confidence: %d", m_star)
+    if plan.min_steps_for_target is not None:
+        logger.info("  min steps for 95%% partners at 95%% confidence: %d", plan.min_steps_for_target)
 
 
 def _build_config_from_params(params: dict[str, Any], training_type: str) -> dict[str, Any]:
@@ -167,16 +162,13 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
     repeats = params.get("repeats")
     if total_images and repeats is None:
         repeats = calculate_repeats(total_images, batch_size, effective_steps)
-    s = (
-        pair_coverage_probability(total_images, batch_size, repeats, effective_steps)
+    plan = (
+        plan_for_repeats(total_images, batch_size, repeats, effective_steps)
         if total_images and repeats
         else None
     )
-    m_star = (
-        min_steps_for_coverage(total_images, batch_size)
-        if total_images and s is not None
-        else None
-    )
+    s = plan.pair_meet_probability if plan else None
+    m_star = plan.min_steps_for_target if plan else None
 
     return {
         "training_type": training_type,

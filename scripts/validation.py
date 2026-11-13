@@ -21,10 +21,7 @@ from scripts.constants import (
     MIN_IMAGES_PER_OUTFIT,
     VALIDATION_MARKER,
 )
-from scripts.coverage_model import (
-    min_steps_for_coverage,
-    pair_coverage_probability,
-)
+from scripts.coverage_model import plan_for_repeats
 from scripts.dataset_toml import discover_subsets
 from scripts.swap_metadata import check_tags_coverage
 
@@ -326,13 +323,13 @@ def calculate_repeats(
 def _print_coverage_plan(total_images: int, batch_size: int, max_steps: int) -> None:
     """Print the single-epoch coverage plan for a dataset size."""
     repeats = calculate_repeats(total_images, batch_size, max_steps)
-    steps_per_epoch = math.ceil(total_images * repeats / batch_size)
-    s = pair_coverage_probability(total_images, batch_size, repeats, max_steps)
+    plan = plan_for_repeats(total_images, batch_size, repeats, max_steps)
     print(f"\n  Coverage plan (single epoch, batch size {batch_size}):")
-    print(f"    repeats={repeats}, steps/epoch={steps_per_epoch} (budget {max_steps}), epochs=1")
-    if s is None:
+    print(f"    repeats={plan.repeats}, steps/epoch={plan.steps_per_epoch} (budget {max_steps}), epochs={plan.epochs}")
+    if plan.pair_meet_probability is None:
         print("    pair coverage: n/a (needs batch size >= 2 and at least 2 images)")
         return
+    s = plan.pair_meet_probability
     if s >= 1.0 - 1e-12:
         print("    per-pair meet probability: 100.0% (complete)")
         expected = float(total_images - 1)
@@ -340,9 +337,8 @@ def _print_coverage_plan(total_images: int, batch_size: int, max_steps: int) -> 
         print(f"    per-pair meet probability: {s * 100:.1f}%")
         expected = (total_images - 1) * s
     print(f"    expected partners seen: {expected:.1f} / {total_images - 1}")
-    m_star = min_steps_for_coverage(total_images, batch_size)
-    if m_star is not None:
-        print(f"    min steps for 95% partners at 95% confidence: {m_star}")
+    if plan.min_steps_for_target is not None:
+        print(f"    min steps for 95% partners at 95% confidence: {plan.min_steps_for_target}")
 
 
 def validate_dataset(

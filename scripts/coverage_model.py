@@ -247,7 +247,7 @@ def binom_tail(k: int, n: int, p: float) -> float:
 
 @dataclass(frozen=True)
 class CoveragePlan:
-    """Coverage statistics for the recommended single-epoch plan."""
+    """Coverage statistics for a (repeats, max_steps) training plan."""
 
     num_images: int
     batch_size: int
@@ -296,11 +296,46 @@ def min_steps_for_coverage(
     return lo
 
 
+def plan_for_repeats(
+    num_images: int,
+    batch_size: int,
+    repeats: int,
+    max_steps: int,
+) -> CoveragePlan:
+    """Coverage statistics for a plan with fixed repeats R.
+
+    An epoch is S = ceil(n*R/B) steps; the M-step run executes
+    T = ceil(M/S) epochs of it (S >= M for the auto budget, so the
+    auto plan runs exactly one epoch). Single-bucket assumption
+    (n = N): conservative.
+    """
+    n = max(0, int(num_images))
+    B = max(0, int(batch_size))
+    M = max(0, int(max_steps))
+    R = max(1, int(repeats))
+    steps_per_epoch = math.ceil(n * R / B) if B > 0 else n * R
+    epochs = math.ceil(M / steps_per_epoch) if M > 0 and steps_per_epoch > 0 else 0
+    s = pair_coverage_probability(n, B, R, M)
+    expected = (n - 1) * s if s is not None else None
+    m_star = min_steps_for_coverage(n, B) if s is not None else None
+    return CoveragePlan(
+        num_images=n,
+        batch_size=B,
+        max_steps=M,
+        repeats=R,
+        epochs=epochs,
+        steps_per_epoch=steps_per_epoch,
+        pair_meet_probability=s,
+        expected_partners_seen=expected,
+        min_steps_for_target=m_star,
+    )
+
+
 def plan_coverage(num_images: int, batch_size: int, max_steps: int) -> CoveragePlan:
     """Plan (repeats, epochs) for a step budget and its coverage stats.
 
-    epochs = 1 minimizes reshuffle overhead; repeats = ceil(M*B/n) keeps
-    the full budget. Single-bucket assumption (n = N): conservative.
+    repeats = ceil(M*B/n) keeps the full budget in one epoch, which
+    minimizes reshuffle overhead; delegates to plan_for_repeats.
     """
     n = max(0, int(num_images))
     B = max(0, int(batch_size))
@@ -309,18 +344,4 @@ def plan_coverage(num_images: int, batch_size: int, max_steps: int) -> CoverageP
         repeats = max(1, math.ceil(M * B / n))
     else:
         repeats = 1
-    steps_per_epoch = math.ceil(n * repeats / B) if B > 0 else n * repeats
-    s = pair_coverage_probability(n, B, repeats, M)
-    expected = (n - 1) * s if s is not None else None
-    m_star = min_steps_for_coverage(n, B) if s is not None else None
-    return CoveragePlan(
-        num_images=n,
-        batch_size=B,
-        max_steps=M,
-        repeats=repeats,
-        epochs=1,
-        steps_per_epoch=steps_per_epoch,
-        pair_meet_probability=s,
-        expected_partners_seen=expected,
-        min_steps_for_target=m_star,
-    )
+    return plan_for_repeats(n, B, repeats, M)
