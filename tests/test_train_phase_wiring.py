@@ -25,6 +25,7 @@ class TestConfigPhases:
             "learning_rate": 0.0002,
             "batch_size": 4,
             "max_steps": 1000,
+            "scheduler": "cosine",
             "total_images": 12,
             "repeats": 334,
             "repeats_auto": True,
@@ -35,7 +36,7 @@ class TestConfigPhases:
     def test_character_config_records_two_phases(self):
         config = _build_config_from_params(self._params(), "character")
         phases = config["phases"]
-        assert [p["steps"] for p in phases] == [400, 600]
+        assert [p["steps"] for p in phases] == [750, 250]
         assert phases[0]["learning_rate"] == 0.0002
         assert phases[1]["learning_rate"] == 0.0002 / 5
         assert phases[0]["init_from_previous"] is False
@@ -45,17 +46,31 @@ class TestConfigPhases:
         assert config["learning_rate"] == 0.0002
         assert sum(p["steps"] for p in phases) == config["max_steps"]
 
-    def test_style_config_records_single_phase(self):
+    def test_style_config_records_two_phases(self):
         config = _build_config_from_params(
             self._params(max_steps=1200, learning_rate=0.0001), "style"
         )
         assert config["phases"] == [
-            {"steps": 1200, "learning_rate": 0.0001, "init_from_previous": False}
+            {
+                "steps": 600,
+                "learning_rate": 0.0001,
+                "init_from_previous": False,
+                "scheduler": "cosine_with_min_lr",
+                "min_lr_ratio": 0.1,
+            },
+            {
+                "steps": 600,
+                "learning_rate": 0.0001 / 10,
+                "init_from_previous": True,
+                "scheduler": "constant",
+            },
         ]
 
     def test_phases_match_plan_function(self):
         config = _build_config_from_params(self._params(), "character")
-        expected = build_training_phases("character", 4, 1000, 0.0002)
+        expected = build_training_phases(
+            "character", 4, 1000, 0.0002, self._params()["scheduler"]
+        )
         assert config["phases"] == expected
 
     def test_config_records_vae_2d_flag(self):
@@ -112,6 +127,68 @@ class TestKohyaArgsVae:
         assert args.qwen_image_vae_2d is False
         assert args.vae_chunk_size == 64
         assert args.vae_disable_cache is True
+
+
+class TestKohyaArgsScheduler:
+    """Per-phase scheduler and min LR ratio in _build_kohya_args."""
+
+    @staticmethod
+    def _build(params, tmp_path, phase):
+        from argparse import Namespace
+
+        from scripts.train import _build_kohya_args
+
+        class _Parser:
+            def parse_args(self, argv=None):
+                return Namespace()
+
+        return _build_kohya_args(
+            params, phase, "Name", [], _Parser(), tmp_path / "tb", None
+        )
+
+    @staticmethod
+    def _params(**overrides):
+        p = {
+            "dataset_config": "ds.toml",
+            "output_dir": "out",
+            "network_dim": 8,
+            "network_alpha": 1,
+            "batch_size": 4,
+            "optimizer": "AdamW8Bit",
+            "scheduler": "cosine",
+            "timestep_sampling": "sigmoid",
+            "mixed_precision": "bf16",
+        }
+        p.update(overrides)
+        return p
+
+    def test_phase_scheduler_overrides_global(self, tmp_path):
+        phase = {
+            "steps": 600,
+            "learning_rate": 0.0001,
+            "init_from_previous": False,
+            "scheduler": "cosine_with_min_lr",
+            "min_lr_ratio": 0.1,
+        }
+        args = self._build(self._params(), tmp_path, phase)
+        assert args.lr_scheduler == "cosine_with_min_lr"
+        assert args.lr_scheduler_min_lr_ratio == 0.1
+
+    def test_constant_phase_has_no_min_lr_ratio(self, tmp_path):
+        phase = {
+            "steps": 600,
+            "learning_rate": 1e-05,
+            "init_from_previous": True,
+            "scheduler": "constant",
+        }
+        args = self._build(self._params(), tmp_path, phase)
+        assert args.lr_scheduler == "constant"
+        assert getattr(args, "lr_scheduler_min_lr_ratio", None) is None
+
+    def test_phase_without_scheduler_falls_back_to_global(self, tmp_path):
+        phase = {"steps": 100, "learning_rate": 0.0001, "init_from_previous": False}
+        args = self._build(self._params(scheduler="linear"), tmp_path, phase)
+        assert args.lr_scheduler == "linear"
 
 
 class TestCheckpointBookkeeping:

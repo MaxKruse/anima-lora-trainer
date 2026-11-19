@@ -29,16 +29,17 @@ CHARACTER_DEFAULTS = {
     "network_alpha": 1,
     "learning_rate": 0.0002,   # phase 1 starts at this LR; phase 2 runs at 1/5 of it
     "batch_size": 4,
-    "max_steps": 1000,         # auto-scaled from batch_size; two phases: 40% at LR, 60% at LR/5
+    "max_steps": 1000,         # auto-scaled from batch_size; two phases: 75% at LR, 25% at LR/5
 }
 
 # ── Style training defaults ─────────────────────────────────────────────
-# Same as character but: half LR, single phase, higher dim
+# Same as character but: half LR, higher dim, two-phase annealing (50% cosine
+# floored at LR/10, 50% constant at LR/10)
 STYLE_DEFAULTS = {
     **CHARACTER_DEFAULTS,
     "network_dim": 16,
     "learning_rate": 0.0001,
-    "max_steps": 1200,         # auto-scaled from batch_size (single phase, no LR split)
+    "max_steps": 1200,         # auto-scaled from batch_size; two phases: 50/50
 }
 
 # ── Validation limits ────────────────────────────────────────────────────

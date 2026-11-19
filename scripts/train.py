@@ -169,7 +169,9 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
         "max_steps": effective_steps,
         "max_steps_auto": params.get("max_steps") is None,
         "phases": build_training_phases(
-            training_type, batch_size, effective_steps, params.get("learning_rate")
+            training_type, batch_size, effective_steps,
+            params.get("learning_rate"),
+            params.get("scheduler") or "cosine",
         ),
         "optimizer": params.get("optimizer"),
         "scheduler": params.get("scheduler"),
@@ -406,7 +408,11 @@ def _build_kohya_args(
         args.network_weights = network_weights
     args.train_batch_size = p["batch_size"]
     args.optimizer_type = p["optimizer"]
-    args.lr_scheduler = p["scheduler"]
+    # The phase dict carries its own scheduler (per-phase annealing
+    # strategy); fall back to the global scheduler for older phase plans.
+    args.lr_scheduler = phase.get("scheduler", p["scheduler"])
+    if "min_lr_ratio" in phase:
+        args.lr_scheduler_min_lr_ratio = phase["min_lr_ratio"]
     args.timestep_sampling = p["timestep_sampling"]
     args.discrete_flow_shift = 1.0
     args.mixed_precision = p["mixed_precision"]
@@ -475,10 +481,12 @@ def run_single_training(
     if params.get("max_steps") is None:
         params["max_steps"] = auto_max
 
-    # Phase plan: character = 40% at full LR + 60% at LR/5 (two kohya runs),
-    # style = single run.
+    # Phase plan (two kohya runs each):
+    #   character = 75% at full LR + 25% at LR/5
+    #   style     = 50% cosine floored at LR/10 + 50% constant at LR/10
     phases = build_training_phases(
-        training_type, batch_size, params["max_steps"], params["learning_rate"]
+        training_type, batch_size, params["max_steps"], params["learning_rate"],
+        params.get("scheduler") or "cosine",
     )
     total_steps = sum(p["steps"] for p in phases)
 
@@ -783,6 +791,7 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
         params.get("batch_size", 4),
         effective_steps,
         params.get("learning_rate", 0.0002),
+        params.get("scheduler") or "cosine",
     )
     type_label = "style" if training_type == "style" else "character"
     logger.info(
@@ -795,8 +804,11 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
     )
     for i, ph in enumerate(phase_plan, start=1):
         extra = " (initializes from previous phase)" if ph["init_from_previous"] else ""
-        logger.info("  phase %d/%d: %d steps @ lr=%.6g%s",
-                    i, len(phase_plan), ph["steps"], ph["learning_rate"], extra)
+        sched = ph.get("scheduler", params.get("scheduler", "cosine"))
+        min_lr = f" (min {ph['min_lr_ratio']:.0%})" if "min_lr_ratio" in ph else ""
+        logger.info("  phase %d/%d: %d steps @ lr=%.6g [%s%s]%s",
+                    i, len(phase_plan), ph["steps"], ph["learning_rate"],
+                    sched, min_lr, extra)
 
     result = run_single_training(params, work_dir, lora_name)
     if result["status"] == "completed":

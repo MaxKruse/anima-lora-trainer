@@ -52,29 +52,29 @@ def _total_samples_seen(max_steps: int, batch_size: int) -> int:
 class TestCalculateMaxSteps:
     """Batch size to total steps mapping.
 
-    Character training is two-phase (40% at full LR, 60% at 1/5 LR);
+    Character training is two-phase (75% at full LR, 25% at 1/5 LR);
     the total budget keeps total sample exposure constant (~4000)
     across batch sizes: steps = 4000 / batch_size.
     """
 
     def test_default_sweet_spot(self):
-        """bs=4 is the default sweet spot -> 1000 total steps (400 + 600)."""
+        """bs=4 is the default sweet spot -> 1000 total steps (750 + 250)."""
         assert calculate_max_steps(4) == 1000
 
     def test_batch_size_3(self):
-        """bs=3 needs more steps than bs=4 -> 1350 total steps (540 + 810)."""
+        """bs=3 needs more steps than bs=4 -> 1350 total steps (1012 + 338)."""
         assert calculate_max_steps(3) == 1350
 
     def test_batch_size_2(self):
-        """bs=2 needs even more steps -> 2000 total steps (800 + 1200)."""
+        """bs=2 needs even more steps -> 2000 total steps (1500 + 500)."""
         assert calculate_max_steps(2) == 2000
 
     def test_batch_size_1(self):
-        """bs=1 needs the most steps -> 4000 total steps (1600 + 2400)."""
+        """bs=1 needs the most steps -> 4000 total steps (3000 + 1000)."""
         assert calculate_max_steps(1) == 4000
 
     def test_style_totals_unchanged(self):
-        """Style stays single-phase with its original totals."""
+        """Style totals are unchanged (now split 50/50 into two phases)."""
         assert calculate_max_steps(4, "style") == 1200
         assert calculate_max_steps(3, "style") == 1600
         assert calculate_max_steps(2, "style") == 2000

@@ -182,30 +182,37 @@ def write_validation_marker(
 # Character budgets keep total sample exposure constant (~4000 images seen):
 # steps = 4000 / batch_size (bs=3 rounds up to 1350).
 _CHARACTER_TOTAL_STEPS = {
-    4: 1000,   # 400 + 600
-    3: 1350,   # 540 + 810
-    2: 2000,   # 800 + 1200
-    1: 4000,   # 1600 + 2400
+    4: 1000,   # 750 + 250
+    3: 1350,   # 1012 + 338
+    2: 2000,   # 1500 + 500
+    1: 4000,   # 3000 + 1000
 }
 _STYLE_TOTAL_STEPS = {
-    4: 1200,
-    3: 1600,
-    2: 2000,
-    1: 3200,
+    4: 1200,   # 600 + 600
+    3: 1600,   # 800 + 800
+    2: 2000,   # 1000 + 1000
+    1: 3200,   # 1600 + 1600
 }
 
 # Fraction of the character budget spent in phase 1 (identity lock-in at full
 # LR); the remainder is the detail pass at reduced LR.
-_CHARACTER_PHASE1_FRACTION = 0.4
+_CHARACTER_PHASE1_FRACTION = 0.75
 # Phase 2 learning rate divisor: phase 2 runs at (phase 1 LR) / 5.
 _CHARACTER_PHASE2_LR_DIVISOR = 5
+# Style strategy: phase 1 (50% of the budget) anneals cosine from the
+# starting LR down to a floor of _STYLE_PHASE1_MIN_LR_RATIO of it;
+# phase 2 (the other 50%) holds that floor as a constant LR
+# (starting LR / _STYLE_PHASE2_LR_DIVISOR).
+_STYLE_PHASE1_FRACTION = 0.5
+_STYLE_PHASE2_LR_DIVISOR = 10
+_STYLE_PHASE1_MIN_LR_RATIO = 0.1
 
 
 def calculate_max_steps(batch_size: int = 4, training_type: str = "character") -> int:
     """Calculate auto max_steps (total budget, all phases) from batch size.
 
     Character (two-phase): bs4=1000, bs3=1350, bs2=2000, bs1=4000
-    Style (single phase):  bs4=1200, bs3=1600, bs2=2000, bs1=3200
+    Style (two-phase):     bs4=1200, bs3=1600, bs2=2000, bs1=3200
     """
     table = _STYLE_TOTAL_STEPS if training_type == "style" else _CHARACTER_TOTAL_STEPS
     default_bs = 4
@@ -217,44 +224,79 @@ def build_training_phases(
     batch_size: int,
     max_steps: int | None,
     learning_rate: float,
+    scheduler: str = "cosine",
 ) -> list[dict[str, Any]]:
     """Build the per-phase training plan.
 
-    Character training runs as two sequential kohya jobs:
-      phase 1: 40% of the budget at the given LR (lock in character identity)
-      phase 2: 60% of the budget at 1/5 of the starting LR (refine shading
+    Both training types run as two sequential kohya jobs:
+
+    Character:
+      phase 1: 75% of the budget at the given LR (lock in character identity)
+      phase 2: 25% of the budget at 1/5 of the starting LR (refine shading
                and detail slowly), initialized from phase 1's LoRA weights.
 
-    Style training stays a single phase.
+    Style:
+      phase 1: 50% of the budget, cosine annealing from the given LR down to
+               a floor of 1/10 of it (cosine_with_min_lr)
+      phase 2: 50% of the budget at a constant 1/10 of the starting LR,
+               initialized from phase 1's LoRA weights.
+
+    With the default scheduler (cosine), each phase uses its strategy
+    scheduler as described above. An explicit non-default ``scheduler``
+    is applied to every phase verbatim.
 
     ``max_steps=None`` resolves to the auto budget for (batch_size, type).
     Each phase dict: {"steps": int, "learning_rate": float,
-    "init_from_previous": bool}.
+    "init_from_previous": bool, "scheduler": str} plus "min_lr_ratio"
+    where applicable.
     """
     total = max_steps if max_steps is not None else calculate_max_steps(batch_size, training_type)
 
-    if training_type == "style" or total < 2:
+    if total < 2:
         return [
             {
                 "steps": max(1, total),
                 "learning_rate": learning_rate,
                 "init_from_previous": False,
+                "scheduler": scheduler,
             }
         ]
 
-    phase1 = max(1, min(int(round(total * _CHARACTER_PHASE1_FRACTION)), total - 1))
-    return [
+    if training_type == "style":
+        fraction = _STYLE_PHASE1_FRACTION
+        phase2_divisor = _STYLE_PHASE2_LR_DIVISOR
+    else:
+        fraction = _CHARACTER_PHASE1_FRACTION
+        phase2_divisor = _CHARACTER_PHASE2_LR_DIVISOR
+
+    phase1 = max(1, min(int(round(total * fraction)), total - 1))
+    phase1_sched = scheduler
+    phase2_sched = scheduler
+    phase1_min_lr: float | None = None
+    if training_type == "style" and scheduler == "cosine":
+        # Style strategy default: anneal phase 1 down to the phase 2 floor
+        # (instead of to zero), then hold at the floor.
+        phase1_sched = "cosine_with_min_lr"
+        phase1_min_lr = _STYLE_PHASE1_MIN_LR_RATIO
+        phase2_sched = "constant"
+
+    phases = [
         {
             "steps": phase1,
             "learning_rate": learning_rate,
             "init_from_previous": False,
+            "scheduler": phase1_sched,
         },
         {
             "steps": total - phase1,
-            "learning_rate": learning_rate / _CHARACTER_PHASE2_LR_DIVISOR,
+            "learning_rate": learning_rate / phase2_divisor,
             "init_from_previous": True,
+            "scheduler": phase2_sched,
         },
     ]
+    if phase1_min_lr is not None:
+        phases[0]["min_lr_ratio"] = phase1_min_lr
+    return phases
 
 
 def _total_checkpoint_positions(total_steps: int) -> list[int]:
