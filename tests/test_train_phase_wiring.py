@@ -11,6 +11,7 @@ from scripts.train import (
     _build_config_from_params,
     _cleanup_extra_checkpoints,
     _rename_checkpoints_to_total,
+    _roll_phase_final,
 )
 from scripts.validation import build_training_phases
 
@@ -284,3 +285,44 @@ class TestCheckpointBookkeeping:
         assert (tmp_path / f"{name}-phase1-step00000100-state").is_dir()
         assert (tmp_path / f"{name}-phase1.safetensors").exists()
         assert (tmp_path / f"{name}-step00000500.safetensors").exists()
+
+
+class TestRollPhaseFinal:
+    """Phase final model is rolled into the overall checkpoint sequence.
+
+    When the phase end coincides with a kept checkpoint position (the new
+    75/25 and 50/50 splits), the step file at the phase end is already
+    renamed to the overall number before the roll-over: same step, same
+    weights, so the redundant phase final must be dropped, not fail on
+    the name collision.
+    """
+
+    def test_roll_over_renames_when_dst_missing(self, tmp_path):
+        src = tmp_path / "Name-phase1.safetensors"
+        dst = tmp_path / "Name-step00000750.safetensors"
+        src.write_bytes(b"final")
+
+        result = _roll_phase_final(src, dst)
+
+        assert result == dst
+        assert dst.read_bytes() == b"final"
+        assert not src.exists()
+
+    def test_roll_over_drops_redundant_final_when_dst_exists(self, tmp_path):
+        src = tmp_path / "Name-phase1.safetensors"
+        dst = tmp_path / "Name-step00000750.safetensors"
+        src.write_bytes(b"final")
+        dst.write_bytes(b"step750")
+
+        result = _roll_phase_final(src, dst)
+
+        assert result == dst
+        assert dst.read_bytes() == b"step750"
+        assert not src.exists()
+
+    def test_roll_over_noop_without_src(self, tmp_path):
+        src = tmp_path / "Name-phase1.safetensors"
+        dst = tmp_path / "Name-step00000750.safetensors"
+
+        assert _roll_phase_final(src, dst) is None
+        assert not dst.exists()

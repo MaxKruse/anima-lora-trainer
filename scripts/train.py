@@ -377,6 +377,31 @@ def _rename_checkpoints_to_total(output_dir: Path, lora_name: str, phase_name: s
         entry.rename(target)
 
 
+def _roll_phase_final(src: Path, dst: Path) -> Path | None:
+    """Roll a phase's final model into the overall checkpoint sequence.
+
+    ``src`` is the phase-prefixed final model ({name}-phaseN.safetensors);
+    ``dst`` is its place in the overall-numbered sequence (a step
+    checkpoint for intermediate phases, {name}.safetensors for the last).
+
+    If ``dst`` already exists, it is the keep-point save at the phase end
+    (same step, identical weights - the 75/25 and 50/50 splits put the
+    phase boundary on a checkpoint position), so the redundant phase
+    final is dropped instead of failing on the name collision.
+
+    Returns ``dst`` once the final model is in place, else None.
+    """
+    if src == dst:
+        return dst if dst.exists() else None
+    if not src.exists():
+        return None
+    if dst.exists():
+        src.unlink()
+    else:
+        src.rename(dst)
+    return dst
+
+
 def _build_kohya_args(
     params: dict[str, Any],
     phase: dict[str, Any],
@@ -674,12 +699,12 @@ def run_single_training(
                     output_dir / f"{lora_name}.safetensors" if is_last
                     else output_dir / f"{lora_name}-step{offset + phase['steps']:08d}.safetensors"
                 )
-                if src.exists() and src != dst:
-                    src.rename(dst)
+                rolled = _roll_phase_final(src, dst)
+                if rolled is not None:
                     logger.info(
                         "%s: %s",
                         "Final model saved" if is_last else f"Phase {phase_no} model saved",
-                        dst.name,
+                        rolled.name,
                     )
             except Exception:
                 pass
