@@ -35,6 +35,7 @@ from scripts.bucket_rebalance import (
 )
 from scripts.cli_args import (
     build_parser,
+    derive_lora_name,
     ensure_dataset,
     parse_params,
 )
@@ -873,12 +874,14 @@ def main() -> None:
         print(f"  Run: uv run python scripts/train.py --type {training_type} --dataset {ds_display} --validate", file=sys.stderr)
         sys.exit(1)
 
-    # Resolve lora name
+    # Resolve lora name (default: derived from the dataset folder name,
+    # e.g. datasets/akumi -> Akumi-Anima for character,
+    # datasets/some_name -> SomeName-Style-Anima for style)
     dataset_path = Path(dataset).resolve()
     if args.name:
         lora_name = args.name
     else:
-        lora_name = dataset_path.name
+        lora_name = derive_lora_name(dataset_path.name, training_type)
 
     _run_training(args, dataset_path, lora_name, training_type)
 

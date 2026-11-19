@@ -2,7 +2,38 @@
 
 import pytest
 
-from scripts.cli_args import build_parser, parse_params
+from scripts.cli_args import build_parser, derive_lora_name, parse_params
+
+
+class TestDeriveLoraName:
+    """Default --name derived from the dataset folder name.
+
+    Non-alphanumeric runs (spaces, '-', '_', ...) separate words; each
+    word is capitalized and joined into CamelCase. Character names get
+    the '-Anima' suffix, style names '-Style-Anima'.
+    """
+
+    def test_character_single_word(self):
+        assert derive_lora_name("akumi", "character") == "Akumi-Anima"
+
+    def test_style_underscore_separated(self):
+        assert derive_lora_name("some_name", "style") == "SomeName-Style-Anima"
+
+    def test_style_space_separated(self):
+        assert derive_lora_name("blob cg", "style") == "BlobCg-Style-Anima"
+
+    def test_character_hyphen_separated(self):
+        assert derive_lora_name("blob-cg", "character") == "BlobCg-Anima"
+
+    def test_mixed_separators_and_digits(self):
+        assert derive_lora_name("my_style-2 pack", "style") == "MyStyle2Pack-Style-Anima"
+
+    def test_existing_case_preserved_after_first_letter(self):
+        assert derive_lora_name("BLOB", "character") == "BLOB-Anima"
+
+    def test_no_alnum_words_falls_back_to_raw_name(self):
+        # Raw name kept, suffix appended as-is: '---' + '-Anima'.
+        assert derive_lora_name("---", "character") == "----Anima"
 
 
 def _parse(argv):

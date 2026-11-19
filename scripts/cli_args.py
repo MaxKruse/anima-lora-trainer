@@ -4,6 +4,7 @@ Handles argument definition, parsing, and conversion to training params.
 """
 
 import argparse
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,23 @@ def _type_defaults(type_: str) -> dict[str, Any]:
     return STYLE_DEFAULTS if type_ == "style" else CHARACTER_DEFAULTS
 
 
+def derive_lora_name(dataset_name: str, training_type: str) -> str:
+    """Derive the default LoRA name from the dataset folder name.
+
+    Runs of non-alphanumeric characters (spaces, '-', '_', ...) separate
+    words; each word is capitalized (first letter only, existing case
+    kept) and joined into CamelCase: 'some_name' -> 'SomeName',
+    'blob cg' -> 'BlobCg'. Character names get the '-Anima' suffix,
+    style names '-Style-Anima'.
+    """
+    words = re.split(r"[^0-9A-Za-z]+", dataset_name)
+    camel = "".join(w[:1].upper() + w[1:] for w in words if w)
+    if not camel:
+        camel = dataset_name
+    suffix = "-Style-Anima" if training_type == "style" else "-Anima"
+    return f"{camel}{suffix}"
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser for the training CLI."""
     parser = argparse.ArgumentParser(
@@ -30,13 +48,14 @@ Examples:
   # Validate a dataset
   %(prog)s --type character --dataset datasets/emiru/ --validate
 
-  # Train a character LoRA with defaults
-  %(prog)s --type character --dataset datasets/emiru/ --name Emiru-Anima
+  # Train a character LoRA with defaults (name derived: Emiru-Anima)
+  %(prog)s --type character --dataset datasets/emiru/
 
-  # Train a style LoRA (lower LR, more steps, higher dim)
-  %(prog)s --type style --dataset datasets/blobcg/ --name BlobCG-Style
+  # Train a style LoRA (lower LR, more steps, higher dim;
+  # name derived: Blobcg-Style-Anima)
+  %(prog)s --type style --dataset datasets/blobcg/
 
-  # Custom parameters
+  # Custom parameters and explicit output name
   %(prog)s --type character --dataset datasets/emiru/ --name Emiru --lr 0.0001 --bs 2 --network-dim 32
 """
     )
@@ -66,7 +85,8 @@ Examples:
     # Name
     parser.add_argument(
         "--name", "-n",
-        help="LoRA output name (default: dataset folder name)",
+        help="LoRA output name (default: dataset folder name, CamelCased with a type suffix: "
+             "emiru -> Emiru-Anima, blob_cg -> BlobCg-Style-Anima)",
     )
 
     # Output
