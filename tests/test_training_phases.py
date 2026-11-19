@@ -3,9 +3,11 @@
 Both training types run as two sequential kohya jobs:
 
 Character:
-  phase 1: 75% of the step budget at full LR - lock in character identity
-  phase 2: 25% of the step budget at 1/5 of the starting LR - refine
-           shading and detail slowly, initialized from phase 1's LoRA
+  phase 1: 75% of the step budget at full LR, cosine - lock in character
+           identity
+  phase 2: 25% of the step budget at a constant 1/5 of the starting LR -
+           refine shading and detail slowly, initialized from phase 1's
+           LoRA
 
 Style:
   phase 1: 50% of the step budget, cosine annealing from the starting LR
@@ -13,8 +15,10 @@ Style:
   phase 2: 50% of the step budget at a constant 1/10 of the starting LR,
            initialized from phase 1's LoRA
 
-With the default scheduler (cosine), the style strategy above applies.
-An explicit non-default scheduler is applied to every phase verbatim.
+With the default scheduler (cosine), each type uses its strategy above
+(character: cosine in phase 1, constant in phase 2; style: capped cosine
+in phase 1, constant in phase 2). An explicit non-default scheduler is
+applied to every phase verbatim.
 
 Also covers the checkpoint planning math: checkpoints are placed at 50%,
 75% and 100% of the TOTAL budget (spanning both phases), and each phase
@@ -91,9 +95,9 @@ class TestCharacterPhases:
         assert "min_lr_ratio" not in phases[0]
         assert "min_lr_ratio" not in phases[1]
 
-    def test_default_scheduler_is_cosine(self):
+    def test_default_schedulers_are_cosine_then_constant(self):
         phases = build_training_phases("character", 4, 1000, 0.0002)
-        assert [p["scheduler"] for p in phases] == ["cosine", "cosine"]
+        assert [p["scheduler"] for p in phases] == ["cosine", "constant"]
         assert "min_lr_ratio" not in phases[0]
         assert "min_lr_ratio" not in phases[1]
 

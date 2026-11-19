@@ -51,7 +51,7 @@ For single-character LoRAs. Compact rank, two-phase LR schedule: an aggressive i
 |-----------|-------|
 | network_dim | 8 |
 | network_alpha | 1 |
-| learning_rate | 0.0002 (phase 1 start; phase 2 runs at 1/5 of it = 0.00004) |
+| learning_rate | 0.0002 (phase 1 start; phase 2 runs constant at 1/5 of it = 0.00004) |
 | batch_size | 4 |
 |max_steps|1000 total (auto from batch_size: bs=4→1000, bs=3→1350, bs=2→2000, bs=1→4000; split 75/25 into phases)|
 | optimizer | AdamW8Bit |
@@ -74,7 +74,7 @@ Same as character, with:
 | learning_rate | 0.0001 (phase 1 start; phase 2 runs constant at 1/10 of it = 0.00001) |
 | max_steps | 1200 total (auto from batch_size: bs=4→1200, bs=3→1600, bs=2→2000, bs=1→3200; split 50/50 into phases) |
 
-**Two-phase training (both types)**: the budget is split by `build_training_phases()` (in `scripts/validation.py`) into two sequential in-process kohya runs. Character: phase 1 = 75% of the budget at the starting LR (lock in identity), phase 2 = 25% at LR/5 (slow shading/detail pass). Style: phase 1 = 50% with `cosine_with_min_lr` annealing from the starting LR down to a floor of 1/10 of it, phase 2 = 50% at a constant 1/10 LR. Phase 2 initializes from phase 1's LoRA via `args.network_weights` (kohya's `--network_weights` path, `network.load_weights`), with a fresh optimizer and a fresh schedule over its own steps. `--max-steps` sets the total budget (split 75/25 for character, 50/50 for style); `--lr` sets the phase 1 LR (phase 2 is always 1/5 of it for character, 1/10 for style). Each phase carries its own `"scheduler"` (and style phase 1 a `"min_lr_ratio"`) in the plan; `--scheduler` overrides the per-phase strategy: any non-cosine scheduler is applied verbatim to all phases.
+**Two-phase training (both types)**: the budget is split by `build_training_phases()` (in `scripts/validation.py`) into two sequential in-process kohya runs. Character: phase 1 = 75% of the budget at the starting LR with cosine (lock in identity), phase 2 = 25% constant at LR/5 (slow shading/detail pass). Style: phase 1 = 50% with `cosine_with_min_lr` annealing from the starting LR down to a floor of 1/10 of it, phase 2 = 50% at a constant 1/10 LR. Phase 2 initializes from phase 1's LoRA via `args.network_weights` (kohya's `--network_weights` path, `network.load_weights`), with a fresh optimizer and a fresh schedule over its own steps. `--max-steps` sets the total budget (split 75/25 for character, 50/50 for style); `--lr` sets the phase 1 LR (phase 2 is always 1/5 of it for character, 1/10 for style). Each phase carries its own `"scheduler"` (and style phase 1 a `"min_lr_ratio"`) in the plan; `--scheduler` overrides the per-phase strategy: any non-cosine scheduler is applied verbatim to all phases.
 
 **Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`, where max_steps is the total budget. A single epoch minimizes reshuffle overhead; pair coverage (each image batched with most others at least once) is driven by total exposure `max_steps × batch_size / num_images`, not the epoch split - at default budgets coverage is complete. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 

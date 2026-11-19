@@ -65,7 +65,7 @@ Examples:
         "--type", "-t",
         choices=["character", "style"],
         required=True,
-        help="Training type: character (dim=8, lr=0.0002, 2 phases: 75%% at LR + 25%% at LR/5) "
+        help="Training type: character (dim=8, lr=0.0002, 2 phases: 75%% cosine at LR + 25%% constant at LR/5) "
              "or style (dim=16, lr=0.0001, 2 phases: 50%% cosine floored at LR/10 + 50%% constant at LR/10)",
     )
 
@@ -139,7 +139,8 @@ Examples:
         default=SHARED_DEFAULTS["scheduler"],
         help=f"LR scheduler [default: {SHARED_DEFAULTS['scheduler']}]. Used verbatim in every phase; "
              "with the default (cosine) the per-phase annealing strategy applies - character runs "
-             "cosine in both phases, style runs cosine_with_min_lr floored at 10%% of the LR for "
+             "cosine in phase 1 and constant at 1/5 of the LR in phase 2, style runs "
+             "cosine_with_min_lr floored at 10%% of the LR for "
              "phase 1 and constant at 10%% for phase 2",
     )
     parser.add_argument(

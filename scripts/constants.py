@@ -27,9 +27,9 @@ CHARACTER_DEFAULTS = {
     **SHARED_DEFAULTS,
     "network_dim": 8,
     "network_alpha": 1,
-    "learning_rate": 0.0002,   # phase 1 starts at this LR; phase 2 runs at 1/5 of it
+    "learning_rate": 0.0002,   # phase 1 starts at this LR; phase 2 runs constant at 1/5 of it
     "batch_size": 4,
-    "max_steps": 1000,         # auto-scaled from batch_size; two phases: 75% at LR, 25% at LR/5
+    "max_steps": 1000,         # auto-scaled from batch_size; two phases: 75% cosine at LR, 25% constant at LR/5
 }
 
 # ── Style training defaults ─────────────────────────────────────────────

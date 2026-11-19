@@ -231,9 +231,11 @@ def build_training_phases(
     Both training types run as two sequential kohya jobs:
 
     Character:
-      phase 1: 75% of the budget at the given LR (lock in character identity)
-      phase 2: 25% of the budget at 1/5 of the starting LR (refine shading
-               and detail slowly), initialized from phase 1's LoRA weights.
+      phase 1: 75% of the budget at the given LR, cosine (lock in character
+               identity)
+      phase 2: 25% of the budget at a constant 1/5 of the starting LR
+               (refine shading and detail slowly), initialized from phase
+               1's LoRA weights.
 
     Style:
       phase 1: 50% of the budget, cosine annealing from the given LR down to
@@ -273,12 +275,17 @@ def build_training_phases(
     phase1_sched = scheduler
     phase2_sched = scheduler
     phase1_min_lr: float | None = None
-    if training_type == "style" and scheduler == "cosine":
-        # Style strategy default: anneal phase 1 down to the phase 2 floor
-        # (instead of to zero), then hold at the floor.
-        phase1_sched = "cosine_with_min_lr"
-        phase1_min_lr = _STYLE_PHASE1_MIN_LR_RATIO
-        phase2_sched = "constant"
+    if scheduler == "cosine":
+        if training_type == "character":
+            # Character strategy default: lock in identity with cosine,
+            # then hold the reduced LR constant for the detail pass.
+            phase2_sched = "constant"
+        else:
+            # Style strategy default: anneal phase 1 down to the phase 2
+            # floor (instead of to zero), then hold at the floor.
+            phase1_sched = "cosine_with_min_lr"
+            phase1_min_lr = _STYLE_PHASE1_MIN_LR_RATIO
+            phase2_sched = "constant"
 
     phases = [
         {

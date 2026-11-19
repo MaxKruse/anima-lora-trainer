@@ -507,7 +507,7 @@ def run_single_training(
         params["max_steps"] = auto_max
 
     # Phase plan (two kohya runs each):
-    #   character = 75% at full LR + 25% at LR/5
+    #   character = 75% cosine at LR + 25% constant at LR/5
     #   style     = 50% cosine floored at LR/10 + 50% constant at LR/10
     phases = build_training_phases(
         training_type, batch_size, params["max_steps"], params["learning_rate"],

@@ -189,7 +189,7 @@ For single-character LoRAs. Uses compact rank and aggressive learning rate for f
 uv run python scripts/train.py --type character --dataset datasets/emiru/ --name Emiru-Anima
 ```
 
-**Defaults:** dim=8, alpha=1, lr=0.0002, steps=1000 total (bs=4), two phases: 750 @ lr (cosine), then 250 @ lr/5
+**Defaults:** dim=8, alpha=1, lr=0.0002, steps=1000 total (bs=4), two phases: 750 @ lr (cosine), then 250 @ constant lr/5
 
 ### Style Training (`--type style`)
 
@@ -274,11 +274,11 @@ echo > jobs/<lora-name>.cancel
 |-----------|-------|-----|
 | `network_dim` | 8 | Compact rank - enough for character identity without overfitting |
 | `network_alpha` | 1 | Effective scale 0.125 - lets you prompt detail in/out |
-| `learning_rate` | 0.0002 | Aggressive but stable with cosine decay; the phase 2 detail pass runs at 1/5 of this LR |
+| `learning_rate` | 0.0002 | Aggressive but stable with cosine decay; the phase 2 detail pass runs constant at 1/5 of this LR |
 | `batch_size` | 4 | Balanced gradient signal vs VRAM (~17GB), sweet spot for default params |
-| `max_steps` | 1000 total (bs=4) | Two phases: 75% at full LR (identity) + 25% at LR/5 (shading/detail), auto-scaled from batch_size (see below) |
+| `max_steps` | 1000 total (bs=4) | Two phases: 75% cosine at full LR (identity) + 25% constant at LR/5 (shading/detail), auto-scaled from batch_size (see below) |
 | `optimizer` | AdamW8Bit | Memory-efficient, no convergence sacrifice |
-| `scheduler` | cosine | Per phase: smooth cosine decay from peak LR to near-zero in each phase |
+| `scheduler` | cosine (phase 1) / constant (phase 2) | Phase 1: smooth cosine decay from peak LR to near-zero; phase 2: the reduced LR/5 held constant |
 | `mixed_precision` | bf16 | Required for Anima/Qwen3 |
 | `timestep_sampling` | sigmoid | Focuses on mid-to-high noise levels |
 | `caption_tag_dropout` | 0.1 | 10% random tag drops - better generalization |
@@ -299,7 +299,7 @@ Same as character, with these differences:
 
 The total step budget auto-adjusts with batch_size and training type so the total data seen (`steps x batch_size`) stays around 4000 samples across configurations.
 
-**Character (two phases: 75% at full LR, 25% at LR/5):**
+**Character (two phases: 75% cosine at full LR, 25% constant at LR/5):**
 
 | Batch Size | Auto max_steps total | Phase split |
 |------------|----------------------|-------------|
@@ -391,7 +391,7 @@ tests/                      ← test suite
 - The image-only 2D Qwen-Image VAE is used by default (official weights are converted on load): numerically equivalent to the 3D VAE for single images, ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE
 - `--validate` writes a `.validation.json` marker - training checks for this before starting
 - Bucket rebalancing (on by default, disable with `--no-rebalance-buckets`) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
-- Both training types are two sequential in-process kohya runs: character trains 75% of the budget at the starting LR (lock in identity), then 25% at 1/5 LR on top of phase 1's LoRA via `--network_weights` (slow shading/detail pass); style trains 50% with cosine annealing floored at 1/10 of the LR, then 50% at a constant 1/10 LR. Each phase has a fresh optimizer and a fresh schedule over its own steps.
+- Both training types are two sequential in-process kohya runs: character trains 75% of the budget at the starting LR with cosine (lock in identity), then 25% at a constant 1/5 LR on top of phase 1's LoRA via `--network_weights` (slow shading/detail pass); style trains 50% with cosine annealing floored at 1/10 of the LR, then 50% at a constant 1/10 LR. Each phase has a fresh optimizer and a fresh schedule over its own steps.
 - Checkpoints saved at 50% and 75% of the total budget (final model always saved); the 75/25 and 50/50 phase splits put the phase 1 boundary on a checkpoint position (step 750 for character, step 600 for style at bs=4), so the boundary model is the checkpoint itself
 - Auto max_steps (total across phases): character (bs4=1000, bs3=1350, bs2=2000, bs1=4000), style (bs4=1200, bs3=1600, bs2=2000, bs1=3200)
 - Auto repeats: single epoch, `repeats = ceil(max_steps x batch_size / num_images)`; pair-coverage stats (per-pair meet probability, expected partners seen, min steps for 95% coverage) reported by `--validate`, at training start, and in `training_config.json`
