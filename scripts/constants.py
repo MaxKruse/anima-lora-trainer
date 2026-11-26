@@ -42,6 +42,37 @@ STYLE_DEFAULTS = {
     "max_steps": 1200,         # auto-scaled from batch_size; two phases: 50/50
 }
 
+# ── Concept training defaults ────────────────────────────────────────────
+# Concept LoRA: a pose/composition concept (not a character, not a style).
+# Same defaults as style (dim 16, start LR 0.0001); the step budget is not
+# a fixed total but per-strategy (see CONCEPT_STRATEGIES + --strategy).
+CONCEPT_DEFAULTS = {
+    **STYLE_DEFAULTS,
+    "max_steps": None,         # per-strategy budget, see calculate_concept_steps
+}
+
+# Concept training strategies; a default `--type concept` run sweeps all of
+# them (one LoRA per strategy, see _concept_run_specs in scripts/train.py).
+# Steps are the batch-size-4 budgets; other batch sizes scale with the
+# character budget factors (see calculate_concept_steps). All strategies
+# start at the type's default LR (0.0001) and are single-phase runs.
+CONCEPT_STRATEGIES = {
+    "constant": {
+        "steps_bs4": 400,
+        "scheduler": "constant",
+    },
+    "cosine-floor": {
+        "steps_bs4": 600,
+        "scheduler": "cosine_with_min_lr",
+        "min_lr_ratio": 0.5,  # floor at half the starting LR (0.00005 at default)
+    },
+    "cosine-restarts": {
+        "steps_bs4": 800,
+        "scheduler": "cosine_with_restarts",
+        "num_cycles": 4,      # 4 cosine waves = 4 restarts
+    },
+}
+
 # ── Validation limits ────────────────────────────────────────────────────
 MIN_IMAGES_PER_FOLDER = 10
 MAX_IMAGES_PER_FOLDER = 25

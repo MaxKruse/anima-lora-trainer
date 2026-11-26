@@ -1,4 +1,4 @@
-"""LoRA training CLI — character and style modes.
+"""LoRA training CLI — character, style and concept modes.
 
 Entry point that orchestrates validation, dataset config generation,
 and in-process kohya-ss training.
@@ -7,6 +7,8 @@ Usage:
     uv run python scripts/train.py --type character --dataset datasets/emiru/ --validate
     uv run python scripts/train.py --type character --dataset datasets/emiru/ --name Emiru
     uv run python scripts/train.py --type style --dataset datasets/blobcg/ --name BlobCG-Style
+    uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/   # strategy sweep
+    uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/ --strategy cosine-floor
 """
 
 import json
@@ -41,9 +43,11 @@ from scripts.cli_args import (
 )
 from scripts.constants import (
     CHARACTER_DEFAULTS,
+    CONCEPT_STRATEGIES,
     IMAGE_EXTENSIONS,
     MODEL_PATHS,
     PROJECT_ROOT,
+    SHARED_DEFAULTS,
     STYLE_DEFAULTS,
 )
 from scripts.dataset_toml import (
@@ -146,7 +150,7 @@ def _log_coverage_plan(
 def _build_config_from_params(params: dict[str, Any], training_type: str) -> dict[str, Any]:
     """Build the training config dict from effective params."""
     batch_size = params.get("batch_size", 4)
-    auto_max = calculate_max_steps(batch_size, training_type)
+    auto_max = calculate_max_steps(batch_size, training_type, params.get("strategy"))
     effective_steps = params.get("max_steps") or auto_max
     total_images = params.get("total_images")
     repeats = params.get("repeats")
@@ -162,6 +166,7 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
 
     return {
         "training_type": training_type,
+        "strategy": params.get("strategy"),
         "network_dim": params.get("network_dim"),
         "network_alpha": params.get("network_alpha"),
         "learning_rate": params.get("learning_rate"),
@@ -172,6 +177,7 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
             training_type, batch_size, effective_steps,
             params.get("learning_rate"),
             params.get("scheduler") or "cosine",
+            params.get("strategy"),
         ),
         "optimizer": params.get("optimizer"),
         "scheduler": params.get("scheduler"),
@@ -438,6 +444,9 @@ def _build_kohya_args(
     args.lr_scheduler = phase.get("scheduler", p["scheduler"])
     if "min_lr_ratio" in phase:
         args.lr_scheduler_min_lr_ratio = phase["min_lr_ratio"]
+    # cosine_with_restarts (concept strategy) needs its restart count.
+    if "num_cycles" in phase:
+        args.lr_scheduler_num_cycles = phase["num_cycles"]
     args.timestep_sampling = p["timestep_sampling"]
     args.discrete_flow_shift = 1.0
     args.mixed_precision = p["mixed_precision"]
@@ -502,16 +511,18 @@ def run_single_training(
 
     # Auto-calculate max_steps (total budget) from batch_size and type
     training_type = params.get("training_type", "character")
-    auto_max = calculate_max_steps(batch_size, training_type)
+    strategy = params.get("strategy")
+    auto_max = calculate_max_steps(batch_size, training_type, strategy)
     if params.get("max_steps") is None:
         params["max_steps"] = auto_max
 
-    # Phase plan (two kohya runs each):
+    # Phase plan:
     #   character = 75% cosine at LR + 25% constant at LR/5
     #   style     = 50% cosine floored at LR/10 + 50% constant at LR/10
+    #   concept   = single phase, schedule owned by the strategy
     phases = build_training_phases(
         training_type, batch_size, params["max_steps"], params["learning_rate"],
-        params.get("scheduler") or "cosine",
+        params.get("scheduler") or "cosine", strategy,
     )
     total_steps = sum(p["steps"] for p in phases)
 
@@ -769,23 +780,89 @@ def run_single_training(
 
 
 # ── CLI main ─────────────────────────────────────────────────────────────
+def _concept_run_specs(lora_name: str, strategies: list[str]) -> list[tuple[str, str]]:
+    """(output dir name, run lora name) per strategy of a concept run.
+
+    A sweep of N strategies trains N LoRAs in numbered run dirs, so each
+    strategy is easy to tell apart: out/sweep-1/<Name>-Concept-Sweep1,
+    out/sweep-2/<Name>-Concept-Sweep2, ... The sweep number maps to the
+    strategy order in CONCEPT_STRATEGIES (strategy identity is recorded in
+    each run's training_config.json and logged). A single strategy runs
+    plain, like character/style.
+    """
+    if len(strategies) == 1:
+        return [(".", lora_name)]
+    return [(f"sweep-{i}", f"{lora_name}-Sweep{i}") for i in range(1, len(strategies) + 1)]
+
+
+def _check_concept_args(args: Any) -> None:
+    """Reject CLI combinations that would conflict with concept training."""
+    if args.strategy is not None and args.type != "concept":
+        raise SystemExit("ERROR: --strategy is only valid with --type concept.")
+    if args.type != "concept":
+        return
+    if args.scheduler != SHARED_DEFAULTS["scheduler"]:
+        raise SystemExit(
+            "ERROR: --scheduler is not supported for concept training: each strategy "
+            "owns its LR schedule (constant / cosine-floor / cosine-restarts)."
+        )
+    if args.max_steps is not None and args.strategy is None:
+        raise SystemExit(
+            "ERROR: --max-steps is not supported for a concept sweep: each strategy "
+            "has its own step budget. Use --strategy to train a single strategy."
+        )
+
+
 def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: str) -> None:
-    """Execute a single training run."""
+    """Execute training: one run, or a concept sweep of per-strategy runs."""
     output_base = build_output_dir(str(dataset_path), args.output)
     output_base.mkdir(parents=True, exist_ok=True)
 
     # Resolve image directory
     img_dir = get_dataset_img_dir(str(dataset_path))
 
-    # Abort if the final model already exists at the output path
-    existing_model = output_base / f"{lora_name}.safetensors"
+    # Concept runs sweep all strategies by default; each entry is one
+    # independent run with its own output dir, LoRA name and work dir.
+    if training_type == "concept":
+        strategies = [args.strategy] if args.strategy else list(CONCEPT_STRATEGIES)
+    else:
+        strategies = [None]
+    specs = _concept_run_specs(lora_name, strategies)
+
+    for i, ((dir_name, run_name), strategy) in enumerate(zip(specs, strategies), start=1):
+        if len(specs) > 1:
+            logger.info("Concept sweep %d/%d: strategy=%s -> out/%s/%s",
+                        i, len(specs), strategy, dir_name, run_name)
+        _run_single(args, img_dir, output_base / dir_name, run_name,
+                    training_type, strategy, sweep=len(specs) > 1)
+
+
+def _run_single(
+    args: Any,
+    img_dir: Path,
+    out_dir: Path,
+    lora_name: str,
+    training_type: str,
+    strategy: str | None,
+    sweep: bool,
+) -> None:
+    """Execute one training run (one entry of a concept sweep, or the job)."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    # Abort if the final model already exists at the output path (in a sweep
+    # a completed strategy is skipped instead, so re-running resumes).
+    existing_model = out_dir / f"{lora_name}.safetensors"
     if existing_model.exists():
+        if sweep:
+            logger.info("Skipping %s: model already exists (%s)",
+                        lora_name, existing_model)
+            return
         print(f"ERROR: Output model already exists: {existing_model}", file=sys.stderr)
         print(f"  Remove it or use --name / --output to choose a different path.", file=sys.stderr)
         sys.exit(1)
 
     # Use a .work subdirectory for intermediate files
-    work_dir = output_base / ".work"
+    work_dir = out_dir / ".work"
 
     params = parse_params(args, training_type)
     params.update({
@@ -794,6 +871,7 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
         "output_dir": str(work_dir),
         "job_id": lora_name,
         "training_type": training_type,
+        "strategy": strategy,
     })
 
     (_project_root / "jobs").mkdir(exist_ok=True)
@@ -808,49 +886,55 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
         )
 
     # Print effective params (including the phase plan)
+    batch_size = params.get("batch_size", 4)
     effective_steps = params.get("max_steps") or calculate_max_steps(
-        params.get("batch_size", 4), training_type
+        batch_size, training_type, strategy
     )
     phase_plan = build_training_phases(
         training_type,
-        params.get("batch_size", 4),
+        batch_size,
         effective_steps,
         params.get("learning_rate", 0.0002),
         params.get("scheduler") or "cosine",
+        strategy,
     )
-    type_label = "style" if training_type == "style" else "character"
+    type_label = {
+        "style": "style",
+        "concept": f"concept ({strategy})",
+    }.get(training_type, "character")
     logger.info(
         "Starting %s training: %s (dim=%d, lr=%.6g, steps=%d, bs=%d)",
         type_label, lora_name,
         params.get("network_dim", 8),
         params.get("learning_rate", 0.0002),
         effective_steps,
-        params.get("batch_size", 4),
+        batch_size,
     )
     for i, ph in enumerate(phase_plan, start=1):
         extra = " (initializes from previous phase)" if ph["init_from_previous"] else ""
         sched = ph.get("scheduler", params.get("scheduler", "cosine"))
         min_lr = f" (min {ph['min_lr_ratio']:.0%})" if "min_lr_ratio" in ph else ""
-        logger.info("  phase %d/%d: %d steps @ lr=%.6g [%s%s]%s",
+        restarts = f" ({ph['num_cycles']} restarts)" if "num_cycles" in ph else ""
+        logger.info("  phase %d/%d: %d steps @ lr=%.6g [%s%s%s]%s",
                     i, len(phase_plan), ph["steps"], ph["learning_rate"],
-                    sched, min_lr, extra)
+                    sched, min_lr, restarts, extra)
 
     result = run_single_training(params, work_dir, lora_name)
     if result["status"] == "completed":
         # Swap tag-frequency metadata with clean .tags data (all .safetensors files)
         swap_metadata_on_all(str(work_dir), str(img_dir))
 
-        # Copy final model from work dir to output base
+        # Copy final model from work dir to the run's output dir
         final_model = work_dir / f"{lora_name}.safetensors"
         if final_model.exists():
-            dest = output_base / f"{lora_name}.safetensors"
+            dest = out_dir / f"{lora_name}.safetensors"
             dest.write_bytes(final_model.read_bytes())
             logger.info("Copied final model: %s", dest.name)
 
-        print(f"\n\u2713 Training completed -> {output_base / (lora_name + '.safetensors')}")
+        print(f"\n\u2713 Training completed -> {out_dir / (lora_name + '.safetensors')}")
 
         # Write reproducibility config artifact
-        _write_training_config(output_base, lora_name, params, training_type)
+        _write_training_config(out_dir, lora_name, params, training_type)
 
         # Training metrics chart
         _steps = result.get("metrics_steps", [])
@@ -859,13 +943,16 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
         if _steps and _loss:
             print_training_summary(_steps, _loss, _lr if _lr else None)
             try:
-                png_path = output_base / f"{lora_name}_training_chart.png"
+                png_path = out_dir / f"{lora_name}_training_chart.png"
+                chart_title = f"Training: {lora_name}"
+                if strategy:
+                    chart_title += f" [{strategy}]"
                 generate_png_chart(
                     _steps,
                     _loss,
                     _lr if _lr else None,
                     png_path,
-                    title=f"Training: {lora_name}",
+                    title=chart_title,
                 )
                 print(f"  Chart saved -> {png_path}")
             except ImportError:
@@ -881,6 +968,9 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
+    # Reject conflicting concept combinations before anything else
+    _check_concept_args(args)
+
     # Validate mode
     if args.validate:
         dataset = ensure_dataset(args)
@@ -889,6 +979,7 @@ def main() -> None:
             dataset,
             batch_size=_first_bs,
             training_type=args.type,
+            strategy=args.strategy if args.type == "concept" else None,
         )
         if not valid:
             for w in warnings:

@@ -25,6 +25,9 @@ class TestDeriveLoraName:
     def test_character_hyphen_separated(self):
         assert derive_lora_name("blob-cg", "character") == "BlobCg-Anima"
 
+    def test_concept_suffix(self):
+        assert derive_lora_name("trap_doms_girl", "concept") == "TrapDomsGirl-Concept"
+
     def test_mixed_separators_and_digits(self):
         assert derive_lora_name("my_style-2 pack", "style") == "MyStyle2Pack-Style-Anima"
 

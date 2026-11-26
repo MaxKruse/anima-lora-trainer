@@ -11,6 +11,8 @@ from typing import Any
 
 from scripts.constants import (
     CHARACTER_DEFAULTS,
+    CONCEPT_DEFAULTS,
+    CONCEPT_STRATEGIES,
     SHARED_DEFAULTS,
     STYLE_DEFAULTS,
 )
@@ -18,7 +20,10 @@ from scripts.constants import (
 
 def _type_defaults(type_: str) -> dict[str, Any]:
     """Get type-specific defaults."""
-    return STYLE_DEFAULTS if type_ == "style" else CHARACTER_DEFAULTS
+    return {
+        "style": STYLE_DEFAULTS,
+        "concept": CONCEPT_DEFAULTS,
+    }.get(type_, CHARACTER_DEFAULTS)
 
 
 def derive_lora_name(dataset_name: str, training_type: str) -> str:
@@ -34,14 +39,17 @@ def derive_lora_name(dataset_name: str, training_type: str) -> str:
     camel = "".join(w[:1].upper() + w[1:] for w in words if w)
     if not camel:
         camel = dataset_name
-    suffix = "-Style-Anima" if training_type == "style" else "-Anima"
+    suffix = {
+        "style": "-Style-Anima",
+        "concept": "-Concept",
+    }.get(training_type, "-Anima")
     return f"{camel}{suffix}"
 
 
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser for the training CLI."""
     parser = argparse.ArgumentParser(
-        description="LoRA Trainer — character and style LoRA training on Anima",
+        description="LoRA Trainer — character, style and concept LoRA training on Anima",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
@@ -55,6 +63,12 @@ Examples:
   # name derived: Blobcg-Style-Anima)
   %(prog)s --type style --dataset datasets/blobcg/
 
+  # Train a concept LoRA: default sweeps all three strategies (one LoRA each)
+  %(prog)s --type concept --dataset datasets/trap_doms_girl/
+
+  # Train a single concept strategy only
+  %(prog)s --type concept --dataset datasets/trap_doms_girl/ --strategy cosine-floor
+
   # Custom parameters and explicit output name
   %(prog)s --type character --dataset datasets/emiru/ --name Emiru --lr 0.0001 --bs 2 --network-dim 32
 """
@@ -63,10 +77,25 @@ Examples:
     # Type (required)
     parser.add_argument(
         "--type", "-t",
-        choices=["character", "style"],
+        choices=["character", "style", "concept"],
         required=True,
-        help="Training type: character (dim=8, lr=0.0002, 2 phases: 75%% cosine at LR + 25%% constant at LR/5) "
-             "or style (dim=16, lr=0.0001, 2 phases: 50%% cosine floored at LR/10 + 50%% constant at LR/10)",
+        help="Training type: character (dim=8, lr=0.0002, 2 phases: 75%% cosine at LR + 25%% constant at LR/5), "
+             "style (dim=16, lr=0.0001, 2 phases: 50%% cosine floored at LR/10 + 50%% constant at LR/10) "
+             "or concept (dim=16, lr=0.0001, single-phase strategy run; default is a sweep of all "
+             "strategies, see --strategy)",
+    )
+
+    # Concept training strategy (concept only; default: sweep all strategies)
+    parser.add_argument(
+        "--strategy",
+        type=str,
+        default=None,
+        choices=list(CONCEPT_STRATEGIES),
+        help="Concept training strategy [concept only]. "
+             "constant: 400 steps at 0.0001; cosine-floor: 600 steps, cosine from 0.0001 floored at "
+             "0.00005 (half the start LR); cosine-restarts: 800 steps, cosine with 4 restarts "
+             "(all bs=4 budgets; they scale with batch size like character training). "
+             "Default for concept: sweep all strategies (one LoRA per strategy in out/sweep-N/).",
     )
 
     # Validate
@@ -252,6 +281,7 @@ def parse_params(
         "learning_rate": float(args.learning_rate) if args.learning_rate is not None else td["learning_rate"],
         "batch_size": int(args.batch_size),
         "max_steps": int(args.max_steps) if args.max_steps is not None else None,
+        "strategy": args.strategy,
         "optimizer": args.optimizer,
         "scheduler": args.scheduler,
         "resolution": int(args.resolution),

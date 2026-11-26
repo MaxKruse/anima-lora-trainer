@@ -14,6 +14,7 @@ from typing import Any
 from PIL import Image
 
 from scripts.constants import (
+    CONCEPT_STRATEGIES,
     IMAGE_EXTENSIONS,
     MAX_IMAGES_BASE,
     MAX_IMAGES_PER_FOLDER,
@@ -208,12 +209,39 @@ _STYLE_PHASE2_LR_DIVISOR = 10
 _STYLE_PHASE1_MIN_LR_RATIO = 0.1
 
 
-def calculate_max_steps(batch_size: int = 4, training_type: str = "character") -> int:
+def calculate_concept_steps(strategy_id: str, batch_size: int = 4) -> int:
+    """Auto step budget for one concept strategy.
+
+    Strategies define their budget at batch size 4; other batch sizes scale
+    with the character budget factors (1000/1350/2000/4000 -> 1.0/1.35/2.0/4.0),
+    so each strategy keeps its total sample exposure constant across batch
+    sizes, like character training does.
+    """
+    steps_bs4 = CONCEPT_STRATEGIES[strategy_id]["steps_bs4"]
+    ref = _CHARACTER_TOTAL_STEPS
+    factor = ref.get(batch_size, ref[4]) / ref[4]
+    return int(round(steps_bs4 * factor))
+
+
+def calculate_max_steps(
+    batch_size: int = 4,
+    training_type: str = "character",
+    strategy: str | None = None,
+) -> int:
     """Calculate auto max_steps (total budget, all phases) from batch size.
 
     Character (two-phase): bs4=1000, bs3=1350, bs2=2000, bs1=4000
     Style (two-phase):     bs4=1200, bs3=1600, bs2=2000, bs1=3200
+    Concept (single-phase): per-strategy budget, requires ``strategy``.
     """
+    if training_type == "concept":
+        if strategy is None:
+            raise ValueError(
+                "concept training requires a strategy (one of: "
+                + ", ".join(CONCEPT_STRATEGIES)
+                + ")"
+            )
+        return calculate_concept_steps(strategy, batch_size)
     table = _STYLE_TOTAL_STEPS if training_type == "style" else _CHARACTER_TOTAL_STEPS
     default_bs = 4
     return table.get(batch_size, table[default_bs])
@@ -225,10 +253,20 @@ def build_training_phases(
     max_steps: int | None,
     learning_rate: float,
     scheduler: str = "cosine",
+    strategy: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build the per-phase training plan.
 
-    Both training types run as two sequential kohya jobs:
+    Concept (single-phase strategy run, strategy owns the LR schedule):
+      constant:        400 steps at the given LR (bs=4)
+      cosine-floor:    600 steps, cosine from the given LR down to a floor
+                       of half of it (cosine_with_min_lr, min_lr_ratio 0.5)
+      cosine-restarts: 800 steps, cosine with 4 restarts
+                       (cosine_with_restarts, num_cycles 4)
+    Budgets scale with batch size like character training; an explicit
+    ``max_steps`` overrides the strategy's budget.
+
+    Both other training types run as two sequential kohya jobs:
 
     Character:
       phase 1: 75% of the budget at the given LR, cosine (lock in character
@@ -245,14 +283,36 @@ def build_training_phases(
 
     With the default scheduler (cosine), each phase uses its strategy
     scheduler as described above. An explicit non-default ``scheduler``
-    is applied to every phase verbatim.
+    is applied to every phase verbatim. (Concept runs ignore ``scheduler``:
+    the strategy defines the schedule.)
 
     ``max_steps=None`` resolves to the auto budget for (batch_size, type).
     Each phase dict: {"steps": int, "learning_rate": float,
-    "init_from_previous": bool, "scheduler": str} plus "min_lr_ratio"
-    where applicable.
+    "init_from_previous": bool, "scheduler": str} plus "min_lr_ratio" /
+    "num_cycles" where applicable.
     """
-    total = max_steps if max_steps is not None else calculate_max_steps(batch_size, training_type)
+    total = max_steps if max_steps is not None else calculate_max_steps(
+        batch_size, training_type, strategy
+    )
+
+    if training_type == "concept":
+        if strategy is None:
+            raise ValueError(
+                "concept training requires a strategy (one of: "
+                + ", ".join(CONCEPT_STRATEGIES)
+                + ")"
+            )
+        spec = CONCEPT_STRATEGIES[strategy]
+        phase = {
+            "steps": max(1, total),
+            "learning_rate": learning_rate,
+            "init_from_previous": False,
+            "scheduler": spec["scheduler"],
+        }
+        for key in ("min_lr_ratio", "num_cycles"):
+            if key in spec:
+                phase[key] = spec[key]
+        return [phase]
 
     if total < 2:
         return [
@@ -388,6 +448,7 @@ def validate_dataset(
     dataset_dir: str,
     batch_size: int = 4,
     training_type: str = "character",
+    strategy: str | None = None,
 ) -> tuple[bool, list[str]]:
     """Validate a training dataset.
 
@@ -476,9 +537,17 @@ def validate_dataset(
             warnings.append(msg)
 
     print(f"  Total: {total_images} images, {total_captions} captions")
-    _print_coverage_plan(
-        total_images, batch_size, calculate_max_steps(batch_size, training_type)
-    )
+    if training_type == "concept":
+        # A sweep validates against every strategy's budget.
+        strategies = [strategy] if strategy else list(CONCEPT_STRATEGIES)
+        for s in strategies:
+            steps = calculate_concept_steps(s, batch_size)
+            print(f"\n  Strategy: {s} ({steps} steps @ bs{batch_size}):")
+            _print_coverage_plan(total_images, batch_size, steps)
+    else:
+        _print_coverage_plan(
+            total_images, batch_size, calculate_max_steps(batch_size, training_type)
+        )
 
     # ── Check for .tags files (clean metadata swap) ─────────────────────
     tags_covered, tags_count, img_count = check_tags_coverage(str(img_dir))
@@ -514,7 +583,11 @@ def validate_dataset(
         warnings.append(msg)
 
     # Write validation marker
-    auto_max_steps = calculate_max_steps(batch_size, training_type)
+    if training_type == "concept":
+        strategies = [strategy] if strategy else list(CONCEPT_STRATEGIES)
+        auto_max_steps = {s: calculate_concept_steps(s, batch_size) for s in strategies}
+    else:
+        auto_max_steps = calculate_max_steps(batch_size, training_type)
     params: dict[str, Any] = {"max_steps": auto_max_steps, "batch_size": batch_size}
     marker_path = write_validation_marker(
         dataset_dir, subsets, params, warnings

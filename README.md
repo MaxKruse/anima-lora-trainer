@@ -1,6 +1,6 @@
 # LoRA Trainer
 
-Train Anima character and style LoRA models via a lightweight CLI wrapper around [kohya-ss/sd-scripts](https://github.com/kohya-ss/sd-scripts).
+Train Anima character, style and concept LoRA models via a lightweight CLI wrapper around [kohya-ss/sd-scripts](https://github.com/kohya-ss/sd-scripts).
 
 ## Prerequisites
 
@@ -201,6 +201,28 @@ uv run python scripts/train.py --type style --dataset datasets/blobcg/ --name Bl
 
 **Defaults:** dim=16, alpha=1, lr=0.0001, steps=1200 total (bs=4), two phases: 600 @ cosine annealing floored at lr/10, then 600 @ constant lr/10
 
+### Concept Training (`--type concept`)
+
+For concept LoRAs (a pose/composition concept like "girl riding a boy", not a character or a style). A single-phase run per training strategy; by default a run **sweeps all three strategies**, training one LoRA per strategy so you can compare what works:
+
+| # | Strategy | Budget (bs=4) | LR schedule |
+|---|----------|---------------|-------------|
+| 1 | `constant` | 400 steps | constant at 0.0001 |
+| 2 | `cosine-floor` | 600 steps | cosine from 0.0001, floored at 0.00005 (half the start LR) |
+| 3 | `cosine-restarts` | 800 steps | cosine with 4 restarts |
+
+Step budgets scale with batch size using the character budget factors (exposure held constant). All strategies start at the same LR (0.0001); `--lr` shifts the start (the cosine floor stays at half of it).
+
+```bash
+# Sweep all three strategies (default for concept)
+uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/
+
+# Train a single strategy (plain output like character/style)
+uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/ --strategy cosine-floor
+```
+
+**Defaults:** dim=16, alpha=1, lr=0.0001, per-strategy step budget (see table). Sweep output lands in numbered run dirs, one LoRA each: `out/sweep-1/<Name>-Concept-Sweep1.safetensors`, `out/sweep-2/...-Sweep2`, `out/sweep-3/...-Sweep3` (strategy identity is recorded in each `training_config.json`). `--scheduler` is not supported for concept (each strategy owns its schedule); `--max-steps` only applies to a single `--strategy` run. Re-running a sweep skips strategies whose model already exists.
+
 ### Custom Parameters
 
 Override any default:
@@ -224,7 +246,7 @@ echo > jobs/<lora-name>.cancel
 | Flag | Description |
 |------|-------------|
 | `--dataset`, `-d` | Path to dataset directory (must contain `img/` and `out/`) |
-| `--type`, `-t` | `character` or `style` |
+| `--type`, `-t` | `character`, `style` or `concept` |
 
 ### Mode
 
@@ -243,11 +265,12 @@ echo > jobs/<lora-name>.cancel
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--network-dim` | 8 (char) / 16 (style) | LoRA rank (dimension) |
+| `--network-dim` | 8 (char) / 16 (style, concept) | LoRA rank (dimension) |
 | `--alpha`, `-a` | 1 | LoRA alpha (effective scale = alpha/dim) |
-| `--learning-rate`, `--lr` | 0.0002 (char) / 0.0001 (style) | Learning rate |
+| `--learning-rate`, `--lr` | 0.0002 (char) / 0.0001 (style, concept) | Learning rate |
 | `--batch-size`, `--bs` | 4 | Training batch size |
-| `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; split into two phases: character 75/25, style 50/50) |
+| `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; split into two phases: character 75/25, style 50/50; concept: per-strategy budget) |
+| `--strategy` | all (concept sweep) | Concept strategy: `constant`, `cosine-floor` or `cosine-restarts` (concept only; default sweeps all three, see Concept Training) |
 | `--optimizer` | AdamW8Bit | Optimizer type |
 | `--scheduler`, `-s` | cosine | LR scheduler, applied to all phases (with the default, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2) |
 | `--resolution` | 768 | Image resolution (768-1024) |
@@ -357,7 +380,20 @@ datasets/emiru/
     training_config.json        ← reproducibility artifact (params + exact CLI command)
 ```
 
-The `training_config.json` contains the exact CLI command (`cli_command` field), all effective parameters, and the training type. Copy-paste the CLI command to reproduce the exact run.
+A concept sweep (default for `--type concept`) nests one run dir per strategy instead, with the same contents inside each:
+
+```
+datasets/trap_doms_girl/out/
+  sweep-1/
+    .work/                              ← per-strategy work dir (same layout as above)
+    TrapDomsGirl-Concept-Sweep1.safetensors
+    TrapDomsGirl-Concept-Sweep1_training_chart.png
+    training_config.json                ← records which strategy ran
+  sweep-2/  ... -Sweep2 ...
+  sweep-3/  ... -Sweep3 ...
+```
+
+The `training_config.json` contains the exact CLI command (`cli_command` field), all effective parameters, and the training type (plus the strategy for concept runs). Copy-paste the CLI command to reproduce the exact run.
 
 ## Project Structure
 
@@ -393,7 +429,8 @@ tests/                      ← test suite
 - Bucket rebalancing (on by default, disable with `--no-rebalance-buckets`) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
 - Both training types are two sequential in-process kohya runs: character trains 75% of the budget at the starting LR with cosine (lock in identity), then 25% at a constant 1/5 LR on top of phase 1's LoRA via `--network_weights` (slow shading/detail pass); style trains 50% with cosine annealing floored at 1/10 of the LR, then 50% at a constant 1/10 LR. Each phase has a fresh optimizer and a fresh schedule over its own steps.
 - Checkpoints saved at 50% and 75% of the total budget (final model always saved); the 75/25 and 50/50 phase splits put the phase 1 boundary on a checkpoint position (step 750 for character, step 600 for style at bs=4), so the boundary model is the checkpoint itself
-- Auto max_steps (total across phases): character (bs4=1000, bs3=1350, bs2=2000, bs1=4000), style (bs4=1200, bs3=1600, bs2=2000, bs1=3200)
+- Auto max_steps (total across phases): character (bs4=1000, bs3=1350, bs2=2000, bs1=4000), style (bs4=1200, bs3=1600, bs2=2000, bs1=3200); concept: per-strategy budgets (bs4: constant=400, cosine-floor=600, cosine-restarts=800), scaled with the character factors
+- Concept training is single-phase per strategy (the strategy owns the LR schedule: `constant`, `cosine_with_min_lr` at 0.5x floor, or `cosine_with_restarts` with 4 restarts); a default `--type concept` run sweeps all three strategies into `out/sweep-N/<Name>-SweepN`, each with its own work dir, chart and `training_config.json`; re-running the sweep skips strategies whose model already exists
 - Auto repeats: single epoch, `repeats = ceil(max_steps x batch_size / num_images)`; pair-coverage stats (per-pair meet probability, expected partners seen, min steps for 95% coverage) reported by `--validate`, at training start, and in `training_config.json`
 - Auto-resume: completed phases are skipped (their model files exist in the work dir) and the in-flight phase restarts; incomplete runs are detected via `job_manifest.json`
 - Progress is tracked via `job_manifest.json`
