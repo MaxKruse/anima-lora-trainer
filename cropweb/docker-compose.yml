@@ -7,6 +7,12 @@ services:
       # since the app handles personal dataset images.
       - "127.0.0.1:8807:3000"
     restart: unless-stopped
+    # Docker sets HOSTNAME to the container id and the standalone server.js
+    # binds to it - that is the bridge IP only, so the loopback healthcheck
+    # always failed while the published port still worked. Pinning the
+    # hostname makes HOSTNAME=0.0.0.0 and the server listens on all
+    # interfaces.
+    hostname: 0.0.0.0
     # uploads live in the container (no volume): a restart loses sessions by
     # design - the exported zip is the deliverable.
     healthcheck:
