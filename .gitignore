@@ -35,6 +35,12 @@ Thumbs.db
 # output directories inside datasets (training results)
 datasets/*/out/
 
+# cropweb (dataset cropper web app)
+cropweb/node_modules/
+cropweb/.next/
+cropweb/.uploads/
+cropweb/*.tsbuildinfo
+
 # downloaded model files
 /models/diffusion_model/
 /models/vae/

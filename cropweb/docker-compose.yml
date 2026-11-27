@@ -1,0 +1,16 @@
+services:
+  cropweb:
+    build: .
+    image: anima-cropweb
+    ports:
+      # next free :88XX slot on this machine (8800-8806 are taken); local-only
+      # since the app handles personal dataset images.
+      - "127.0.0.1:8807:3000"
+    restart: unless-stopped
+    # uploads live in the container (no volume): a restart loses sessions by
+    # design - the exported zip is the deliverable.
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:3000 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
