@@ -105,6 +105,32 @@ uv run python scripts/train.py --type style --dataset datasets/blobcg/
 
 **Validation is mandatory.** Training will refuse to start until you've run `--validate` on the dataset.
 
+## Dataset Cropper (Web)
+
+A small web app for preparing dataset images: upload a dataset (images + `.txt`/`.tags` captions, subfolders included), draw a crop on any image - with optional rotation of up to ±45°, straightened on export - and download a `.zip` that extracts 1:1 over the dataset's `img/` folder. Uncropped files pass through byte-identical. It runs in Docker and is independent of the training stack.
+
+```bash
+cd cropweb
+docker compose up -d --build
+```
+
+Then open <http://127.0.0.1:8807>, pick the dataset folder (or drop the files), draw crops, and press **Export zip** - extract the result over `datasets/<name>/img/`.
+
+**What it does**
+
+- Crop any image: free aspect, 1:1, or the source aspect; tilt a crop with the rotation handle and the export straightens it to the crop's own WxH
+- EXIF-rotated photos are shown and cropped in display orientation; cropped output is re-encoded (JPEG q90) without orientation metadata, which the training pipeline prefers
+- Captions and other files pass through unchanged; unrotated full-frame images stay byte-identical
+
+**Limitations**
+
+- Uploads are ephemeral: they live in a `.uploads` dir inside the container - `docker compose down` (or an image rebuild) deletes them. Export the zip before stopping.
+- Max 500 files per upload.
+- Croppable formats: `.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`. Cropping any other format aborts the export with an error instead of passing the file through silently.
+- The training CLI does not read or write this app's state; the exported zip is just a regular `img/` folder.
+
+Stop it with `docker compose down` from `cropweb/`.
+
 ## Dataset Requirements
 
 Each dataset is a single folder containing `img/` and `out/` subdirectories:
