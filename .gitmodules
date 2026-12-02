@@ -3,7 +3,7 @@
 	url = https://github.com/kohya-ss/sd-scripts.git
 [submodule "tools/rust34-downloader"]
 	path = tools/rust34-downloader
-	url = E:/Dev/rust34-downloader
+	url = git@github.com:MaxKruse/rust34-downloader.git
 [submodule "tools/rust-image-resizer"]
 	path = tools/rust-image-resizer
-	url = E:/Dev/rust-image-resizer
+	url = git@github.com:MaxKruse/rust-image-resizer.git

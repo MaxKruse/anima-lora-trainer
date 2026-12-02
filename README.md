@@ -143,7 +143,7 @@ Then open <http://127.0.0.1:10200>.
 - Single machine, one GPU at a time: the backend rejects a second training job while one runs.
 - Jobs are tracked in the backend's memory: restarting it loses live tracking, but the backend re-surfaces runs that were left on disk as read-only failed entries.
 - Downloads need network access to rule34; the rate limit and file cap are configurable (2400/min and 1000 files by default).
-- The `tools/` submodules point at local paths (`E:\Dev\...`) and only resolve on the author's machine; `sd-scripts` is the only fetchable one.
+- The `tools/` submodules are **private** GitHub repos (`MaxKruse/rust34-downloader`, `MaxKruse/rust-image-resizer`) - cloning them needs an SSH key or token with access to your account.
 - Desktop mode: quitting the app kills the backend tree, including any in-flight job.
 
 ## Dataset Requirements
