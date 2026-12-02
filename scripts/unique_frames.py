@@ -74,7 +74,9 @@ def probe(path: Path) -> tuple[int, int, float]:
 def extract(src: Path, scratch: Path, min_long_edge: int, thumb: int, workers: int) -> None:
     frames_dir = scratch / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
-    files = sorted(p for p in src.iterdir() if p.is_file())
+    # Recursive: query-mode downloads land in <src>/<query>/<date-query-n>/,
+    # file-mode ones flat in <src>.
+    files = sorted(p for p in src.rglob("*") if p.is_file())
 
     rows: list[dict] = []
     skipped_not_media = skipped_small = 0
@@ -97,13 +99,17 @@ def extract(src: Path, scratch: Path, min_long_edge: int, thumb: int, workers: i
             skipped_small += 1
             print(f"  scrapped ({w}x{h}): {path.name}", file=sys.stderr)
             continue
+        # Folder-qualified id: two subfolders can hold the same file name,
+        # and the id doubles as the thumbnail file name.
+        parents = path.relative_to(src).parts[:-1]
+        base_id = "_".join(parents + (path.stem,)) if parents else path.stem
         if kind == "still":
-            rows.append({"id": f"{path.stem}_f0", "kind": kind, "src": path,
+            rows.append({"id": f"{base_id}_f0", "kind": kind, "src": path,
                          "w": w, "h": h, "dur": dur, "t": 0.0})
         else:
-            n = extract_thumbs(path, frames_dir, thumb, workers)
+            n = extract_thumbs(path, frames_dir, thumb, base_id)
             for k in range(n):
-                rows.append({"id": f"{path.stem}_f{k+1:03d}", "kind": kind, "src": path,
+                rows.append({"id": f"{base_id}_f{k+1:03d}", "kind": kind, "src": path,
                              "w": w, "h": h, "dur": dur, "t": float(k)})
             if n == 0:
                 print(f"  warning: no frames from {path.name}", file=sys.stderr)
@@ -114,16 +120,20 @@ def extract(src: Path, scratch: Path, min_long_edge: int, thumb: int, workers: i
           f"{skipped_not_media} non-media files.", file=sys.stderr)
 
 
-def extract_thumbs(path: Path, frames_dir: Path, thumb: int, _workers: int) -> int:
+def extract_thumbs(path: Path, frames_dir: Path, thumb: int, base_id: str) -> int:
     """fps=1 thumbnails of one clip; frame k (1-based) is at t=k-1 seconds."""
-    out = f"{path.stem}_f%03d.jpg"
+    out = f"{base_id}_f%03d.jpg"
+    # Drop stale frames from an earlier run of this source so the count below
+    # reflects this extraction, not the longest one ever made.
+    for stale in frames_dir.glob(f"{base_id}_f*.jpg"):
+        stale.unlink()
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
          "-vf", f"fps=1,scale='if(gt(a,1),-2,{thumb})':'if(gt(a,1),{thumb},-2)'", "-q:v", "8",
          str(frames_dir / out)],
         check=True,
     )
-    return len(list(frames_dir.glob(f"{path.stem}_f*.jpg")))
+    return len(list(frames_dir.glob(f"{base_id}_f*.jpg")))
 
 
 def _write_index(path: Path, rows: list[dict]) -> None:
