@@ -105,31 +105,46 @@ uv run python scripts/train.py --type style --dataset datasets/blobcg/
 
 **Validation is mandatory.** Training will refuse to start until you've run `--validate` on the dataset.
 
-## Dataset Cropper (Web)
+## Anima Studio (GUI App)
 
-A small web app for preparing dataset images: upload a dataset (images + `.txt`/`.tags` captions, subfolders included), draw a crop on any image - with optional rotation of up to ±45°, straightened on export - and download a `.zip` that extracts 1:1 over the dataset's `img/` folder. Uncropped files pass through byte-identical. It runs in Docker and is independent of the training stack.
+A standalone GUI for the full workflow: download datasets from rule34, run the prep pipeline, train LoRAs, and watch every job live (logs, step/loss progress, cancel). The UI is a React app served by a small Python backend; it can also be wrapped in a desktop window with a tray icon.
+
+### Run in the browser
 
 ```bash
-cd cropweb
-docker compose up -d --build
+# One-time: build the frontend (the backend serves it from app/web/dist)
+cd app/web && bun install && bun run build && cd ../..
+
+# One-time: build the sidecar binaries into app/bin/
+cargo build --release --manifest-path tools/rust34-downloader/Cargo.toml
+cargo build --release --manifest-path tools/rust-image-resizer/Cargo.toml
+copy tools\rust34-downloader\target\release\rust34-downloader.exe app\bin\
+copy tools\rust-image-resizer\target\release\rust-image-resizer.exe app\bin\
+
+# Start
+uv run --with fastapi --with uvicorn -m app.backend.main
 ```
 
-Then open <http://127.0.0.1:8807>, pick the dataset folder (or drop the files), draw crops, and press **Export zip** - extract the result over `datasets/<name>/img/`.
+Then open <http://127.0.0.1:10200>.
 
-**What it does**
+### Desktop app (Tauri)
 
-- Crop any image: free aspect, 1:1, or the source aspect; tilt a crop with the rotation handle and the export straightens it to the crop's own WxH
-- EXIF-rotated photos are shown and cropped in display orientation; cropped output is re-encoded (JPEG q90) without orientation metadata, which the training pipeline prefers
-- Captions and other files pass through unchanged; unrotated full-frame images stay byte-identical
+`app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / hide / quit). It finds the repo via `ANIMA_ROOT` (env var), the current working directory, or `C:\Dev\anima-lora-trainer`.
+
+**Workflow in the UI**
+
+1. **Download** tab - dataset name + query (usually the poster username), rate limit, max files → lands in `datasets/<name>/downloads/`
+2. **Datasets** → open a dataset → **prep pipeline** panel - check the stages you want (media download: extract → cluster → materialize; image download: dedupe; then crop sweep, quality enhance) → **Run stages**; they auto-advance and stop on the first failure
+3. **Validate** the dataset → **Train** tab - the form is pre-filled with the exact parameters the Python logic will use (they update live when you change type, dataset, or batch size)
+4. **Jobs** tab - live log tail and step/loss sparkline, cancel
 
 **Limitations**
 
-- Uploads are ephemeral: they live in a `.uploads` dir inside the container - `docker compose down` (or an image rebuild) deletes them. Export the zip before stopping.
-- Max 500 files per upload.
-- Croppable formats: `.jpg`, `.jpeg`, `.png`, `.webp`, `.avif`. Cropping any other format aborts the export with an error instead of passing the file through silently.
-- The training CLI does not read or write this app's state; the exported zip is just a regular `img/` folder.
-
-Stop it with `docker compose down` from `cropweb/`.
+- Single machine, one GPU at a time: the backend rejects a second training job while one runs.
+- Jobs are tracked in the backend's memory: restarting it loses live tracking, but the backend re-surfaces runs that were left on disk as read-only failed entries.
+- Downloads need network access to rule34; the rate limit and file cap are configurable (2400/min and 1000 files by default).
+- The `tools/` submodules point at local paths (`E:\Dev\...`) and only resolve on the author's machine; `sd-scripts` is the only fetchable one.
+- Desktop mode: quitting the app kills the backend tree, including any in-flight job.
 
 ## Dataset Requirements
 
@@ -440,6 +455,14 @@ scripts/
   setup_env.py              ← environment setup helper
   list_loras.py             ← print LoRA tags for prompt use
   dedupe_images.py          ← find near-duplicate images, keep highest quality (dry run default, --apply deletes)
+app/                        ← Anima Studio GUI (backend + web frontend + Tauri desktop shell)
+  backend/                  ← FastAPI job/data server (uv run -m app.backend.main, port 10200)
+  web/                      ← React + Vite + Tailwind frontend served by the backend
+  desktop/                  ← Tauri v2 shell (build.ps1: frontend + sidecars + NSIS installer)
+  bin/                      ← sidecar binaries (rust34-downloader, rust-image-resizer)
+tools/
+  rust34-downloader/        ← rule34 dataset downloader (Rust binary; local submodule)
+  rust-image-resizer/       ← quality enhancer: resize oversize images to AVIF/JPEG (Rust binary; local submodule)
 sd-scripts/                 ← kohya-ss/sd-scripts (training engine)
 models/                     ← downloaded base models
 datasets/                   ← training datasets
