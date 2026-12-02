@@ -18,7 +18,7 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/zip_training_data.py` — archives training images into a backup zip
   - `scripts/training_chart.py` — per-step metrics collector, ASCII terminal chart, PNG chart generation
   - `scripts/util.py` — shared atomic `write_json` (tmp file + rename)
-- **Utility scripts**: `dedupe_images.py`, `list_loras.py`, `tag_extractor.py`, `setup_env.py`
+- **Utility scripts**: `dedupe_images.py`, `list_loras.py`, `tag_extractor.py`, `setup_env.py`, `unique_frames.py`, `crop_sweep.py`
 
 ## Dataset Structure
 
@@ -40,6 +40,19 @@ Download batches contain the same picture at multiple resolutions plus re-upload
     uv run python scripts/dedupe_images.py datasets/<name>/downloads/ --apply  # delete lower-quality copies
 
 Keeps the highest-quality file per group (pixels, then file size, then name). Detection: dHash pre-filter + normalized pixel MAD with per-block limits + unmatched-edge verification (added text/overlays keep a file distinct).
+
+## Unique-Frame Dataset Prep
+
+For preparing a dataset from a media download (videos/gifs/stills, no captions) - e.g. a style LoRA source - `scripts/unique_frames.py` runs a three-stage pipeline that yields visually unique full-res JPEGs ready for manual captioning and cropping:
+
+    uv run python scripts/unique_frames.py extract     --src <download dir> --scratch <dataset>/.scratch
+    uv run python scripts/unique_frames.py cluster     --scratch <dataset>/.scratch --target 500
+    uv run python scripts/unique_frames.py materialize --scratch <dataset>/.scratch --out <dataset>/img
+
+- **extract**: 1fps thumbnails (384px short side) from every video/gif + the stills; sources with a long edge below 768px are scrapped. Writes `.scratch/frames/` + `index.csv`. Frame k of a clip is at t=k-1 seconds.
+- **cluster**: 256-bit dHash union-find over a hamming-threshold sweep (default 8..48), drops dark/flat/dim frames (luminance mean, p90-p10 contrast and percentile rules - `--dark-mean`, `--min-contrast`, `--dim-p50`, `--dim-contrast`), picks the threshold whose survivor count is closest to `--target`. Writes `survivors.csv`.
+- **materialize**: full-res re-extract of the survivors as `0001.jpg`... in `img/` (sorted by source post, then time) via the same fps=1 timeline the thumbnails were hashed from (`-ss` input seeking lands on black frames on some VFR social-media mp4s), plus a labeled `contact_sheet.png` and `manifest.csv` in the scratch dir mapping numbers to source files.
+- **crop sweep** (`scripts/crop_sweep.py`): `uv run python scripts/crop_sweep.py datasets/<name>/img` replaces each image in place with a random-window crop resized to a cell of the 3x3 grid {768, 1024, 1280}² (all 64-aligned, 1024x1024 the median cell) so the set spans portrait/square/landscape buckets. Cells are dealt round-robin over a seeded shuffle (full sweep, equal shares); sources too small for a cell fall back within their orientation (largest no-upscale cell first, up to 10% per-axis upscale). Originals move to `.scratch/fullres/`, sources that fit no cell (short edge under ~700px) to `.scratch/dropped/`; `crops.csv` + the contact sheet are (re)written. Refuses to run if `fullres/` already holds a previous run's originals.
 
 ## Training Types
 
