@@ -35,6 +35,10 @@ Thumbs.db
 # output directories inside datasets (training results)
 datasets/*/out/
 
+# app (Anima Studio)
+app/web/node_modules/
+app/bin/
+
 # cropweb (dataset cropper web app)
 cropweb/node_modules/
 cropweb/.next/
