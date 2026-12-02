@@ -437,6 +437,28 @@ def scan_disk_jobs() -> None:
     """
     if not DATASETS_DIR.is_dir():
         return
+    # Downloads that died with their backend: the manifest the downloader
+    # writes says "running" forever if the process was killed mid-run.
+    for manifest in sorted(DATASETS_DIR.glob("*/downloads/download_job.json")):
+        data = _read_json(manifest)
+        if data is None or data.get("status") != "running":
+            continue
+        dataset = manifest.relative_to(DATASETS_DIR).parts[0]
+        job = Job(
+            id=f"disk-download-{dataset}-{manifest.stat().st_mtime:.0f}",
+            kind="download",
+            label=f"download {dataset} (interrupted)",
+            dataset=dataset,
+            training_type="",
+            lora_names=[],
+            command=[],
+            status="failed",
+            error="download interrupted - the app or backend was closed mid-run",
+            disk_job=True,
+        )
+        with _JOBS_LOCK:
+            _JOBS[job.id] = job
+        job.emit("status", view=job.view(include_logs=False))
     for manifest in sorted(DATASETS_DIR.rglob(".work/job_manifest.json")):
         data = _read_json(manifest)
         if data is None or data.get("status") not in ("running", "failed", "cancelled"):

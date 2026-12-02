@@ -8,7 +8,9 @@ Run from the project root:
 import json
 import os
 import re
+import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -261,7 +263,7 @@ class DownloadRequest(BaseModel):
     max_pages: int = 300
     max_files: int = 1000
     blocked_tags: list[str] = ["vore", "gore", "scat"]
-    caption_file: bool = True
+    caption_file: bool = False
     dryrun: bool = False
 
 
@@ -287,76 +289,136 @@ def _sidecar(name: str) -> str:
 _PY = sys.executable
 
 
-def _prep_stage_commands(req: PrepRequest, ds_dir: Path) -> list[tuple[str, list[str]]]:
-    """Resolve + preflight each requested stage; raise 400 on invalid setup."""
+def _stage_command(req: PrepRequest, ds_dir: Path, stage: str) -> list[str] | None:
+    """CLI command for one prep stage; None if the stage is unknown."""
     downloads = ds_dir / "downloads"
     scratch = ds_dir / ".scratch"
     img = ds_dir / "img"
     scripts = PROJECT_ROOT / "scripts"
+    if stage == "extract":
+        return [_PY, str(scripts / "unique_frames.py"), "extract",
+                "--src", str(downloads), "--scratch", str(scratch)]
+    if stage == "cluster":
+        return [_PY, str(scripts / "unique_frames.py"), "cluster",
+                "--scratch", str(scratch), "--target", str(req.cluster_target)]
+    if stage == "materialize":
+        return [_PY, str(scripts / "unique_frames.py"), "materialize",
+                "--scratch", str(scratch), "--out", str(img)]
+    if stage == "dedupe":
+        cmd = [_PY, str(scripts / "dedupe_images.py"), str(ds_dir / req.dedupe_target)]
+        if req.dedupe_apply:
+            cmd.append("--apply")
+        return cmd
+    if stage == "crop":
+        return [_PY, str(scripts / "crop_sweep.py"), str(img), "--seed", str(req.seed)]
+    if stage == "enhance":
+        # JPEG, not the resizer's AVIF default: training wants JPG and an
+        # AVIF pass would force a second conversion at validate time.
+        return [_sidecar("rust-image-resizer"), str(img),
+                "--codec", "jpeg", "--jpeg-quality", "8"]
+    return None
+
+
+def _stage_preflight_error(
+    req: PrepRequest, ds_dir: Path, stage: str, earlier: set[str] = frozenset()
+) -> str | None:
+    """Why this stage cannot start yet; None if its prerequisites hold.
+
+    `earlier` = stages requested before this one in the same chain: their
+    outputs count even though they do not exist on disk yet (the post-download
+    chain materialize -> dedupe(img) is the canonical case)."""
+    if stage == "extract" and not (ds_dir / "downloads").is_dir():
+        return "extract needs a downloads/ folder"
+    if stage == "cluster" and not (ds_dir / ".scratch" / "index.csv").is_file() \
+            and "extract" not in earlier:
+        return "cluster needs the extract stage first"
+    if stage == "materialize" and not (ds_dir / ".scratch" / "survivors.csv").is_file() \
+            and "cluster" not in earlier:
+        return "materialize needs the cluster stage first"
+    if stage == "dedupe":
+        target = ds_dir / req.dedupe_target
+        if not target.is_dir() and not (req.dedupe_target == "img" and "materialize" in earlier):
+            return f"dedupe needs {req.dedupe_target}/"
+    if stage in ("crop", "enhance") and not (ds_dir / "img").is_dir() \
+            and "materialize" not in earlier:
+        return f"{stage} needs an img/ folder"
+    return None
+
+
+def _start_prep_chain(
+    req: PrepRequest,
+    ds_dir: Path,
+    on_final: "Callable[[], None] | None" = None,
+    eager: bool = True,
+) -> "jm.Job":
+    """Start a prep stage pipeline; stages auto-advance on success.
+
+    eager (the /api/prep contract): preflight every stage up front, 400 on
+    invalid setup. Non-eager (the post-download chain): preflight each stage
+    when it starts, by which time the previous stage's output exists; a
+    failed preflight or stage stops the chain. `on_final` runs after the
+    last stage completes (or the chain ends with nothing left).
+    """
     commands: list[tuple[str, list[str]]] = []
-    for stage in req.stages:
-        if stage == "extract":
-            if not downloads.is_dir():
-                raise HTTPException(400, "extract needs a downloads/ folder")
-            commands.append(
-                (
-                    "extract",
-                    [_PY, str(scripts / "unique_frames.py"), "extract",
-                     "--src", str(downloads), "--scratch", str(scratch)],
-                )
-            )
-        elif stage == "cluster":
-            if not (scratch / "index.csv").is_file():
-                raise HTTPException(400, "cluster needs the extract stage first")
-            commands.append(
-                (
-                    "cluster",
-                    [_PY, str(scripts / "unique_frames.py"), "cluster",
-                     "--scratch", str(scratch), "--target", str(req.cluster_target)],
-                )
-            )
-        elif stage == "materialize":
-            if not (scratch / "survivors.csv").is_file():
-                raise HTTPException(400, "materialize needs the cluster stage first")
-            commands.append(
-                (
-                    "materialize",
-                    [_PY, str(scripts / "unique_frames.py"), "materialize",
-                     "--scratch", str(scratch), "--out", str(img)],
-                )
-            )
-        elif stage == "dedupe":
-            target = ds_dir / req.dedupe_target
-            if not target.is_dir():
-                raise HTTPException(400, f"dedupe needs {req.dedupe_target}/")
-            cmd = [_PY, str(scripts / "dedupe_images.py"), str(target)]
-            if req.dedupe_apply:
-                cmd.append("--apply")
-            commands.append(("dedupe", cmd))
-        elif stage == "crop":
-            if not img.is_dir():
-                raise HTTPException(400, "crop needs an img/ folder")
-            commands.append(
-                (
-                    "crop",
-                    [_PY, str(scripts / "crop_sweep.py"), str(img), "--seed", str(req.seed)],
-                )
-            )
-        elif stage == "enhance":
-            if not img.is_dir():
-                raise HTTPException(400, "enhance needs an img/ folder")
-            # JPEG, not the resizer's AVIF default: training wants JPG and an
-            # AVIF pass would force a second conversion at validate time.
-            commands.append(
-                (
-                    "enhance",
-                    [_sidecar("rust-image-resizer"), str(img),
-                     "--codec", "jpeg", "--jpeg-quality", "8"],
-                )
-            )
-        else:
+    for i, stage in enumerate(req.stages):
+        cmd = _stage_command(req, ds_dir, stage)
+        if cmd is None:
             raise HTTPException(400, f"unknown stage: {stage}")
-    return commands
+        if eager:
+            err = _stage_preflight_error(req, ds_dir, stage, set(req.stages[:i]))
+            if err:
+                raise HTTPException(400, err)
+        commands.append((stage, cmd))
+    if not commands:
+        raise HTTPException(400, "no stages selected")
+
+    def chain(idx: int) -> None:
+        if idx >= len(commands):
+            if on_final is not None:
+                try:
+                    on_final()
+                except OSError as e:
+                    print(f"[studio] prep on_final failed: {e}", file=sys.stderr)
+            return
+        stage, cmd = commands[idx]
+        if not eager:
+            err = _stage_preflight_error(
+                req, ds_dir, stage, {s for s, _ in commands[:idx]}
+            )
+            if err:
+                print(f"[studio] prep chain stopped: {err}", file=sys.stderr)
+                return
+        j = jm.start_sidecar(
+            "prep", f"prep {stage} ({req.dataset})", cmd, dataset=req.dataset
+        )
+        j.on_finish = lambda jj: chain(idx + 1) if jj.status == "completed" else None
+
+    first_name, first_cmd = commands[0]
+    first = jm.start_sidecar(
+        "prep", f"prep {first_name} ({req.dataset})", first_cmd, dataset=req.dataset
+    )
+    if len(commands) > 1:
+        first.on_finish = lambda j: chain(1) if j.status == "completed" else None
+    return first
+
+
+def _open_path(path: Path) -> None:
+    """Open a folder in the platform file manager."""
+    if os.name == "nt":
+        os.startfile(path)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        subprocess.Popen(["xdg-open", str(path)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+@router.post("/prep")
+def prep_start(req: PrepRequest) -> dict:
+    ds_dir = DATASETS_DIR / req.dataset
+    if not ds_dir.is_dir():
+        raise HTTPException(404, "dataset not found")
+    first = _start_prep_chain(req, ds_dir)  # eager preflight; 400s on invalid setup
+    return {"job_id": first.id, "stages": list(req.stages)}
 
 
 @router.post("/download")
@@ -383,34 +445,48 @@ def download_start(req: DownloadRequest) -> dict:
     if req.dryrun:
         args.append("--dryrun")
     job = jm.start_sidecar("download", f"download {req.dataset}", args, dataset=req.dataset)
+    if not req.dryrun:
+        # Post-download pipeline: frame-extract the media, cluster-drop
+        # near-duplicate frames, materialize the unique ones into img/,
+        # pixel-dedupe the result, then open the folder.
+        prep = PrepRequest(
+            dataset=req.dataset,
+            stages=["extract", "cluster", "materialize", "dedupe"],
+            dedupe_target="img",
+            dedupe_apply=True,
+        )
+
+        def after_download(j: "jm.Job") -> None:
+            if j.status != "completed":
+                return
+            _start_prep_chain(
+                prep,
+                ds_dir,
+                on_final=lambda: _open_path(ds_dir / "img"),
+                eager=False,
+            )
+
+        job.on_finish = after_download
     return {"job_id": job.id}
 
 
-@router.post("/prep")
-def prep_start(req: PrepRequest) -> dict:
-    ds_dir = DATASETS_DIR / req.dataset
+@router.post("/datasets/{name}/open")
+def dataset_open(name: str, p: str = "") -> dict:
+    """Open the dataset root (or a subfolder under it) in the file manager."""
+    ds_dir = DATASETS_DIR / name
     if not ds_dir.is_dir():
         raise HTTPException(404, "dataset not found")
-    commands = _prep_stage_commands(req, ds_dir)
-    if not commands:
-        raise HTTPException(400, "no stages selected")
-
-    first_name, first_cmd = commands[0]
-    first = jm.start_sidecar(
-        "prep", f"prep {first_name} ({req.dataset})", first_cmd, dataset=req.dataset
-    )
-
-    def chain(idx: int) -> None:
-        if idx >= len(commands):
-            return
-        name, cmd = commands[idx]
-        j = jm.start_sidecar("prep", f"prep {name} ({req.dataset})", cmd, dataset=req.dataset)
-        if idx + 1 < len(commands):
-            j.on_finish = lambda jj: chain(idx + 1) if jj.status == "completed" else None
-
-    if len(commands) > 1:
-        first.on_finish = lambda j: chain(1) if j.status == "completed" else None
-    return {"job_id": first.id, "stages": [c[0] for c in commands]}
+    path = ds_dir
+    if p:
+        candidate = (ds_dir / p).resolve()
+        resolved = ds_dir.resolve()
+        if candidate != resolved and resolved not in candidate.parents:
+            raise HTTPException(400, "path outside the dataset")
+        path = candidate
+    if not path.is_dir():
+        raise HTTPException(404, "folder not found")
+    _open_path(path)
+    return {"opened": str(path.relative_to(DATASETS_DIR))}
 
 
 @router.get("/jobs")

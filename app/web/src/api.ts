@@ -184,6 +184,8 @@ export const api = {
     return get<TrainDefaults>(`/defaults?${qs.toString()}`);
   },
   startDownload: (body: DownloadRequest) => post<{ job_id: string }>("/download", body),
+  openFolder: (name: string) =>
+    post<{ opened: string }>(`/datasets/${encodeURIComponent(name)}/open`, {}),
   startPrep: (body: PrepRequest) =>
     post<{ job_id: string; stages: string[] }>("/prep", body),
   jobs: () => get<JobView[]>("/jobs"),

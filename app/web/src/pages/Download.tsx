@@ -11,7 +11,7 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
     max_pages: "300",
     max_files: "1000",
     blocked_tags: "vore,gore,scat",
-    caption_file: true,
+    caption_file: false,
     dryrun: false,
   });
   const [error, setError] = useState<string | null>(null);
@@ -98,8 +98,9 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
           {starting ? "Starting…" : opts.dryrun ? "Plan download (dry run)" : "Start download"}
         </button>
         <p className="text-xs text-muted">
-          After the download, open the dataset and run the prep stages (extract - cluster -
-          materialize - dedupe - crop) to get it training-ready.
+          When the download finishes, the prep pipeline runs automatically (extract - cluster -
+          materialize - dedupe) and the result folder opens. Closing the window keeps the
+          job running in the tray; quit it only via the tray menu.
         </p>
       </div>
     </div>
