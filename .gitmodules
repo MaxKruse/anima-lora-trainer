@@ -1,3 +1,9 @@
 [submodule "sd-scripts"]
 	path = sd-scripts
 	url = https://github.com/kohya-ss/sd-scripts.git
+[submodule "tools/rust34-downloader"]
+	path = tools/rust34-downloader
+	url = E:/Dev/rust34-downloader
+[submodule "tools/rust-image-resizer"]
+	path = tools/rust-image-resizer
+	url = E:/Dev/rust-image-resizer

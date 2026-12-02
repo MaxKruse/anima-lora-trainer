@@ -6,6 +6,30 @@ export interface Lora {
   modified: number;
 }
 
+export interface ImageEntry {
+  path: string; // relative to the dataset root, e.g. img/0001.jpg
+  name: string;
+  subfolder: string;
+  width: number | null;
+  height: number | null;
+  size_bytes: number;
+  has_caption: boolean;
+  has_tags: boolean;
+}
+
+export interface ValidationMarker {
+  dataset: string;
+  validated_at: string;
+  total_images: number;
+  total_captions: number;
+  tags_count: number;
+  tags_covered: boolean;
+  num_subsets: number;
+  subsets: { folder: string; images: number; captions: number }[];
+  params: { max_steps: number; batch_size: number };
+  warnings: string[];
+}
+
 export interface Dataset {
   name: string;
   path: string;
@@ -13,11 +37,12 @@ export interface Dataset {
   captions: number;
   tags: number;
   validated: boolean;
-  validation: unknown;
+  validation: ValidationMarker | null;
   training_type: string | null;
   loras: Lora[];
   chart: string | null;
   has_downloads: boolean;
+  scratch: { frames: boolean; clustered: boolean };
 }
 
 // Same-origin in production (backend serves dist/); the Vite dev server
@@ -38,8 +63,103 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface JobRun {
+  name: string;
+  status: string;
+  phase: number;
+  phase_count: number;
+  step: number;
+  total: number;
+  avg_loss: number | null;
+  updated: number;
+  work_dir: string;
+}
+
+export interface JobView {
+  id: string;
+  kind: string;
+  label: string;
+  dataset: string;
+  training_type: string;
+  status: string; // starting|running|completed|failed|cancelled
+  started_at: number;
+  finished_at: number | null;
+  runs: JobRun[];
+  loss: [number, number][];
+  exit_code: number | null;
+  error: string | null;
+  disk_job: boolean;
+  log_tail: string[];
+}
+
+export interface TrainRequest {
+  dataset: string;
+  type: "character" | "style" | "concept";
+  name?: string | null;
+  network_dim?: number | null;
+  alpha?: number | null;
+  lr?: number | null;
+  batch_size?: number | null;
+  max_steps?: number | null;
+  optimizer?: string | null;
+  scheduler?: string | null;
+  repeats?: number | null;
+  strategy?: "constant" | "cosine-floor" | "cosine-restarts" | null;
+  rebalance?: boolean | null;
+  vae_2d?: boolean | null;
+  compile?: boolean | null;
+  no_gradient_checkpointing?: boolean;
+  no_cache_latents?: boolean;
+}
+
+export interface DownloadRequest {
+  dataset: string;
+  query: string;
+  per_minute?: number;
+  parallel?: number;
+  max_pages?: number;
+  max_files?: number;
+  blocked_tags?: string[];
+  caption_file?: boolean;
+  dryrun?: boolean;
+}
+
+export interface PrepRequest {
+  dataset: string;
+  stages: string[];
+  dedupe_target?: "downloads" | "img";
+  dedupe_apply?: boolean;
+  cluster_target?: number;
+  seed?: number;
+}
+
 export const api = {
   datasets: () => get<Dataset[]>("/datasets"),
   dataset: (name: string) => get<Dataset>(`/datasets/${encodeURIComponent(name)}`),
+  datasetImages: (name: string) =>
+    get<{ images: ImageEntry[] }>(`/datasets/${encodeURIComponent(name)}/images`),
+  datasetCaption: (name: string, p: string) =>
+    get<{ caption: string | null }>(
+      `/datasets/${encodeURIComponent(name)}/caption?p=${encodeURIComponent(p)}`,
+    ),
+  validate: (
+    name: string,
+    body: { training_type: string; batch_size?: number; strategy?: string | null },
+  ) =>
+    post<{ valid: boolean; warnings: string[]; validation: ValidationMarker | null }>(
+      `/datasets/${encodeURIComponent(name)}/validate`,
+      body,
+    ),
+  startTrain: (body: TrainRequest) => post<{ job_id: string }>("/train", body),
+  startDownload: (body: DownloadRequest) => post<{ job_id: string }>("/download", body),
+  startPrep: (body: PrepRequest) =>
+    post<{ job_id: string; stages: string[] }>("/prep", body),
+  jobs: () => get<JobView[]>("/jobs"),
+  job: (id: string) => get<JobView>(`/jobs/${encodeURIComponent(id)}`),
+  cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
+  jobStreamUrl: (id: string) => `/api/jobs/${encodeURIComponent(id)}/stream`,
+  // File URLs are assembled, not fetched: <img src> / <a href> consume them.
+  fileUrl: (name: string, p: string) =>
+    `/api/datasets/${encodeURIComponent(name)}/file?p=${encodeURIComponent(p)}`,
   post,
 };

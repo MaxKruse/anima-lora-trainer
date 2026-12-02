@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type Dataset } from "../api";
 
-export default function Datasets() {
+export default function Datasets({ onOpen }: { onOpen: (name: string) => void }) {
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -15,7 +15,11 @@ export default function Datasets() {
   return (
     <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
       {datasets.map((d) => (
-        <div key={d.name} className="panel p-3">
+        <button
+          key={d.name}
+          onClick={() => onOpen(d.name)}
+          className="panel cursor-pointer p-3 text-left transition-colors hover:border-accent/60"
+        >
           <div className="flex items-center justify-between gap-2">
             <h2 className="truncate font-mono text-sm">{d.name}</h2>
             <span
@@ -42,7 +46,7 @@ export default function Datasets() {
             )}
             {d.has_downloads && <span className="chip">downloads/</span>}
           </div>
-        </div>
+        </button>
       ))}
     </div>
   );

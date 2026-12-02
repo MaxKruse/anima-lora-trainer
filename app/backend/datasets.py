@@ -7,6 +7,8 @@ training stack just to list datasets.
 import json
 from pathlib import Path
 
+import imagesize
+
 from app.backend.config import DATASETS_DIR
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".gif", ".jfif", ".tiff"}
@@ -57,6 +59,7 @@ def scan_dataset(name: str) -> dict:
         if charts:
             chart = charts[0].name
 
+    scratch = d / ".scratch"
     return {
         "name": name,
         "path": str(d),
@@ -69,6 +72,10 @@ def scan_dataset(name: str) -> dict:
         "loras": loras,
         "chart": chart,
         "has_downloads": (d / "downloads").is_dir(),
+        "scratch": {
+            "frames": (scratch / "frames").is_dir(),
+            "clustered": (scratch / "survivors.csv").is_file(),
+        },
     }
 
 
@@ -81,3 +88,64 @@ def list_datasets() -> list[dict]:
         for d in sorted(DATASETS_DIR.iterdir())
         if d.is_dir() and not d.name.startswith(".") and (d / "img").is_dir()
     ]
+
+
+def safe_dataset_path(name: str, rel: str) -> Path | None:
+    """Resolve `rel` inside the dataset root; None if it escapes or is absent.
+
+    Rejects absolute paths and any path that resolves outside the dataset
+    directory (traversal protection for the file-serving endpoint).
+    """
+    root = DATASETS_DIR / name
+    if not root.is_dir() or not rel or rel.startswith(("/", "\\")):
+        return None
+    candidate = (root / rel).resolve()
+    resolved_root = root.resolve()
+    if candidate != resolved_root and resolved_root not in candidate.parents:
+        return None
+    return candidate if candidate.is_file() else None
+
+
+def list_images(name: str) -> list[dict]:
+    """All training images in img/ (recursive), with dims + caption flags.
+
+    Paths are relative to the dataset root in POSIX form (img/0001.jpg),
+    matching what safe_dataset_path / the file endpoint expect.
+    """
+    img = DATASETS_DIR / name / "img"
+    if not img.is_dir():
+        return []
+    entries = []
+    for p in sorted(img.rglob("*")):
+        if not p.is_file() or p.suffix.lower() not in IMAGE_EXTS:
+            continue
+        try:
+            width, height = imagesize.get(str(p))
+        except Exception:
+            width = height = None
+        rel_to_img = p.parent.relative_to(img)
+        subfolder = "" if str(rel_to_img) == "." else rel_to_img.as_posix()
+        entries.append(
+            {
+                "path": p.relative_to(DATASETS_DIR / name).as_posix(),
+                "name": p.name,
+                "subfolder": subfolder,
+                "width": width,
+                "height": height,
+                "size_bytes": p.stat().st_size,
+                "has_caption": p.with_suffix(".txt").is_file(),
+                "has_tags": p.with_suffix(".tags").is_file(),
+            }
+        )
+    return entries
+
+
+def read_caption(name: str, rel_image: str) -> str | None:
+    """The .txt caption next to the image, or None if missing."""
+    p = safe_dataset_path(name, rel_image)
+    if p is None:
+        return None
+    cap = p.with_suffix(".txt")
+    if not cap.is_file():
+        return None
+    return cap.read_text(encoding="utf-8", errors="replace")

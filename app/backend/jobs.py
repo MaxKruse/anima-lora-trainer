@@ -1,0 +1,465 @@
+"""Job manager: supervised training subprocesses with live progress.
+
+Training runs as a `scripts/train.py` subprocess (crash-isolated from the
+web server, cleanly tree-killable). Progress is read from the job manifest
+the training run writes (authoritative step/phase/loss, updated every 20
+steps) plus tensorboard events (live loss curve, read every 2s).
+
+All job state is in-memory. Across backend restarts, incomplete runs are
+re-surfaced from their manifests on disk (read-only); resuming one is just
+starting a new train job for the same dataset + name (the CLI auto-resumes
+completed phases).
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from collections import deque
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from app.backend.config import DATASETS_DIR, JOBS_DIR, PROJECT_ROOT
+
+_LOG_CAP = 3000
+_EVENT_CAP = 5000
+_GRACE_AFTER_CANCEL = 20  # seconds before the process tree is killed
+
+
+@dataclass
+class Job:
+    id: str
+    kind: str  # "train"
+    label: str
+    dataset: str
+    training_type: str
+    lora_names: list[str]  # cancel-file names (base, plus -SweepN for sweeps)
+    command: list[str]
+    status: str = "starting"  # starting|running|completed|failed|cancelled
+    started_at: float = field(default_factory=time.time)
+    finished_at: float | None = None
+    runs: list[dict] = field(default_factory=list)
+    loss: list[tuple[int, float]] = field(default_factory=list)
+    exit_code: int | None = None
+    error: str | None = None
+    disk_job: bool = False  # read-only, rebuilt from a manifest on disk
+
+    _process: "subprocess.Popen | None" = None
+    _lines: deque = field(default_factory=lambda: deque(maxlen=_LOG_CAP))
+    _events: deque = field(default_factory=lambda: deque(maxlen=_EVENT_CAP))
+    _event_seq: int = 0
+    _cond: "threading.Condition" = field(default_factory=threading.Condition)
+    # Pipeline chaining: called once with the finished job (prep stages).
+    on_finish: "Callable[[Job], None] | None" = None
+
+    def emit(self, event_type: str, **data) -> None:
+        """Append an SSE event (log line or status snapshot)."""
+        with self._cond:
+            self._event_seq += 1
+            self._events.append({"seq": self._event_seq, "type": event_type, **data})
+            self._cond.notify_all()
+
+    def add_line(self, line: str) -> None:
+        if not line:
+            return
+        self._lines.append(line)
+        self.emit("log", line=line)
+
+    def tail_lines(self, n: int = 200) -> list[str]:
+        return list(self._lines)[-n:]
+
+    def event_count(self) -> int:
+        with self._cond:
+            return self._event_seq
+
+    def view(self, include_logs: bool = True, include_loss: bool = True) -> dict:
+        """JSON-serializable job snapshot (loss decimated for transport)."""
+        loss: list[tuple[int, float]] = []
+        if include_loss:
+            loss = self.loss
+            if len(loss) > 400:
+                every = len(loss) / 400
+                loss = [loss[int(i * every)] for i in range(400)] + [loss[-1]]
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "label": self.label,
+            "dataset": self.dataset,
+            "training_type": self.training_type,
+            "status": self.status,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "runs": self.runs,
+            "loss": loss,
+            "exit_code": self.exit_code,
+            "error": self.error,
+            "disk_job": self.disk_job,
+            "log_tail": self.tail_lines() if include_logs else [],
+        }
+
+    def events_after(self, seq: int) -> list[dict]:
+        with self._cond:
+            return [e for e in self._events if e["seq"] > seq]
+
+    def wait_for_events(self, seq: int, timeout: float) -> bool:
+        """Block until a new event past `seq` exists or timeout expires."""
+        with self._cond:
+            self._cond.wait_for(lambda: self._event_seq > seq, timeout)
+        return self._event_seq > seq
+
+
+_JOBS: dict[str, Job] = {}
+_JOBS_LOCK = threading.Lock()
+
+
+def get_job(job_id: str) -> Job | None:
+    return _JOBS.get(job_id)
+
+
+def list_jobs() -> list[Job]:
+    """Live jobs first (newest first), then disk-rebuilt ones."""
+    jobs = sorted(_JOBS.values(), key=lambda j: j.started_at, reverse=True)
+    return jobs
+
+
+def running_train_job() -> Job | None:
+    for j in _JOBS.values():
+        if j.kind == "train" and j.status in ("starting", "running") and not j.disk_job:
+            return j
+    return None
+
+
+# ── Stream reading ───────────────────────────────────────────────────────
+
+def _stream_lines(stream, on_line, stop: threading.Event) -> None:
+    """Drain a merged stdout/stderr stream, splitting on both \n and \r.
+
+    tqdm rewrites its bar with \r; each \r-separated piece is emitted as
+    its own log line so progress appears live.
+    """
+    pending = b""
+    while not stop.is_set():
+        try:
+            chunk = os.read(stream.fileno(), 65536)
+        except OSError:
+            break
+        if not chunk:
+            break
+        pending += chunk
+        while True:
+            m = re.search(rb"[\r\n]", pending)
+            if m is None:
+                break
+            piece = pending[: m.end()].decode("utf-8", "replace").strip()
+            pending = pending[m.end() :]
+            if piece:
+                on_line(piece)
+    if pending:
+        on_line(pending.decode("utf-8", "replace").strip())
+
+
+# ── Manifest polling ─────────────────────────────────────────────────────
+
+def _read_json(path: Path):
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _collect_runs(job: Job) -> None:
+    """Refresh per-run progress from all job manifests under out/."""
+    out_root = DATASETS_DIR / job.dataset / "out"
+    runs = []
+    for manifest in sorted(out_root.rglob(".work/job_manifest.json")):
+        data = _read_json(manifest)
+        if data is None:
+            continue
+        runs.append(
+            {
+                "name": data.get("jobId"),
+                "status": data.get("status"),
+                "phase": data.get("phase", 0),
+                "phase_count": data.get("phase_count", 0),
+                "step": data.get("current_step", 0),
+                "total": data.get("total_steps", 0),
+                "avg_loss": data.get("avg_loss"),
+                "updated": manifest.stat().st_mtime,
+                "work_dir": str(manifest.parent),
+            }
+        )
+    runs.sort(key=lambda r: r["updated"], reverse=True)
+    job.runs = runs
+
+
+def _refresh_loss(job: Job) -> None:
+    """Live loss curve from the current run's TB events (current phase).
+
+    The work dir's .tb_logs tree also holds timestamp dirs from earlier
+    runs in the same dataset (resumes, re-runs); only the dir created for
+    this job counts. TB buffers writes, so a freshly started phase may
+    have no events file yet - that is a legitimate empty curve.
+    """
+    if not job.runs:
+        return
+    active = job.runs[0]
+    if active["status"] != "running":
+        return
+    phase_dir = Path(active["work_dir"]) / ".tb_logs" / f"phase{active['phase'] + 1}"
+    if not phase_dir.is_dir():
+        return
+    fresh = [
+        d
+        for d in phase_dir.iterdir()
+        if d.is_dir() and d.stat().st_mtime >= job.started_at - 120
+    ]
+    if not fresh:
+        return
+    try:
+        from scripts.training_chart import parse_tensorboard_events
+
+        steps, losses, _lr = parse_tensorboard_events(
+            max(fresh, key=lambda d: d.stat().st_mtime)
+        )
+    except Exception:
+        return
+    job.loss = list(zip(steps, losses))
+
+
+def _poll_manifests(job: Job, stop: threading.Event) -> None:
+    tick = 0
+    while not stop.is_set() and job._process is not None:
+        tick += 1
+        _collect_runs(job)
+        if tick % 2 == 0:
+            _refresh_loss(job)
+        if job.status == "starting" and job._process.poll() is None:
+            job.status = "running"
+        # Progress bar at 1 Hz; the loss curve piggybacks every 4th tick.
+        job.emit("status", view=job.view(include_logs=False, include_loss=tick % 4 == 0))
+        if stop.wait(1.0):
+            return
+    _collect_runs(job)
+
+
+# ── Finalization and kill ────────────────────────────────────────────────
+
+def _kill_tree(process: subprocess.Popen) -> None:
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/F", "/T", "/PID", str(process.pid)],
+            capture_output=True,
+            check=False,
+        )
+    else:
+        import signal
+
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            process.kill()
+
+
+def _finalize(job: Job, cancelled: bool) -> None:
+    if job.finished_at is not None:
+        return
+    job.finished_at = time.time()
+    if job._process is not None:
+        try:
+            job.exit_code = job._process.wait(timeout=5)
+        except Exception:
+            pass
+    statuses = [r["status"] for r in job.runs]
+    if cancelled:
+        # A cancel was requested; the manifest may still say "running" if
+        # the tree had to be force-killed before kohya noticed the signal.
+        job.status = "cancelled"
+    elif job.runs:
+        # Training job: the manifests are authoritative.
+        if all(s == "completed" for s in statuses):
+            job.status = "completed"
+        else:
+            job.status = "failed"
+            tail = job.tail_lines(5)
+            job.error = "\n".join(tail) if tail else f"exit code {job.exit_code}"
+    elif job.exit_code == 0:
+        # Sidecar job (no manifests): exit code is authoritative.
+        job.status = "completed"
+    else:
+        job.status = "failed"
+        tail = job.tail_lines(5)
+        job.error = "\n".join(tail) if tail else f"exit code {job.exit_code}"
+    job.emit("status", view=job.view(include_logs=False))
+    on_finish = job.on_finish
+    if on_finish is not None:
+        job.on_finish = None  # fire exactly once
+        try:
+            on_finish(job)
+        except Exception as e:
+            print(f"[studio] on_finish for job {job.id} failed: {e}", file=sys.stderr)
+
+
+def _watch_process(job: Job, stop: threading.Event, cancelled: threading.Event) -> None:
+    while not stop.is_set():
+        if job._process is None or job._process.poll() is not None:
+            _finalize(job, cancelled.is_set())
+            return
+        if cancelled.is_set():
+            # Give the cooperative cancel (jobs/<id>.cancel) the grace
+            # window to land, then kill the tree.
+            time.sleep(_GRACE_AFTER_CANCEL)
+            if job._process.poll() is None:
+                _kill_tree(job._process)
+            continue
+        stop.wait(0.5)
+
+
+# ── Starting jobs ────────────────────────────────────────────────────────
+
+def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
+    """Start the job's process and the reader/watcher threads."""
+    creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    job._process = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        bufsize=0,
+        creationflags=creationflags,
+        start_new_session=os.name != "nt",
+    )
+    stop = threading.Event()
+    cancelled = threading.Event()
+    job._cancelled_evt = cancelled
+    job.emit("status", view=job.view(include_logs=False))
+    job.emit("log", line="$ " + " ".join(cmd))
+
+    threading.Thread(
+        target=_stream_lines,
+        args=(job._process.stdout, job.add_line, stop),
+        daemon=True,
+        name=f"job-{job.id}-stream",
+    ).start()
+    threading.Thread(
+        target=_watch_process,
+        args=(job, stop, cancelled),
+        daemon=True,
+        name=f"job-{job.id}-watch",
+    ).start()
+
+
+def start_sidecar(
+    kind: str, label: str, cmd: list[str], dataset: str = ""
+) -> Job:
+    """Track an external process (Rust tools, python prep scripts) by its
+    stdout only - no manifest, no GPU. One stage of a chained pipeline
+    can set job.on_finish to continue with the next stage."""
+    job = Job(
+        id=f"{kind}-{uuid.uuid4().hex[:8]}",
+        kind=kind,
+        label=label,
+        dataset=dataset,
+        training_type="",
+        lora_names=[],
+        command=cmd,
+    )
+    with _JOBS_LOCK:
+        _JOBS[job.id] = job
+    _spawn(job, cmd, PROJECT_ROOT)
+    return job
+
+
+def start_training(dataset: str, training_type: str, name: str, args: list[str]) -> Job:
+    """Spawn scripts/train.py and track it. `args` are the CLI flags."""
+    lora_names = [name]
+    if training_type == "concept" and "--strategy" not in args:
+        from scripts.constants import CONCEPT_STRATEGIES
+
+        lora_names += [f"{name}-Sweep{i}" for i in range(1, len(CONCEPT_STRATEGIES) + 1)]
+
+    cmd = [sys.executable, str(PROJECT_ROOT / "scripts" / "train.py"), *args]
+    job = Job(
+        id=f"train-{uuid.uuid4().hex[:8]}",
+        kind="train",
+        label=f"{name} ({training_type})",
+        dataset=dataset,
+        training_type=training_type,
+        lora_names=lora_names,
+        command=cmd,
+    )
+    with _JOBS_LOCK:
+        _JOBS[job.id] = job
+    _spawn(job, cmd, PROJECT_ROOT)
+    threading.Thread(
+        target=_poll_manifests,
+        args=(job, threading.Event()),
+        daemon=True,
+        name=f"job-{job.id}-poll",
+    ).start()
+    return job
+
+
+def cancel_job(job_id: str) -> bool:
+    """Request a cooperative cancel; the watcher force-kills after grace."""
+    job = _JOBS.get(job_id)
+    if job is None or job.disk_job or job.status not in ("starting", "running"):
+        return False
+    for lora_name in job.lora_names:
+        try:
+            (JOBS_DIR / f"{lora_name}.cancel").touch()
+        except OSError:
+            pass
+    job.emit("log", line="cancel requested (jobs/<name>.cancel written)")
+    if getattr(job, "_cancelled_evt", None) is not None:
+        job._cancelled_evt.set()
+    return True
+
+
+# ── Disk scan: surface runs from manifests across restarts ──────────────
+
+def scan_disk_jobs() -> None:
+    """Register read-only jobs for incomplete/recent manifests.
+
+    Called once at backend startup so the Jobs page shows runs that were
+    interrupted by a restart (and their resume point).
+    """
+    if not DATASETS_DIR.is_dir():
+        return
+    for manifest in sorted(DATASETS_DIR.rglob(".work/job_manifest.json")):
+        data = _read_json(manifest)
+        if data is None or data.get("status") not in ("running", "failed", "cancelled"):
+            continue
+        dataset = manifest.relative_to(DATASETS_DIR).parts[0]
+        name = data.get("jobId", "?")
+        job = Job(
+            id=f"disk-{dataset}-{name}-{manifest.stat().st_mtime:.0f}",
+            kind="train",
+            label=f"{name} (interrupted)",
+            dataset=dataset,
+            training_type=(data.get("params") or {}).get("training_type", "?"),
+            lora_names=[name],
+            command=[],
+            status=data.get("status"),
+            disk_job=True,
+        )
+        job.runs = [
+            {
+                "name": name,
+                "status": data.get("status"),
+                "phase": data.get("phase", 0),
+                "phase_count": data.get("phase_count", 0),
+                "step": data.get("current_step", 0),
+                "total": data.get("total_steps", 0),
+                "avg_loss": data.get("avg_loss"),
+                "updated": manifest.stat().st_mtime,
+                "work_dir": str(manifest.parent),
+            }
+        ]
+        with _JOBS_LOCK:
+            _JOBS[job.id] = job
+        job.emit("status", view=job.view(include_logs=False))

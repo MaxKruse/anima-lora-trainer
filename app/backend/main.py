@@ -5,14 +5,37 @@ Run from the project root:
 (after `uv sync` the --with is no longer needed).
 """
 
+import json
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Literal
+
 from fastapi import APIRouter, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
 from app.backend import datasets as ds
-from app.backend.config import DATASETS_DIR, FRONTEND_DIST, HOST, PORT
+from app.backend import jobs as jm
+from app.backend.config import (
+    BIN_DIR,
+    DATASETS_DIR,
+    FRONTEND_DIST,
+    HOST,
+    PORT,
+    PROJECT_ROOT,
+)
 
 router = APIRouter(prefix="/api")
+
+
+class ValidateRequest(BaseModel):
+    training_type: str = "character"
+    batch_size: int = 4
+    strategy: str | None = None
 
 
 @router.get("/health")
@@ -32,7 +55,335 @@ def dataset_detail(name: str) -> dict:
     return ds.scan_dataset(name)
 
 
+@router.get("/datasets/{name}/images")
+def dataset_images(name: str) -> dict:
+    if not (DATASETS_DIR / name).is_dir():
+        raise HTTPException(status_code=404, detail="dataset not found")
+    return {"images": ds.list_images(name)}
+
+
+@router.get("/datasets/{name}/file")
+def dataset_file(name: str, p: str) -> FileResponse:
+    path = ds.safe_dataset_path(name, p)
+    if path is None:
+        raise HTTPException(status_code=400, detail="bad or missing path")
+    # FileResponse stats the file: etag + last-modified, so in-place
+    # replacements (crop sweeps, validation conversions) revalidate.
+    return FileResponse(path, headers={"cache-control": "public, max-age=86400"})
+
+
+@router.get("/datasets/{name}/caption")
+def dataset_caption(name: str, p: str) -> dict:
+    return {"caption": ds.read_caption(name, p)}
+
+
+@router.post("/datasets/{name}/validate")
+def dataset_validate(name: str, req: ValidateRequest) -> dict:
+    if not (DATASETS_DIR / name).is_dir():
+        raise HTTPException(status_code=404, detail="dataset not found")
+    # Lazy import: pulls PIL and the validation helpers only when needed.
+    from scripts.validation import validate_dataset as run_validation
+
+    ok, warnings = run_validation(
+        str(DATASETS_DIR / name),
+        batch_size=req.batch_size,
+        training_type=req.training_type,
+        strategy=req.strategy if req.training_type == "concept" else None,
+    )
+    return {
+        "valid": ok,
+        "warnings": warnings,
+        "validation": ds.scan_dataset(name)["validation"],
+    }
+
+
+class TrainRequest(BaseModel):
+    dataset: str
+    type: Literal["character", "style", "concept"]
+    name: str | None = None
+    network_dim: int | None = None
+    alpha: float | None = None
+    lr: float | None = None
+    batch_size: int | None = None
+    max_steps: int | None = None
+    optimizer: str | None = None
+    scheduler: str | None = None
+    repeats: int | None = None
+    strategy: Literal["constant", "cosine-floor", "cosine-restarts"] | None = None
+    rebalance: bool | None = None  # None = default (on); False → --no-rebalance-buckets
+    vae_2d: bool | None = None  # None = default (on); False → --no-qwen-image-vae-2d
+    compile: bool | None = None  # None = default (off); True → --compile
+    no_gradient_checkpointing: bool = False
+    no_cache_latents: bool = False
+
+
+def _build_train_args(req: TrainRequest) -> list[str]:
+    """Map API params onto scripts/train.py CLI flags (only non-defaults)."""
+    args = ["--type", req.type, "--dataset", str(DATASETS_DIR / req.dataset)]
+    if req.name:
+        args += ["--name", req.name]
+    if req.network_dim is not None:
+        args += ["--network-dim", str(req.network_dim)]
+    if req.alpha is not None:
+        args += ["--alpha", str(req.alpha)]
+    if req.lr is not None:
+        args += ["--lr", f"{req.lr}"]
+    if req.batch_size is not None:
+        args += ["--bs", str(req.batch_size)]
+    if req.max_steps is not None:
+        args += ["--max-steps", str(req.max_steps)]
+    if req.optimizer is not None:
+        args += ["--optimizer", req.optimizer]
+    if req.scheduler is not None:
+        args += ["--scheduler", req.scheduler]
+    if req.repeats is not None:
+        args += ["--repeats", str(req.repeats)]
+    if req.strategy is not None:
+        args += ["--strategy", req.strategy]
+    if req.rebalance is False:
+        args += ["--no-rebalance-buckets"]
+    if req.vae_2d is False:
+        args += ["--no-qwen-image-vae-2d"]
+    if req.compile is True:
+        args += ["--compile"]
+    if req.no_gradient_checkpointing:
+        args += ["--no-gradient-checkpointing"]
+    if req.no_cache_latents:
+        args += ["--no-cache-latents"]
+    return args
+
+
+@router.post("/train")
+def train_start(req: TrainRequest) -> dict:
+    ds_dir = DATASETS_DIR / req.dataset
+    if not ds_dir.is_dir():
+        raise HTTPException(status_code=404, detail="dataset not found")
+    from scripts.cli_args import derive_lora_name
+    from scripts.validation import check_validation
+
+    if not check_validation(str(ds_dir)):
+        raise HTTPException(
+            status_code=400,
+            detail="dataset not validated - run Validate on the dataset first",
+        )
+    if jm.running_train_job() is not None:
+        raise HTTPException(
+            status_code=409, detail="a training job is already running (one GPU)"
+        )
+    lora_name = req.name or derive_lora_name(req.dataset, req.type)
+    job = jm.start_training(req.dataset, req.type, lora_name, _build_train_args(req))
+    return {"job_id": job.id}
+
+
+class DownloadRequest(BaseModel):
+    dataset: str  # new dataset folder name
+    query: str  # username, comma-separated queries, or URL file path
+    per_minute: int = 2400
+    parallel: int = 8
+    max_pages: int = 300
+    max_files: int = 1000
+    blocked_tags: list[str] = ["vore", "gore", "scat"]
+    caption_file: bool = True
+    dryrun: bool = False
+
+
+class PrepRequest(BaseModel):
+    dataset: str
+    stages: list[str]  # ordered: extract, cluster, materialize, dedupe, crop, enhance
+    dedupe_target: Literal["downloads", "img"] = "downloads"
+    dedupe_apply: bool = True
+    cluster_target: int = 500
+    seed: int = 42
+
+
+def _sidecar(name: str) -> str:
+    exe = BIN_DIR / (f"{name}.exe" if os.name == "nt" else name)
+    if not exe.is_file():
+        raise HTTPException(
+            status_code=500,
+            detail=f"sidecar {name} missing in app/bin - rebuild it from tools/",
+        )
+    return str(exe)
+
+
+_PY = sys.executable
+
+
+def _prep_stage_commands(req: PrepRequest, ds_dir: Path) -> list[tuple[str, list[str]]]:
+    """Resolve + preflight each requested stage; raise 400 on invalid setup."""
+    downloads = ds_dir / "downloads"
+    scratch = ds_dir / ".scratch"
+    img = ds_dir / "img"
+    scripts = PROJECT_ROOT / "scripts"
+    commands: list[tuple[str, list[str]]] = []
+    for stage in req.stages:
+        if stage == "extract":
+            if not downloads.is_dir():
+                raise HTTPException(400, "extract needs a downloads/ folder")
+            commands.append(
+                (
+                    "extract",
+                    [_PY, str(scripts / "unique_frames.py"), "extract",
+                     "--src", str(downloads), "--scratch", str(scratch)],
+                )
+            )
+        elif stage == "cluster":
+            if not (scratch / "index.csv").is_file():
+                raise HTTPException(400, "cluster needs the extract stage first")
+            commands.append(
+                (
+                    "cluster",
+                    [_PY, str(scripts / "unique_frames.py"), "cluster",
+                     "--scratch", str(scratch), "--target", str(req.cluster_target)],
+                )
+            )
+        elif stage == "materialize":
+            if not (scratch / "survivors.csv").is_file():
+                raise HTTPException(400, "materialize needs the cluster stage first")
+            commands.append(
+                (
+                    "materialize",
+                    [_PY, str(scripts / "unique_frames.py"), "materialize",
+                     "--scratch", str(scratch), "--out", str(img)],
+                )
+            )
+        elif stage == "dedupe":
+            target = ds_dir / req.dedupe_target
+            if not target.is_dir():
+                raise HTTPException(400, f"dedupe needs {req.dedupe_target}/")
+            cmd = [_PY, str(scripts / "dedupe_images.py"), str(target)]
+            if req.dedupe_apply:
+                cmd.append("--apply")
+            commands.append(("dedupe", cmd))
+        elif stage == "crop":
+            if not img.is_dir():
+                raise HTTPException(400, "crop needs an img/ folder")
+            commands.append(
+                (
+                    "crop",
+                    [_PY, str(scripts / "crop_sweep.py"), str(img), "--seed", str(req.seed)],
+                )
+            )
+        elif stage == "enhance":
+            if not img.is_dir():
+                raise HTTPException(400, "enhance needs an img/ folder")
+            # JPEG, not the resizer's AVIF default: training wants JPG and an
+            # AVIF pass would force a second conversion at validate time.
+            commands.append(
+                (
+                    "enhance",
+                    [_sidecar("rust-image-resizer"), str(img),
+                     "--codec", "jpeg", "--jpeg-quality", "8"],
+                )
+            )
+        else:
+            raise HTTPException(400, f"unknown stage: {stage}")
+    return commands
+
+
+@router.post("/download")
+def download_start(req: DownloadRequest) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9_\- ]{1,64}", req.dataset):
+        raise HTTPException(400, "dataset name: letters, digits, _ - space only")
+    ds_dir = DATASETS_DIR / req.dataset
+    if (ds_dir / "img").is_dir() or (ds_dir / "downloads").is_dir() or (ds_dir / ".scratch").is_dir():
+        raise HTTPException(409, "dataset already has data - pick another name")
+    out = ds_dir / "downloads"
+    exe = _sidecar("rust34-downloader")
+    args = [
+        exe, req.query,
+        "-o", str(out),
+        "-p", str(req.per_minute),
+        "--parallel-downloads", str(req.parallel),
+        "--max-page", str(req.max_pages),
+        "--max-pid", str(req.max_files),
+    ]
+    if req.blocked_tags:
+        args += ["--blocked-tags", ",".join(req.blocked_tags)]
+    if req.caption_file:
+        args.append("--caption-file")
+    if req.dryrun:
+        args.append("--dryrun")
+    job = jm.start_sidecar("download", f"download {req.dataset}", args, dataset=req.dataset)
+    return {"job_id": job.id}
+
+
+@router.post("/prep")
+def prep_start(req: PrepRequest) -> dict:
+    ds_dir = DATASETS_DIR / req.dataset
+    if not ds_dir.is_dir():
+        raise HTTPException(404, "dataset not found")
+    commands = _prep_stage_commands(req, ds_dir)
+    if not commands:
+        raise HTTPException(400, "no stages selected")
+
+    first_name, first_cmd = commands[0]
+    first = jm.start_sidecar(
+        "prep", f"prep {first_name} ({req.dataset})", first_cmd, dataset=req.dataset
+    )
+
+    def chain(idx: int) -> None:
+        if idx >= len(commands):
+            return
+        name, cmd = commands[idx]
+        j = jm.start_sidecar("prep", f"prep {name} ({req.dataset})", cmd, dataset=req.dataset)
+        if idx + 1 < len(commands):
+            j.on_finish = lambda jj: chain(idx + 1) if jj.status == "completed" else None
+
+    if len(commands) > 1:
+        first.on_finish = lambda j: chain(1) if j.status == "completed" else None
+    return {"job_id": first.id, "stages": [c[0] for c in commands]}
+
+
+@router.get("/jobs")
+def jobs_list() -> list[dict]:
+    return [j.view() for j in jm.list_jobs()]
+
+
+@router.get("/jobs/{job_id}")
+def job_get(job_id: str) -> dict:
+    job = jm.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    return job.view()
+
+
+@router.post("/jobs/{job_id}/cancel")
+def job_cancel(job_id: str) -> dict:
+    if not jm.cancel_job(job_id):
+        raise HTTPException(status_code=409, detail="job is not running")
+    return {"cancelled": True}
+
+
+@router.get("/jobs/{job_id}/stream")
+def job_stream(job_id: str, after: int = 0) -> StreamingResponse:
+    """SSE: log lines + status snapshots (1 Hz; loss every 4th)."""
+    job = jm.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+
+    def gen():
+        seq = after
+        while True:
+            new = job.events_after(seq)
+            for e in new:
+                seq = e["seq"]
+                yield f"data: {json.dumps(e)}\n\n"
+            if job.finished_at is not None and seq >= job.event_count():
+                yield f"data: {json.dumps({'type': 'done', 'status': job.status})}\n\n"
+                return
+            job.wait_for_events(seq, 1.5)
+
+    return StreamingResponse(
+        gen(),
+        media_type="text/event-stream",
+        headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
+    )
+
+
 app = FastAPI(title="Anima Studio")
+# Surface runs interrupted by a previous backend restart (read-only entries).
+jm.scan_disk_jobs()
 # Tauri's webview can load the backend from a non-http origin; keep dev
 # flexible. Same-origin in normal operation.
 app.add_middleware(
