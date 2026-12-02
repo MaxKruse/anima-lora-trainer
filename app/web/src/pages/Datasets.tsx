@@ -5,8 +5,18 @@ export default function Datasets({ onOpen }: { onOpen: (name: string) => void })
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Poll: a dataset appears the moment its download/prep produces a
+  // downloads/ or img/ folder, without navigating away and back.
   useEffect(() => {
-    api.datasets().then(setDatasets).catch((e) => setError(String(e)));
+    let alive = true;
+    const load = () =>
+      api.datasets().then((d) => alive && setDatasets(d)).catch((e) => alive && setError(String(e)));
+    load();
+    const timer = setInterval(load, 3000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   }, []);
 
   if (error) return <div className="text-danger">{error}</div>;

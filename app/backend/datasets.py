@@ -80,13 +80,18 @@ def scan_dataset(name: str) -> dict:
 
 
 def list_datasets() -> list[dict]:
-    """Scan the datasets root; only folders with an img/ count as datasets."""
+    """Scan the datasets root; a folder counts as a dataset once it has an
+    img/ (training-ready) or downloads/ (fresh from the download flow) - so a
+    dataset appears in the tab as soon as its download starts and stays
+    visible through prep until it is captioned and trained."""
     if not DATASETS_DIR.is_dir():
         return []
     return [
         scan_dataset(d.name)
         for d in sorted(DATASETS_DIR.iterdir())
-        if d.is_dir() and not d.name.startswith(".") and (d / "img").is_dir()
+        if d.is_dir()
+        and not d.name.startswith(".")
+        and ((d / "img").is_dir() or (d / "downloads").is_dir())
     ]
 
 

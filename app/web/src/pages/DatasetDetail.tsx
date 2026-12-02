@@ -25,12 +25,31 @@ export default function DatasetDetail({
     api.dataset(name).then(setDs).catch((e) => setValidateMsg(String(e)));
   }, [name]);
 
+  // Poll status + image list: the grid must track prep stages landing and
+  // the user's own file deletions / captioning outside the app.
   useEffect(() => {
-    refresh();
-    api
-      .datasetImages(name)
-      .then((r) => setImages(r.images))
-      .catch((e) => setValidateMsg(String(e)));
+    let alive = true;
+    const load = () => {
+      api
+        .dataset(name)
+        .then((d) => alive && setDs(d))
+        .catch((e) => alive && setValidateMsg(String(e)));
+      api
+        .datasetImages(name)
+        .then((r) => {
+          if (!alive) return;
+          setImages(r.images);
+          // Drop the lightbox if its image was deleted outside the app.
+          setSelected((sel) => (sel && r.images.some((i) => i.name === sel.name) ? sel : null));
+        })
+        .catch((e) => alive && setValidateMsg(String(e)));
+    };
+    load();
+    const timer = setInterval(load, 3000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   }, [name, refresh]);
 
   const runValidate = async () => {
@@ -80,6 +99,9 @@ export default function DatasetDetail({
           disabled={validating}
         >
           {validating ? "Validating…" : "Validate"}
+        </button>
+        <button className="btn btn-sm" onClick={() => api.openFolder(name).catch((e) => setValidateMsg(String(e)))}>
+          Open folder
         </button>
         {validateMsg && (
           <span
