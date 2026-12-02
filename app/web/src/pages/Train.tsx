@@ -1,8 +1,14 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Check, NumField, TextField } from "../components/fields";
-import { api, type Dataset, type TrainRequest } from "../api";
+import {
+  api,
+  type Dataset,
+  type TrainDefaults,
+  type TrainRequest,
+} from "../api";
 
 const TYPES: TrainRequest["type"][] = ["character", "style", "concept"];
+const CONCEPT_STRATEGY_IDS = ["constant", "cosine-floor", "cosine-restarts"];
 
 export default function Train({ onStarted }: { onStarted: (jobId: string) => void }) {
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
@@ -29,6 +35,38 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
     no_gradient_checkpointing: false,
     no_cache_latents: false,
   });
+  const [defaults, setDefaults] = useState<TrainDefaults | null>(null);
+
+  // Re-populate the advanced fields with the effective values the Python
+  // training logic would use for (type, dataset, batch size, strategy).
+  const refreshDefaults = useCallback(
+    (t: string, d: string, bs: string, strat: string) => {
+      const bsNum = bs === "" ? undefined : Number(bs);
+      api
+        .trainDefaults({
+          type: t,
+          dataset: d || undefined,
+          batch_size: bsNum,
+          strategy: strat || null,
+        })
+        .then((r) => {
+          setDefaults(r);
+          setAdvanced((a) => ({
+            ...a,
+            network_dim: String(r.network_dim),
+            alpha: String(r.alpha),
+            lr: String(r.learning_rate),
+            batch_size: String(bsNum ?? 4),
+            max_steps: r.max_steps == null ? "" : String(r.max_steps),
+            repeats: r.repeats == null ? "" : String(r.repeats),
+            optimizer: r.optimizer,
+            scheduler: r.scheduler ?? "",
+          }));
+        })
+        .catch(() => setDefaults(null));
+    },
+    [],
+  );
 
   useEffect(() => {
     api
@@ -36,13 +74,20 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
       .then((ds) => {
         setDatasets(ds);
         if (ds.length > 0) {
-          setDataset(ds[0].name);
-          const t = ds[0].training_type;
-          if (t === "character" || t === "style" || t === "concept") setType(t);
+          const d0 = ds[0].name;
+          const t0 =
+            ds[0].training_type === "character" ||
+            ds[0].training_type === "style" ||
+            ds[0].training_type === "concept"
+              ? ds[0].training_type
+              : "character";
+          setDataset(d0);
+          setType(t0);
+          refreshDefaults(t0, d0, "4", "");
         }
       })
       .catch((e) => setError(String(e)));
-  }, []);
+  }, [refreshDefaults]);
 
   const start = async () => {
     if (!dataset || starting) return;
@@ -92,9 +137,15 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
             value={dataset}
             onChange={(e) => {
               const d = datasets?.find((x) => x.name === e.target.value);
-              setDataset(e.target.value);
+              const d0 = e.target.value;
               const t = d?.training_type;
-              if (t === "character" || t === "style" || t === "concept") setType(t);
+              const t0 =
+                t === "character" || t === "style" || t === "concept"
+                  ? t
+                  : type;
+              setDataset(d0);
+              setType(t0);
+              refreshDefaults(t0, d0, advanced.batch_size, type === "concept" ? advanced.strategy : "");
             }}
           >
             {(datasets ?? []).map((d) => (
@@ -119,7 +170,12 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
                 className={
                   "btn btn-sm" + (type === t ? " btn-primary" : "")
                 }
-                onClick={() => setType(t)}
+                onClick={() => {
+                  setType(t);
+                  const strat = t === "concept" ? advanced.strategy : "";
+                  if (t !== "concept") setAdvanced((a) => ({ ...a, strategy: "" }));
+                  refreshDefaults(t, dataset, advanced.batch_size, strat);
+                }}
               >
                 {t}
               </button>
@@ -149,7 +205,14 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
             <NumField label="network dim" value={advanced.network_dim} onChange={(v) => setAdvanced((a) => ({ ...a, network_dim: v }))} />
             <NumField label="alpha" value={advanced.alpha} onChange={(v) => setAdvanced((a) => ({ ...a, alpha: v }))} />
             <NumField label="learning rate" value={advanced.lr} onChange={(v) => setAdvanced((a) => ({ ...a, lr: v }))} />
-            <NumField label="batch size" value={advanced.batch_size} onChange={(v) => setAdvanced((a) => ({ ...a, batch_size: v }))} />
+            <NumField
+              label="batch size"
+              value={advanced.batch_size}
+              onChange={(v) => {
+                setAdvanced((a) => ({ ...a, batch_size: v }));
+                refreshDefaults(type, dataset, v, type === "concept" ? advanced.strategy : "");
+              }}
+            />
             <NumField label="max steps (auto)" value={advanced.max_steps} onChange={(v) => setAdvanced((a) => ({ ...a, max_steps: v }))} />
             <NumField label="repeats (auto)" value={advanced.repeats} onChange={(v) => setAdvanced((a) => ({ ...a, repeats: v }))} />
             <TextField label="optimizer" value={advanced.optimizer} onChange={(v) => setAdvanced((a) => ({ ...a, optimizer: v }))} />
@@ -160,12 +223,17 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
                 <select
                   className="input mt-1 w-full"
                   value={advanced.strategy}
-                  onChange={(e) => setAdvanced((a) => ({ ...a, strategy: e.target.value }))}
+                  onChange={(e) => {
+                    setAdvanced((a) => ({ ...a, strategy: e.target.value }));
+                    refreshDefaults(type, dataset, advanced.batch_size, e.target.value);
+                  }}
                 >
                   <option value="">sweep all</option>
-                  <option value="constant">constant (400 steps)</option>
-                  <option value="cosine-floor">cosine-floor (600 steps)</option>
-                  <option value="cosine-restarts">cosine-restarts (800 steps)</option>
+                  {CONCEPT_STRATEGY_IDS.map((s) => (
+                    <option key={s} value={s}>
+                      {s} ({defaults?.concept_budgets?.[s] ?? "…"} steps)
+                    </option>
+                  ))}
                 </select>
               </div>
             )}
@@ -175,6 +243,20 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
             <Check label="no gradient checkpointing" checked={advanced.no_gradient_checkpointing} onChange={(v) => setAdvanced((a) => ({ ...a, no_gradient_checkpointing: v }))} />
             <Check label="no cache latents" checked={advanced.no_cache_latents} onChange={(v) => setAdvanced((a) => ({ ...a, no_cache_latents: v }))} />
           </div>
+        )}
+
+        {showAdvanced && defaults && defaults.phases.length > 0 && (
+          <p className="border-t border-border pt-2 text-xs text-muted">
+            plan: {defaults.phases
+              .map(
+                (p) =>
+                  `${p.steps} steps @ ${p.learning_rate} (${p.scheduler}` +
+                  (p.min_lr_ratio ? `, floor ${p.min_lr_ratio}` : "") +
+                  (p.num_cycles ? `, ${p.num_cycles} cycles` : "") +
+                  ")",
+              )
+              .join(" → ")}
+          </p>
         )}
 
         {error && <p className="text-xs text-danger">{error}</p>}

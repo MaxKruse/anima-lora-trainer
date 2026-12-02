@@ -92,6 +92,25 @@ export interface JobView {
   log_tail: string[];
 }
 
+export interface TrainDefaults {
+  network_dim: number;
+  alpha: number;
+  learning_rate: number;
+  optimizer: string;
+  scheduler: string | null;
+  max_steps: number | null;
+  repeats: number | null;
+  phases: {
+    steps: number;
+    learning_rate: number;
+    scheduler: string;
+    min_lr_ratio?: number;
+    num_cycles?: number;
+    init_from_previous?: boolean;
+  }[];
+  concept_budgets?: Record<string, number>;
+}
+
 export interface TrainRequest {
   dataset: string;
   type: "character" | "style" | "concept";
@@ -151,6 +170,19 @@ export const api = {
       body,
     ),
   startTrain: (body: TrainRequest) => post<{ job_id: string }>("/train", body),
+  trainDefaults: (params: {
+    type: string;
+    dataset?: string;
+    batch_size?: number;
+    strategy?: string | null;
+  }) => {
+    const qs = new URLSearchParams();
+    qs.set("type", params.type);
+    if (params.dataset) qs.set("dataset", params.dataset);
+    if (params.batch_size) qs.set("batch_size", String(params.batch_size));
+    if (params.strategy) qs.set("strategy", params.strategy);
+    return get<TrainDefaults>(`/defaults?${qs.toString()}`);
+  },
   startDownload: (body: DownloadRequest) => post<{ job_id: string }>("/download", body),
   startPrep: (body: PrepRequest) =>
     post<{ job_id: string; stages: string[] }>("/prep", body),

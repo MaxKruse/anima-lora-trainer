@@ -153,6 +153,84 @@ def _build_train_args(req: TrainRequest) -> list[str]:
     return args
 
 
+@router.get("/defaults")
+def train_defaults(
+    type: str = "character",
+    dataset: str | None = None,
+    batch_size: int = 4,
+    strategy: str | None = None,
+) -> dict:
+    """Effective training defaults for (type, dataset, batch size).
+
+    Computed with the same functions the training run uses, so the UI shows
+    exactly what an empty-override run would do.
+    """
+    if type not in ("character", "style", "concept"):
+        raise HTTPException(400, "type must be character, style or concept")
+    from scripts.constants import (
+        CHARACTER_DEFAULTS,
+        CONCEPT_DEFAULTS,
+        CONCEPT_STRATEGIES,
+        STYLE_DEFAULTS,
+    )
+    from scripts.validation import (
+        build_training_phases,
+        calculate_concept_steps,
+        calculate_max_steps,
+        calculate_repeats,
+    )
+
+    defaults = {
+        "character": CHARACTER_DEFAULTS,
+        "style": STYLE_DEFAULTS,
+        "concept": CONCEPT_DEFAULTS,
+    }[type]
+
+    max_steps: int | None
+    scheduler: str | None
+    if type == "concept":
+        if strategy is not None and strategy not in CONCEPT_STRATEGIES:
+            raise HTTPException(400, f"unknown strategy: {strategy}")
+        max_steps = (
+            calculate_max_steps(batch_size, type, strategy) if strategy else None
+        )
+        scheduler = None  # the strategy owns the schedule
+    else:
+        max_steps = calculate_max_steps(batch_size, type)
+        scheduler = defaults["scheduler"]
+
+    phases = (
+        build_training_phases(
+            type, batch_size, max_steps, defaults["learning_rate"],
+            "cosine", strategy,
+        )
+        if max_steps is not None
+        else []
+    )
+
+    repeats: int | None = None
+    if dataset and max_steps is not None:
+        num_images = ds.scan_dataset(dataset)["images"]
+        if num_images > 0:
+            repeats = calculate_repeats(num_images, batch_size, max_steps)
+
+    resp: dict = {
+        "network_dim": defaults["network_dim"],
+        "alpha": defaults["network_alpha"],
+        "learning_rate": defaults["learning_rate"],
+        "optimizer": defaults["optimizer"],
+        "scheduler": scheduler,
+        "max_steps": max_steps,
+        "repeats": repeats,
+        "phases": phases,
+    }
+    if type == "concept":
+        resp["concept_budgets"] = {
+            s: calculate_concept_steps(s, batch_size) for s in CONCEPT_STRATEGIES
+        }
+    return resp
+
+
 @router.post("/train")
 def train_start(req: TrainRequest) -> dict:
     ds_dir = DATASETS_DIR / req.dataset
