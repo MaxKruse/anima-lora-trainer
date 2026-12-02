@@ -238,9 +238,8 @@ def _poll_manifests(job: Job, stop: threading.Event) -> None:
         _collect_runs(job)
         if tick % 2 == 0:
             _refresh_loss(job)
-        if job.status == "starting" and job._process.poll() is None:
-            job.status = "running"
         # Progress bar at 1 Hz; the loss curve piggybacks every 4th tick.
+        # The starting→running transition lives in _watch_process (all jobs).
         job.emit("status", view=job.view(include_logs=False, include_loss=tick % 4 == 0))
         if stop.wait(1.0):
             return
@@ -309,6 +308,14 @@ def _watch_process(job: Job, stop: threading.Event, cancelled: threading.Event) 
         if job._process is None or job._process.poll() is not None:
             _finalize(job, cancelled.is_set())
             return
+        if job.status == "starting":
+            # Process confirmed alive; move out of the transient "starting"
+            # state. This watcher runs for every job (train + sidecar), so
+            # download/prep jobs no longer display "starting" for their whole
+            # life - the old transition only ran inside _poll_manifests, which
+            # start_sidecar never spawns.
+            job.status = "running"
+            job.emit("status", view=job.view(include_logs=False))
         if cancelled.is_set():
             # Give the cooperative cancel (jobs/<id>.cancel) the grace
             # window to land, then kill the tree.
