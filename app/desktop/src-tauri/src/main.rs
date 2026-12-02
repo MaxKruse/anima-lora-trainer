@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -17,6 +18,32 @@ const BACKEND_HOST: &str = "127.0.0.1";
 const BACKEND_PORT: u16 = 10200;
 const BACKEND_URL: &str = "http://127.0.0.1:10200/";
 const DEFAULT_REPO: &str = r"C:\Dev\anima-lora-trainer";
+
+/// Set only by the tray "Quit" item: the ExitRequested handler must not
+/// prevent this one.
+static FORCE_QUIT: AtomicBool = AtomicBool::new(false);
+
+/// True if the backend reports a job still starting/running. Jobs (downloads,
+/// training, prep) outlive the window: closing it must not kill their process
+/// tree, so the app stays in the tray while work is in flight.
+fn has_active_jobs() -> bool {
+    let url = format!("http://{BACKEND_HOST}:{BACKEND_PORT}/api/jobs");
+    let Ok(resp) = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+        .and_then(|client| client.get(&url).send())
+    else {
+        return false;
+    };
+    let Ok(jobs) = resp.json::<Vec<serde_json::Value>>() else {
+        return false;
+    };
+    jobs.iter().any(|j| {
+        j.get("status")
+            .and_then(|s| s.as_str())
+            .is_some_and(|s| s == "starting" || s == "running")
+    })
+}
 
 /// Where the Python repo lives: ANIMA_ROOT wins, then a repo found in the
 /// current dir, then the machine default.
@@ -134,6 +161,7 @@ fn main() {
                         }
                     }
                     "quit" => {
+                        FORCE_QUIT.store(true, Ordering::SeqCst);
                         kill_backend(app);
                         app.exit(0);
                     }
@@ -174,9 +202,21 @@ fn main() {
         })
         .build(tauri::generate_context!())
         .expect("tauri build")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            tauri::RunEvent::ExitRequested { api, .. } => {
+                // Window close requests an exit; while jobs are still
+                // running, refuse it and hide instead, so the process tree
+                // (and the downloads/training) keeps going in the tray.
+                if !FORCE_QUIT.load(Ordering::SeqCst) && has_active_jobs() {
+                    api.prevent_exit();
+                    if let Some(win) = app.get_webview_window("main") {
+                        let _ = win.hide();
+                    }
+                }
+            }
+            tauri::RunEvent::Exit => {
                 kill_backend(app);
             }
+            _ => {}
         });
 }
