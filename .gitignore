@@ -38,6 +38,8 @@ datasets/*/out/
 # app (Anima Studio)
 app/web/node_modules/
 app/bin/
+app/desktop/src-tauri/target/
+app/desktop/src-tauri/gen/
 
 # cropweb (dataset cropper web app)
 cropweb/node_modules/
