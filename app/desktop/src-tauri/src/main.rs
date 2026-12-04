@@ -46,7 +46,7 @@ struct Backend {
 
 /// True if the backend reports a job still starting/running. Jobs (downloads,
 /// training, prep) outlive the window: closing it must not kill their process
-/// tree, so the app stays in the tray while work is in flight.
+/// tree, so while work is in flight the window minimizes instead of closing.
 fn has_active_jobs() -> bool {
     let url = format!("http://{BACKEND_HOST}:{BACKEND_PORT}/api/jobs");
     let Ok(resp) = reqwest::blocking::Client::builder()
@@ -296,6 +296,7 @@ fn main() {
         .plugin(
             tauri_plugin_single_instance::init(|app, _args, _cwd| {
                 if let Some(win) = app.get_webview_window("main") {
+                    let _ = win.unminimize();
                     let _ = win.show();
                     let _ = win.set_focus();
                 }
@@ -306,13 +307,25 @@ fn main() {
             failed_starts: AtomicU32::new(0),
         })
         .invoke_handler(tauri::generate_handler![retry_backend])
+        .on_window_event(|window, event| {
+            // On Windows the app-level ExitRequested fires only after the
+            // last window is already destroyed - too late to keep it.
+            // Intercept the window's own close request instead: while jobs
+            // run, prevent the close and minimize; otherwise the window is
+            // destroyed, the app exits, and the backend is torn down.
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if !FORCE_QUIT.load(Ordering::SeqCst) && has_active_jobs() {
+                    api.prevent_close();
+                    let _ = window.minimize();
+                }
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
 
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
-            let hide = MenuItem::with_id(app, "hide", "Hide", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &hide, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
             let _tray = tauri::tray::TrayIconBuilder::with_id("main-tray")
                 .icon(Image::from_bytes(include_bytes!("../icons/icon.png")).expect("tray icon"))
                 .tooltip("Anima Studio")
@@ -321,13 +334,9 @@ fn main() {
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "show" => {
                         if let Some(win) = app.get_webview_window("main") {
+                            let _ = win.unminimize();
                             let _ = win.show();
                             let _ = win.set_focus();
-                        }
-                    }
-                    "hide" => {
-                        if let Some(win) = app.get_webview_window("main") {
-                            let _ = win.hide();
                         }
                     }
                     "quit" => {
@@ -346,13 +355,14 @@ fn main() {
                     {
                         let app = tray.app_handle();
                         if let Some(win) = app.get_webview_window("main") {
-                            let visible = win.is_visible().unwrap_or(false);
-                            if visible {
-                                let _ = win.hide();
-                            } else {
+                            // Restore only: the window never goes to the
+                            // tray, so there is nothing to hide here.
+                            if win.is_minimized().unwrap_or(false) {
+                                let _ = win.unminimize();
+                            } else if !win.is_visible().unwrap_or(false) {
                                 let _ = win.show();
-                                let _ = win.set_focus();
                             }
+                            let _ = win.set_focus();
                         }
                     }
                 })
@@ -379,13 +389,12 @@ fn main() {
         .expect("tauri build")
         .run(|app, event| match event {
             tauri::RunEvent::ExitRequested { api, .. } => {
-                // Window close requests an exit; while jobs are still
-                // running, refuse it and hide instead, so the process tree
-                // (and the downloads/training) keeps going in the tray.
+                // Window close requests an exit: quit unless jobs are still
+                // running - in which case minimize, never hide to the tray.
                 if !FORCE_QUIT.load(Ordering::SeqCst) && has_active_jobs() {
                     api.prevent_exit();
                     if let Some(win) = app.get_webview_window("main") {
-                        let _ = win.hide();
+                        let _ = win.minimize();
                     }
                 }
             }
