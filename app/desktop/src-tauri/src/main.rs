@@ -1,9 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tauri::{
     image::Image,
@@ -11,17 +11,38 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconEvent},
     Manager,
 };
-use tauri_plugin_shell::process::CommandChild;
+use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 const BACKEND_HOST: &str = "127.0.0.1";
 const BACKEND_PORT: u16 = 10200;
 const BACKEND_URL: &str = "http://127.0.0.1:10200/";
 const DEFAULT_REPO: &str = r"C:\Dev\anima-lora-trainer";
+/// Consecutive failed starts before the app gives up and shows the error page.
+const MAX_FAILED_STARTS: u32 = 3;
+/// A start that stays healthy at least this long does not count towards
+/// MAX_FAILED_STARTS (an occasional crash after real uptime is worth
+/// respawning for, indefinitely).
+const HEALTHY_ENOUGH: Duration = Duration::from_secs(30);
 
 /// Set only by the tray "Quit" item: the ExitRequested handler must not
 /// prevent this one.
 static FORCE_QUIT: AtomicBool = AtomicBool::new(false);
+
+/// Set when teardown_child() removes a child we spawned, so the supervisor
+/// can tell an intentional shutdown from a crash.
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// Bumped whenever a fresh backend generation replaces the previous one
+/// (retry). A supervisor whose generation went stale stops respawning, so
+/// two supervisors can never fight over the child slot.
+static GENERATION: AtomicU32 = AtomicU32::new(0);
+
+struct Backend {
+    child: Mutex<Option<CommandChild>>,
+    /// Consecutive starts that did not stay healthy for HEALTHY_ENOUGH.
+    failed_starts: AtomicU32,
+}
 
 /// True if the backend reports a job still starting/running. Jobs (downloads,
 /// training, prep) outlive the window: closing it must not kill their process
@@ -29,7 +50,7 @@ static FORCE_QUIT: AtomicBool = AtomicBool::new(false);
 fn has_active_jobs() -> bool {
     let url = format!("http://{BACKEND_HOST}:{BACKEND_PORT}/api/jobs");
     let Ok(resp) = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(2))
+        .timeout(Duration::from_secs(1))
         .build()
         .and_then(|client| client.get(&url).send())
     else {
@@ -58,21 +79,37 @@ fn repo_root() -> PathBuf {
     PathBuf::from(DEFAULT_REPO)
 }
 
-struct Backend(Mutex<Option<CommandChild>>);
+fn backend_base() -> String {
+    format!("http://{BACKEND_HOST}:{BACKEND_PORT}")
+}
 
-fn kill_backend(app: &tauri::AppHandle) {
-    let Some(child) = app
-        .state::<Backend>()
-        .0
-        .lock()
-        .expect("backend lock")
-        .take()
+async fn probe_backend() -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
     else {
+        return false;
+    };
+    client
+        .get(format!("{}/api/health", backend_base()))
+        .send()
+        .await
+        .is_ok_and(|r| r.status().is_success())
+}
+
+/// Kills the child we spawned, if any. `mark` records the teardown as
+/// intentional so the supervisor does not respawn it (tray Quit / app exit);
+/// with `mark: false` it only clears a hung child out of the way.
+/// taskkill /F /T takes the whole tree: a plain kill would orphan the Python
+/// process holding the port (uv spawns Python as a child of its own).
+fn teardown_child(app: &tauri::AppHandle, mark: bool) {
+    if mark {
+        SHUTTING_DOWN.store(true, Ordering::SeqCst);
+    }
+    let Some(child) = app.state::<Backend>().child.lock().expect("backend lock").take() else {
         return;
     };
     let pid = child.pid();
-    // Kill the whole tree (uv -> python -> training): a plain kill would
-    // orphan the Python process holding the port.
     let _ = app
         .shell()
         .command("taskkill")
@@ -80,7 +117,11 @@ fn kill_backend(app: &tauri::AppHandle) {
         .spawn();
 }
 
-fn spawn_backend(app: &tauri::AppHandle) -> Result<(), String> {
+/// Starts the backend child and returns its event stream. The caller owns
+/// the stream: it closes (recv() -> None) exactly when the child exits.
+fn spawn_child(
+    app: &tauri::AppHandle,
+) -> Result<tauri::async_runtime::Receiver<CommandEvent>, String> {
     let root = repo_root();
     if !root.join("scripts/train.py").is_file() {
         return Err(format!(
@@ -88,39 +129,164 @@ fn spawn_backend(app: &tauri::AppHandle) -> Result<(), String> {
             root.display()
         ));
     }
-    let (mut events, child) = app
+    let (events, child) = app
         .shell()
         .command("uv")
         .current_dir(&root)
         .args(["run", "-m", "app.backend.main"])
         .spawn()
         .map_err(|e| format!("failed to start backend: {e}"))?;
-    *app
-        .state::<Backend>()
-        .0
-        .lock()
-        .expect("backend lock") = Some(child);
-
-    // Drain the event channel: an undrained stdout pipe blocks the backend
-    // once the OS buffer fills.
-    tauri::async_runtime::spawn(async move {
-        while events.recv().await.is_some() {}
-    });
-    Ok(())
+    *app.state::<Backend>().child.lock().expect("backend lock") = Some(child);
+    Ok(events)
 }
 
-async fn wait_for_backend(app: tauri::AppHandle) {
-    let url = format!("http://{BACKEND_HOST}:{BACKEND_PORT}/api/health");
-    let client = reqwest::Client::new();
-    // uv + fastapi import can take a while on a cold venv.
-    for _ in 0..120 {
-        if client.get(&url).send().await.is_ok_and(|r| r.status().is_success()) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(500)).await;
-    }
+fn navigate_to_app(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.eval(&format!("window.location.href = '{BACKEND_URL}'"));
+    }
+}
+
+/// Replaces the webview content with a fatal-error page offering Retry.
+fn show_backend_error(app: &tauri::AppHandle, message: &str) {
+    let escaped = message
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    let html = format!(
+        r#"<!doctype html>
+<html><head><meta charset="utf-8"><title>Anima Studio</title>
+<style>
+html,body{{height:100%;margin:0;background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif}}
+body{{display:flex;align-items:center;justify-content:center}}
+.box{{max-width:600px;padding:24px;text-align:center;display:flex;flex-direction:column;gap:14px}}
+h1{{margin:0;font-size:16px;color:#f85149}}
+pre{{margin:0;white-space:pre-wrap;text-align:left;background:#161b22;border:1px solid #30363d;border-radius:6px;padding:10px 12px;font-size:12px;color:#8b949e}}
+button{{cursor:pointer;background:#238636;color:#fff;border:0;border-radius:6px;padding:8px 20px;font-size:14px}}
+p{{margin:0;color:#8b949e;font-size:12px}}
+</style></head><body><div class="box">
+<h1>Anima Studio backend failed to start</h1>
+<pre>{escaped}</pre>
+<button onclick="if(window.__TAURI__){{window.__TAURI__.core.invoke('retry_backend').catch(function(e){{alert(e)}})}}">Retry</button>
+<p>Requires uv on PATH and ANIMA_ROOT pointing at the anima-lora-trainer repo. You can also quit from the tray icon and restart the app.</p>
+</div></body></html>"#
+    );
+    if let Some(win) = app.get_webview_window("main") {
+        let script = format!(
+            "document.open();document.write({});document.close();",
+            serde_json::to_string(&html).unwrap_or_default()
+        );
+        let _ = win.eval(&script);
+    }
+}
+
+/// Polls /api/health for up to ~60s while watching the child's event stream.
+/// True once the backend is responsive; false if the child exited first
+/// (channel closed) or the deadline passed.
+async fn wait_healthy(events: &mut tauri::async_runtime::Receiver<CommandEvent>) -> bool {
+    let Ok(client) = reqwest::Client::builder()
+        .timeout(Duration::from_secs(2))
+        .build()
+    else {
+        return false;
+    };
+    let url = format!("{}/api/health", backend_base());
+    for _ in 0..120 {
+        if client.get(&url).send().await.is_ok_and(|r| r.status().is_success()) {
+            return true;
+        }
+        // Wait up to 500ms for a child event; a closed channel means the
+        // child exited while we were probing.
+        match tokio::time::timeout(Duration::from_millis(500), events.recv()).await {
+            Ok(None) => return false,
+            Ok(Some(_)) | Err(_) => {}
+        }
+    }
+    false
+}
+
+/// Owns one backend child: waits for it to become healthy, loads the app,
+/// then watches it exit and respawns with backoff. Returns when its
+/// generation goes stale (replaced by a retry) or shutdown is marked (quit).
+async fn supervise(
+    app: tauri::AppHandle,
+    generation: u32,
+    mut events: tauri::async_runtime::Receiver<CommandEvent>,
+) {
+    loop {
+        if FORCE_QUIT.load(Ordering::SeqCst) || SHUTTING_DOWN.load(Ordering::SeqCst) {
+            return;
+        }
+        if GENERATION.load(Ordering::SeqCst) != generation {
+            return;
+        }
+        let healthy_at = if wait_healthy(&mut events).await {
+            Some(Instant::now())
+        } else {
+            None
+        };
+        if GENERATION.load(Ordering::SeqCst) != generation || SHUTTING_DOWN.load(Ordering::SeqCst) {
+            return;
+        }
+        if let Some(at) = healthy_at {
+            navigate_to_app(&app);
+            // Drain the stream until the child exits; an undrained stdout
+            // pipe blocks the backend once the OS buffer fills.
+            while events.recv().await.is_some() {}
+            if GENERATION.load(Ordering::SeqCst) != generation
+                || SHUTTING_DOWN.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            if at.elapsed() >= HEALTHY_ENOUGH {
+                app.state::<Backend>().failed_starts.store(0, Ordering::SeqCst);
+            }
+        } else {
+            // Never became healthy (child died, or hung past the deadline):
+            // clear the child slot so the respawn can take the port.
+            teardown_child(&app, false);
+        }
+        let attempt = app.state::<Backend>().failed_starts.fetch_add(1, Ordering::SeqCst) + 1;
+        if attempt > MAX_FAILED_STARTS {
+            show_backend_error(
+                &app,
+                &format!(
+                    "the backend died {MAX_FAILED_STARTS} times in a row without staying up. \
+                     Check that uv is installed and that nothing else holds port {BACKEND_PORT}."
+                ),
+            );
+            return;
+        }
+        // Backoff: 2s, 4s, 8s.
+        tokio::time::sleep(Duration::from_secs(2u64.pow(attempt.min(3)))).await;
+        if FORCE_QUIT.load(Ordering::SeqCst)
+            || SHUTTING_DOWN.load(Ordering::SeqCst)
+            || GENERATION.load(Ordering::SeqCst) != generation
+        {
+            return;
+        }
+        match spawn_child(&app) {
+            Ok(rx) => events = rx,
+            Err(e) => {
+                show_backend_error(&app, &e);
+                return;
+            }
+        }
+    }
+}
+
+/// Tray/menu retry entry point: replaces whatever child is around with a
+/// fresh generation and supervises it again.
+#[tauri::command]
+fn retry_backend(app: tauri::AppHandle) {
+    let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    SHUTTING_DOWN.store(false, Ordering::SeqCst);
+    app.state::<Backend>().failed_starts.store(0, Ordering::SeqCst);
+    teardown_child(&app, false);
+    match spawn_child(&app) {
+        Ok(events) => {
+            tauri::async_runtime::spawn(supervise(app, generation, events));
+        }
+        Err(e) => show_backend_error(&app, &e),
     }
 }
 
@@ -135,7 +301,11 @@ fn main() {
                 }
             }),
         )
-        .manage(Backend(Mutex::new(None)))
+        .manage(Backend {
+            child: Mutex::new(None),
+            failed_starts: AtomicU32::new(0),
+        })
+        .invoke_handler(tauri::generate_handler![retry_backend])
         .setup(|app| {
             let handle = app.handle().clone();
 
@@ -162,7 +332,7 @@ fn main() {
                     }
                     "quit" => {
                         FORCE_QUIT.store(true, Ordering::SeqCst);
-                        kill_backend(app);
+                        teardown_child(app, true);
                         app.exit(0);
                     }
                     _ => {}
@@ -188,16 +358,21 @@ fn main() {
                 })
                 .build(app)?;
 
-            if let Err(e) = spawn_backend(&handle) {
-                eprintln!("anima-studio: {e}");
-                if let Some(win) = handle.get_webview_window("main") {
-                    let _ = win.set_title("Anima Studio - backend failed");
+            tauri::async_runtime::spawn(async move {
+                // A backend already listening (started manually, or left
+                // over by an instance that was force-killed): adopt it
+                // instead of fighting for the port. Quit then leaves that
+                // process alone.
+                if probe_backend().await {
+                    navigate_to_app(&handle);
+                    return;
                 }
-            } else {
-                tauri::async_runtime::spawn(async move {
-                    wait_for_backend(handle).await;
-                });
-            }
+                let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+                match spawn_child(&handle) {
+                    Ok(events) => supervise(handle, generation, events).await,
+                    Err(e) => show_backend_error(&handle, &e),
+                }
+            });
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -215,7 +390,7 @@ fn main() {
                 }
             }
             tauri::RunEvent::Exit => {
-                kill_backend(app);
+                teardown_child(app, true);
             }
             _ => {}
         });
