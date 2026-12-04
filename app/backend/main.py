@@ -30,6 +30,13 @@ from app.backend.config import (
     PORT,
     PROJECT_ROOT,
 )
+from app.backend.stdio import force_utf8_stdio
+
+# The desktop app launches without a console: piped stdio would fall back to
+# the locale codepage and crash on the CLI layer's glyphs (validate 500).
+# Force UTF-8 before anything prints; job children inherit the env fix.
+force_utf8_stdio()
+
 
 router = APIRouter(prefix="/api")
 
