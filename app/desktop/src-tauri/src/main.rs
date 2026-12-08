@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -81,6 +82,59 @@ fn repo_root() -> PathBuf {
 
 fn backend_base() -> String {
     format!("http://{BACKEND_HOST}:{BACKEND_PORT}")
+}
+
+/// One log file per backend start, under the app's log dir
+/// (%LOCALAPPDATA%\dev.maxkr.anima-studio\logs). The supervisor must drain
+/// the child's stdout/stderr anyway (an undrained pipe blocks the backend
+/// once the OS buffer fills); the bytes are tee'd here so a crash leaves
+/// evidence - without this the backend output is discarded and any
+/// post-training death is undiagnosable.
+fn open_backend_log(app: &tauri::AppHandle, generation: u32) -> Option<std::fs::File> {
+    let dir = app.path().app_log_dir().ok()?;
+    std::fs::create_dir_all(&dir).ok()?;
+    // Keep the last 10 backend logs; older ones are dead weight. Names sort
+    // chronologically: fixed-width epoch stamp first, generation second.
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        let mut logs: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("backend-") && n.ends_with(".log"))
+            })
+            .collect();
+        logs.sort();
+        for old in logs.iter().take(logs.len().saturating_sub(10)) {
+            let _ = std::fs::remove_file(old);
+        }
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    std::fs::File::create(dir.join(format!("backend-{stamp}-gen{generation}.log"))).ok()
+}
+
+/// Supervisor lifecycle marker (start, healthy, exit, respawn): the timeline
+/// that tells a crash from an intentional shutdown.
+fn log_line(log: &mut Option<std::fs::File>, line: &str) {
+    if let Some(file) = log {
+        let _ = writeln!(file, "{line}");
+    }
+}
+
+fn tee_event(ev: &CommandEvent, log: &mut Option<std::fs::File>) {
+    match (ev, log) {
+        (CommandEvent::Stdout(bytes) | CommandEvent::Stderr(bytes), Some(file)) => {
+            let _ = file.write_all(bytes);
+        }
+        (CommandEvent::Error(msg), Some(file)) => {
+            let _ = writeln!(file, "[shell] {msg}");
+        }
+        _ => {}
+    }
 }
 
 async fn probe_backend() -> bool {
@@ -182,7 +236,10 @@ p{{margin:0;color:#8b949e;font-size:12px}}
 /// Polls /api/health for up to ~60s while watching the child's event stream.
 /// True once the backend is responsive; false if the child exited first
 /// (channel closed) or the deadline passed.
-async fn wait_healthy(events: &mut tauri::async_runtime::Receiver<CommandEvent>) -> bool {
+async fn wait_healthy(
+    events: &mut tauri::async_runtime::Receiver<CommandEvent>,
+    log: &mut Option<std::fs::File>,
+) -> bool {
     let Ok(client) = reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .build()
@@ -198,7 +255,8 @@ async fn wait_healthy(events: &mut tauri::async_runtime::Receiver<CommandEvent>)
         // child exited while we were probing.
         match tokio::time::timeout(Duration::from_millis(500), events.recv()).await {
             Ok(None) => return false,
-            Ok(Some(_)) | Err(_) => {}
+            Ok(Some(ev)) => tee_event(&ev, log),
+            Err(_) => {}
         }
     }
     false
@@ -219,7 +277,9 @@ async fn supervise(
         if GENERATION.load(Ordering::SeqCst) != generation {
             return;
         }
-        let healthy_at = if wait_healthy(&mut events).await {
+        let mut log = open_backend_log(&app, generation);
+        log_line(&mut log, &format!("backend start (generation {generation})"));
+        let healthy_at = if wait_healthy(&mut events, &mut log).await {
             Some(Instant::now())
         } else {
             None
@@ -228,10 +288,15 @@ async fn supervise(
             return;
         }
         if let Some(at) = healthy_at {
+            log_line(&mut log, "backend healthy; loading the app");
             navigate_to_app(&app);
             // Drain the stream until the child exits; an undrained stdout
-            // pipe blocks the backend once the OS buffer fills.
-            while events.recv().await.is_some() {}
+            // pipe blocks the backend once the OS buffer fills. The bytes
+            // are tee'd to the log so a crash leaves evidence.
+            while let Some(ev) = events.recv().await {
+                tee_event(&ev, &mut log);
+            }
+            log_line(&mut log, "backend child exited");
             if GENERATION.load(Ordering::SeqCst) != generation
                 || SHUTTING_DOWN.load(Ordering::SeqCst)
             {
@@ -243,10 +308,12 @@ async fn supervise(
         } else {
             // Never became healthy (child died, or hung past the deadline):
             // clear the child slot so the respawn can take the port.
+            log_line(&mut log, "backend never became healthy; clearing the child");
             teardown_child(&app, false);
         }
         let attempt = app.state::<Backend>().failed_starts.fetch_add(1, Ordering::SeqCst) + 1;
         if attempt > MAX_FAILED_STARTS {
+            log_line(&mut log, &format!("giving up after {MAX_FAILED_STARTS} failed starts"));
             show_backend_error(
                 &app,
                 &format!(
@@ -257,7 +324,9 @@ async fn supervise(
             return;
         }
         // Backoff: 2s, 4s, 8s.
-        tokio::time::sleep(Duration::from_secs(2u64.pow(attempt.min(3)))).await;
+        let backoff = 2u64.pow(attempt.min(3));
+        log_line(&mut log, &format!("respawning in {backoff}s (failed start {attempt})"));
+        tokio::time::sleep(Duration::from_secs(backoff)).await;
         if FORCE_QUIT.load(Ordering::SeqCst)
             || SHUTTING_DOWN.load(Ordering::SeqCst)
             || GENERATION.load(Ordering::SeqCst) != generation
@@ -267,6 +336,7 @@ async fn supervise(
         match spawn_child(&app) {
             Ok(rx) => events = rx,
             Err(e) => {
+                log_line(&mut log, &format!("spawn failed: {e}"));
                 show_backend_error(&app, &e);
                 return;
             }
