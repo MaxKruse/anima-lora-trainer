@@ -28,7 +28,14 @@ foreach ($tool in @("rust34-downloader", "rust-image-resizer")) {
 
 Write-Host "== 3/3 Tauri shell + NSIS installer"
 Push-Location (Join-Path $root "app\desktop\src-tauri")
-bunx @tauri-apps/cli build
+# Prefer a globally-installed `tauri` (bun install -g @tauri-apps/cli).
+# `bunx @tauri-apps/cli` re-resolves with --no-cache --force and re-downloads
+# the CLI every run; that fetch can hang indefinitely on a slow registry.
+if (Get-Command tauri -ErrorAction SilentlyContinue) {
+    tauri build
+} else {
+    bunx @tauri-apps/cli build
+}
 Pop-Location
 
 $installer = Get-ChildItem (Join-Path $root "app\desktop\src-tauri\target\release\bundle\nsis\*.exe") |
