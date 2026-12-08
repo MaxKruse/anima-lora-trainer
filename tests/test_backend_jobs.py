@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import STUB_TRAIN, TERMINAL, wait_for
 
 from app.backend import jobs as jm
 
