@@ -54,6 +54,10 @@ class Job:
     _events: deque = field(default_factory=lambda: deque(maxlen=_EVENT_CAP))
     _event_seq: int = 0
     _cond: "threading.Condition" = field(default_factory=threading.Condition)
+    # Set once the job finalizes: the manifest poller (train jobs) stops on
+    # it, so a finished job goes quiet instead of emitting status snapshots
+    # at 1 Hz for the rest of the backend's life.
+    _stop_evt: "threading.Event | None" = None
     # Pipeline chaining: called once with the finished job (prep stages).
     on_finish: "Callable[[Job], None] | None" = None
 
@@ -180,6 +184,10 @@ def _collect_runs(job: Job) -> None:
         data = _read_json(manifest)
         if data is None:
             continue
+        try:
+            mtime = manifest.stat().st_mtime
+        except OSError:
+            continue  # manifest vanished between rglob and stat (re-run cleanup)
         runs.append(
             {
                 "name": data.get("jobId"),
@@ -189,7 +197,7 @@ def _collect_runs(job: Job) -> None:
                 "step": data.get("current_step", 0),
                 "total": data.get("total_steps", 0),
                 "avg_loss": data.get("avg_loss"),
-                "updated": manifest.stat().st_mtime,
+                "updated": mtime,
                 "work_dir": str(manifest.parent),
             }
         )
@@ -213,11 +221,14 @@ def _refresh_loss(job: Job) -> None:
     phase_dir = Path(active["work_dir"]) / ".tb_logs" / f"phase{active['phase'] + 1}"
     if not phase_dir.is_dir():
         return
-    fresh = [
-        d
-        for d in phase_dir.iterdir()
-        if d.is_dir() and d.stat().st_mtime >= job.started_at - 120
-    ]
+    try:
+        fresh = [
+            d
+            for d in phase_dir.iterdir()
+            if d.is_dir() and d.stat().st_mtime >= job.started_at - 120
+        ]
+    except OSError:
+        return  # phase dir vanished mid-poll (run directory cleaned up)
     if not fresh:
         return
     try:
@@ -273,6 +284,12 @@ def _finalize(job: Job, cancelled: bool) -> None:
             job.exit_code = job._process.wait(timeout=5)
         except Exception:
             pass
+    if job.kind == "train":
+        # Final manifest refresh: a fast run (every phase already complete,
+        # an instant skip) can exit inside the poller's 1s tick window,
+        # before the poller collected the final statuses. The manifests are
+        # authoritative for training.
+        _collect_runs(job)
     statuses = [r["status"] for r in job.runs]
     if cancelled:
         # A cancel was requested; the manifest may still say "running" if
@@ -294,6 +311,11 @@ def _finalize(job: Job, cancelled: bool) -> None:
         tail = job.tail_lines(5)
         job.error = "\n".join(tail) if tail else f"exit code {job.exit_code}"
     job.emit("status", view=job.view(include_logs=False))
+    # Terminal: stop the manifest poller (train jobs). It emits a status
+    # snapshot every second and would otherwise run for the rest of the
+    # backend's life, churning events and waking SSE clients forever.
+    if job._stop_evt is not None:
+        job._stop_evt.set()
     on_finish = job.on_finish
     if on_finish is not None:
         job.on_finish = None  # fire exactly once
@@ -343,6 +365,7 @@ def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
     stop = threading.Event()
     cancelled = threading.Event()
     job._cancelled_evt = cancelled
+    job._stop_evt = stop
     job.emit("status", view=job.view(include_logs=False))
     job.emit("log", line="$ " + " ".join(cmd))
 
@@ -404,7 +427,7 @@ def start_training(dataset: str, training_type: str, name: str, args: list[str])
     _spawn(job, cmd, PROJECT_ROOT)
     threading.Thread(
         target=_poll_manifests,
-        args=(job, threading.Event()),
+        args=(job, job._stop_evt),
         daemon=True,
         name=f"job-{job.id}-poll",
     ).start()
@@ -456,6 +479,9 @@ def scan_disk_jobs() -> None:
             error="download interrupted - the app or backend was closed mid-run",
             disk_job=True,
         )
+        # Terminal snapshot: nothing will ever finalize a disk job, and SSE
+        # streams end as soon as finished_at is set.
+        job.finished_at = time.time()
         with _JOBS_LOCK:
             _JOBS[job.id] = job
         job.emit("status", view=job.view(include_logs=False))
@@ -465,6 +491,13 @@ def scan_disk_jobs() -> None:
             continue
         dataset = manifest.relative_to(DATASETS_DIR).parts[0]
         name = data.get("jobId", "?")
+        # A manifest left at "running" means the process that wrote it died
+        # (app/backend killed mid-run, machine reboot) - nothing is running
+        # any more. Surface it as interrupted/failed, like the download scan
+        # above. Claiming "running" here blocks window close forever: the
+        # desktop shell minimizes instead of closing while any job reports
+        # starting/running.
+        interrupted = data.get("status") == "running"
         job = Job(
             id=f"disk-{dataset}-{name}-{manifest.stat().st_mtime:.0f}",
             kind="train",
@@ -473,13 +506,19 @@ def scan_disk_jobs() -> None:
             training_type=(data.get("params") or {}).get("training_type", "?"),
             lora_names=[name],
             command=[],
-            status=data.get("status"),
+            status="failed" if interrupted else data.get("status"),
+            error=(
+                "training interrupted - the app or backend was closed mid-run"
+                if interrupted
+                else None
+            ),
             disk_job=True,
         )
+        job.finished_at = time.time()  # terminal snapshot, ends SSE streams
         job.runs = [
             {
                 "name": name,
-                "status": data.get("status"),
+                "status": "failed" if interrupted else data.get("status"),
                 "phase": data.get("phase", 0),
                 "phase_count": data.get("phase_count", 0),
                 "step": data.get("current_step", 0),

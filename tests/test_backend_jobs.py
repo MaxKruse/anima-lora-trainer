@@ -1,0 +1,168 @@
+"""Job-manager lifecycle tests.
+
+Covers what the Jobs page (and the desktop shell's close gate) depends on:
+manifest-driven completion, exit-code fallback, cooperative cancel, the
+manifest poller going quiet after finalize, and the disk scan re-surfacing
+interrupted runs without claiming they are still running.
+
+Training is stubbed (conftest.STUB_TRAIN): a throwaway repo root with a
+minimal scripts/train.py that writes the same job_manifest.json the real
+one does. No GPU needed.
+"""
+
+import json
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from app.backend import jobs as jm
+
+
+@pytest.fixture()
+def job_env(tmp_path, monkeypatch):
+    """Throwaway repo root + datasets tree + isolated in-memory job registry."""
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    (root / "scripts" / "train.py").write_text(STUB_TRAIN, encoding="utf-8")
+    datasets = tmp_path / "datasets"
+    stub_ds = datasets / "stub"
+    (stub_ds / "img").mkdir(parents=True)
+    (stub_ds / "out").mkdir()
+    jobs_dir = tmp_path / "jobs"
+    jobs_dir.mkdir()
+    monkeypatch.setattr(jm, "PROJECT_ROOT", root)
+    monkeypatch.setattr(jm, "DATASETS_DIR", datasets)
+    monkeypatch.setattr(jm, "JOBS_DIR", jobs_dir)
+    monkeypatch.setattr(jm, "_JOBS", {})
+    return {"root": root, "datasets": datasets, "stub_ds": stub_ds, "jobs_dir": jobs_dir}
+
+
+def _wait_terminal(job, timeout=15.0):
+    assert wait_for(lambda: job.status in TERMINAL, timeout), (
+        f"job {job.id} stuck in {job.status!r}"
+    )
+    return job
+
+
+def _start(job_env, monkeypatch, **env):
+    for k, v in env.items():
+        monkeypatch.setenv(k, str(v))
+    return jm.start_training(
+        "stub", "character", "Stub-Anima",
+        ["--type", "character", "--dataset", str(job_env["stub_ds"]),
+         "--name", "Stub-Anima"],
+    )
+
+
+def _write_manifest(ds_root: Path, status: str, name: str = "X-Anima") -> Path:
+    work = ds_root / "out" / ".work"
+    work.mkdir(parents=True, exist_ok=True)
+    manifest = work / "job_manifest.json"
+    manifest.write_text(
+        json.dumps({
+            "jobId": name, "status": status,
+            "params": {"training_type": "character"},
+            "phase": 1, "phase_count": 2,
+            "current_step": 300, "total_steps": 1000, "avg_loss": None,
+        }),
+        encoding="utf-8",
+    )
+    return manifest
+
+
+def test_training_completes_via_manifest(job_env, monkeypatch):
+    job = _start(job_env, monkeypatch)
+    _wait_terminal(job)
+    assert job.status == "completed", job.error
+    assert job.exit_code == 0
+    assert job.runs and job.runs[0]["status"] == "completed"
+    assert job.runs[0]["total"] == 20
+    assert "stub: training started" in job.tail_lines()
+    assert job.finished_at is not None
+
+
+def test_training_failure_surfaces_error_tail(job_env, monkeypatch):
+    job = _start(job_env, monkeypatch, STUB_FAIL=1)
+    _wait_terminal(job)
+    assert job.status == "failed"
+    assert job.exit_code == 1
+    assert job.error and "stub: boom" in job.error
+
+
+def test_cancel_writes_file_and_kills_tree(job_env, monkeypatch):
+    monkeypatch.setattr(jm, "_GRACE_AFTER_CANCEL", 0)
+    job = _start(job_env, monkeypatch, STUB_SLEEP=6)
+    assert wait_for(lambda: job.status == "running", 10), job.status
+    assert jm.cancel_job(job.id) is True
+    assert (job_env["jobs_dir"] / "Stub-Anima.cancel").exists()
+    _wait_terminal(job)
+    assert job.status == "cancelled"
+    assert job._process.poll() is not None  # tree killed, not just signalled
+
+
+def test_poller_stops_after_finalize(job_env, monkeypatch):
+    """Regression: the manifest poller used to run forever, emitting status
+    snapshots at 1 Hz for the rest of the backend's life."""
+    job = _start(job_env, monkeypatch)
+    _wait_terminal(job)
+    seq = job.event_count()
+    assert not wait_for(lambda: job.event_count() > seq, timeout=0.5)
+    time.sleep(2.5)  # >2 poll ticks: the poller must have exited by now
+    assert job.event_count() == seq
+    assert not any(
+        t.name == f"job-{job.id}-poll" and t.is_alive()
+        for t in threading.enumerate()
+    )
+
+
+def test_sidecar_status_from_exit_code(job_env, monkeypatch):
+    ok = jm.start_sidecar("prep", "prep ok", [sys.executable, "-c", "print('sidecar ok')"])
+    _wait_terminal(ok)
+    assert ok.status == "completed"
+    assert "sidecar ok" in ok.tail_lines()
+
+    bad = jm.start_sidecar("prep", "prep bad", [sys.executable, "-c", "raise SystemExit(3)"])
+    _wait_terminal(bad)
+    assert bad.status == "failed"
+    assert bad.exit_code == 3
+
+
+def test_disk_scan_completed_manifest_not_surfaced(job_env):
+    _write_manifest(job_env["stub_ds"], "completed")
+    jm.scan_disk_jobs()
+    assert jm.list_jobs() == []
+
+
+def test_disk_scan_running_manifest_is_not_running(job_env):
+    """Regression: an interrupted run left the manifest at "running"; the
+    disk job used to claim status "running" forever, which blocks window
+    close (the desktop shell minimizes while any job reports running) and
+    keeps SSE streams open. It must surface as interrupted/failed instead."""
+    _write_manifest(job_env["stub_ds"], "running")
+    jm.scan_disk_jobs()
+    jobs = jm.list_jobs()
+    assert len(jobs) == 1
+    job = jobs[0]
+    assert job.disk_job is True
+    assert job.status == "failed"
+    assert job.error and "interrupted" in job.error
+    assert job.finished_at is not None  # terminal snapshot: SSE ends at once
+    assert job.runs and job.runs[0]["status"] == "failed"
+    # The desktop shell's close gate: no job may report starting/running.
+    assert not any(j.status in ("starting", "running") for j in jobs)
+
+
+def test_disk_scan_failed_and_cancelled_pass_through(job_env):
+    for i, status in enumerate(("failed", "cancelled")):
+        ds = job_env["datasets"] / f"ds{i}"
+        (ds / "img").mkdir(parents=True)
+        (ds / "out").mkdir()
+        _write_manifest(ds, status, name=f"Ds{i}-Anima")
+    jm.scan_disk_jobs()
+    jobs = {j.dataset: j for j in jm.list_jobs()}
+    assert jobs["ds0"].status == "failed"
+    assert jobs["ds0"].error is None  # real failure, not an interruption guess
+    assert jobs["ds1"].status == "cancelled"
