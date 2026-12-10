@@ -29,13 +29,13 @@ No venv activation needed — every command below runs through `uv run`.
 
 ## 4. Base models (one-time; gitignored)
 
-Place into `models/`:
+All three files live in one repo - [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima) - under `split_files/`. Copy them into `models/`:
 
-| File | Source |
+| File under `models/` | Path in the repo |
 |---|---|
-| `diffusion_model/anima-base-v1.0.safetensors` | [SkT/Anima](https://huggingface.co/SkT/Anima) |
-| `text_encoder/qwen_3_06b_base.safetensors` | [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) |
-| `vae/qwen_image_vae.safetensors` | included with the Anima release |
+| `diffusion_model/anima-base-v1.0.safetensors` | `split_files/diffusion_models/anima-base-v1.0.safetensors` |
+| `text_encoder/qwen_3_06b_base.safetensors` | `split_files/text_encoders/qwen_3_06b_base.safetensors` |
+| `vae/qwen_image_vae.safetensors` | `split_files/vae/qwen_image_vae.safetensors` |
 
 ## 5. Dataset
 

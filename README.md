@@ -75,13 +75,13 @@ lora-train --type character --dataset datasets/my-char/ --validate
 
 ### Model Setup
 
-Download these base models into the `models/` directory:
+Download these base models into the `models/` directory - all three live in one repo, [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima), under `split_files/`:
 
-| Model | Directory | File | Source |
-|-------|-----------|------|--------|
-| Diffusion | `models/diffusion_model/` | `anima-base-v1.0.safetensors` | [Anima release](https://huggingface.co/SkT/Anima) |
-| Text Encoder | `models/text_encoder/` | `qwen_3_06b_base.safetensors` | [Qwen3 0.6B Base](https://huggingface.co/Qwen/Qwen3-0.6B) |
-| VAE | `models/vae/` | `qwen_image_vae.safetensors` | Included with Anima release |
+| Model | Directory | File | Repo path |
+|-------|-----------|------|-----------|
+| Diffusion | `models/diffusion_model/` | `anima-base-v1.0.safetensors` | `split_files/diffusion_models/` |
+| Text Encoder | `models/text_encoder/` | `qwen_3_06b_base.safetensors` | `split_files/text_encoders/` |
+| VAE | `models/vae/` | `qwen_image_vae.safetensors` | `split_files/vae/` |
 
 The `sd-scripts` submodule (kohya-ss training engine) is included automatically via `--recursive` clone.
 
