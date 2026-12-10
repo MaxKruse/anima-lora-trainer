@@ -1,0 +1,102 @@
+# LoRA Trainer — Scripts Quickstart
+
+The shortest path from clone to trained LoRA using only the CLI (`scripts/`).
+GUI (Anima Studio), full dataset tooling, and the complete flag reference: [README.md](README.md).
+
+## 1. Prerequisites
+
+- [uv](https://docs.astral.sh/uv/) — provisions Python 3.10+ automatically
+- NVIDIA GPU, RTX 30-series or newer, driver installed (`nvidia-smi` must work)
+
+## 2. Clone
+
+```bash
+git clone https://github.com/MaxKruse/anima-lora-trainer.git
+cd anima-lora-trainer
+git submodule update --init sd-scripts   # kohya-ss training engine
+```
+
+The `tools/` submodules are private and GUI-only — not needed for scripts.
+
+## 3. Environment (venv + deps)
+
+```bash
+uv run python scripts/setup_env.py   # detect GPU -> writes pyproject.toml with the matching CUDA wheels (cu128/cu130)
+uv sync                              # creates .venv + installs deps (downloads several GB)
+```
+
+No venv activation needed — every command below runs through `uv run`.
+
+## 4. Base models (one-time; gitignored)
+
+Place into `models/`:
+
+| File | Source |
+|---|---|
+| `diffusion_model/anima-base-v1.0.safetensors` | [SkT/Anima](https://huggingface.co/SkT/Anima) |
+| `text_encoder/qwen_3_06b_base.safetensors` | [Qwen/Qwen3-0.6B](https://huggingface.co/Qwen/Qwen3-0.6B) |
+| `vae/qwen_image_vae.safetensors` | included with the Anima release |
+
+## 5. Dataset
+
+```
+datasets/<name>/
+  img/    images + one .txt caption per image (comma-separated tags)
+  out/    training output (created automatically)
+```
+
+12-20 images recommended; subfolders inside `img/` (e.g. outfits) become separate training subsets.
+
+Optional prep:
+
+```bash
+uv run python scripts/dedupe_images.py datasets/<name>/img/   # dry run; add --apply to delete duplicates
+uv run python scripts/crop_sweep.py datasets/<name>/img       # even out aspect-ratio buckets (in-place)
+```
+
+Video/GIF sources become unique stills in three stages:
+
+```bash
+uv run python scripts/unique_frames.py extract     --src <download-dir> --scratch datasets/<name>/.scratch
+uv run python scripts/unique_frames.py cluster     --scratch datasets/<name>/.scratch --target 500
+uv run python scripts/unique_frames.py materialize --scratch datasets/<name>/.scratch --out datasets/<name>/img
+```
+
+## 6. Validate (mandatory)
+
+```bash
+uv run python scripts/train.py --type character --dataset datasets/<name>/ --validate
+```
+
+Training refuses to start without it. Hard errors (no `img/`, no images, no captions) block; warnings do not.
+Side effects: non-JPG images are converted to JPG in place (captions renamed to match), `out/` is created,
+and the `.validation.json` gate is written — re-run after moving or renaming a dataset.
+
+## 7. Train
+
+```bash
+uv run python scripts/train.py --type character --dataset datasets/<name>/   # -> <Name>-Anima.safetensors
+uv run python scripts/train.py --type style   --dataset datasets/<name>/    # -> <Name>-Style-Anima.safetensors
+uv run python scripts/train.py --type concept --dataset datasets/<name>/    # sweeps 3 strategies -> out/sweep-N/
+```
+
+| Type | dim | LR | Steps (bs=4) | Schedule |
+|---|---|---|---|---|
+| `character` | 8 | 0.0002 | 1000 | 750 cosine @ LR + 250 constant @ LR/5 |
+| `style` | 16 | 0.0001 | 1200 | 600 cosine annealed to LR/10 + 600 constant @ LR/10 |
+| `concept` | 16 | 0.0001 | 400 / 600 / 800 per strategy | single-phase; `--strategy constant\|cosine-floor\|cosine-restarts` runs one |
+
+Common overrides: `--name`, `--output`, `--lr`, `--bs`, `--max-steps`, `--network-dim`, `--repeats`, `--compile`.
+Full list: `--help`.
+
+Cancel a running job: `echo > jobs/<Name>.cancel` (e.g. `jobs/Emiru-Anima.cancel`).
+
+## 8. Output (`datasets/<name>/out/`)
+
+- `<Name>.safetensors` — final model
+- `<Name>_training_chart.png` — loss/LR chart
+- `training_config.json` — all effective params + the exact CLI command (reproducibility)
+- `.work/` — 50% / 75% step checkpoints (`<Name>-step00000NNN.safetensors`), TensorBoard logs, dataset config, image backup zip
+
+Re-running a name aborts if the final model already exists (overwrite protection); a concept sweep instead skips strategies whose model is already complete.
+Resume: completed phases are skipped; the in-flight phase restarts from scratch.

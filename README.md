@@ -2,6 +2,8 @@
 
 Train Anima character, style and concept LoRA models via a lightweight CLI wrapper around [kohya-ss/sd-scripts](https://github.com/kohya-ss/sd-scripts).
 
+**Scripts only?** [README_SCRIPTS.md](README_SCRIPTS.md) is the minimal clone-to-trained-LoRA quickstart (CLI workflow, no GUI).
+
 ## Prerequisites
 
 - **Python 3.10+** with [uv](https://docs.astral.sh/uv/)
