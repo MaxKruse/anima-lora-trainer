@@ -30,7 +30,7 @@ datasets/<name>/
   out/           ← training output (models, charts, configs)
 ```
 
-`--dataset` points to the parent folder (e.g., `datasets/emiru/`).
+`--dataset` points to the parent folder (e.g., `datasets/emiru/`). In the installed desktop app the dataset root is `%LOCALAPPDATA%\dev.maxkr.anima-studio\datasets` by default (configurable - see Studio App).
 
 ## Dataset Deduplication
 
@@ -118,7 +118,7 @@ The strategy owns the schedule: `--scheduler` is rejected for concept; `--max-st
 Standalone GUI for the whole workflow: dataset download (Rust downloader sidecar), dataset prep pipeline, training, and live job monitoring. Web UI + JSON API on **127.0.0.1:10200** (port 10000+ = local dev servers); an optional Tauri v2 desktop shell wraps the same backend.
 
 - **Backend** (`app/backend/`, run `uv run --with fastapi --with uvicorn -m app.backend.main` from the repo root):
-  - `config.py` - paths (PROJECT_ROOT = repo root: DATASETS_DIR, JOBS_DIR, FRONTEND_DIST, BIN_DIR) + host/port
+  - `config.py` - paths (PROJECT_ROOT = repo root; DATASETS_DIR honors `ANIMA_DATASETS_DIR`, defaulting to the repo's `datasets/`; JOBS_DIR, FRONTEND_DIST, BIN_DIR) + host/port
   - `datasets.py` - dataset scan (image/caption/tag counts, LoRAs + chart in `out/`, `downloads/` + `.scratch/` status), image listing, caption read, static file serving with traversal guard. A folder counts as a dataset once it has `img/` or `downloads/` - so a download-only dataset appears in the tab immediately and stays visible through prep/captioning
   - `jobs.py` - job manager: spawns `scripts/train.py` (train jobs) or sidecar processes (download/prep); rings stdout into memory (3000 lines); polls `job_manifest.json` + the **current run's** TensorBoard dir for step/loss (never a latest-file search - the work dir holds timestamped dirs from earlier runs); SSE event queue; cancel (graceful cancel file → 20s grace → `taskkill /F /T` tree kill); `Job.on_finish` callback chains prep stages; the manifest poller stops at finalize, so terminal jobs go quiet (no 1 Hz status flood for the rest of the backend's life); `_finalize` does one last manifest refresh, so fast runs (every phase already complete) still report their runs; `scan_disk_jobs` surfaces runs interrupted by a backend restart as read-only failed/interrupted entries - never as "running" (the shell's close gate minimizes instead of closing while any job reports running)
   - `main.py` - FastAPI app; JSON API under `/api`, built frontend served at `/`. `POST /api/download` auto-chains the prep pipeline on successful download (extract → cluster → materialize → dedupe on `img/`, non-eager preflight) and then opens `datasets/<name>/img/` in the file manager; the `/api/prep` eager preflight accepts stages whose prerequisites are produced by an earlier stage of the same chain (e.g. `materialize` → `dedupe` with `img/` target)
@@ -133,6 +133,17 @@ Standalone GUI for the whole workflow: dataset download (Rust downloader sidecar
   - `crop` - `scripts/crop_sweep.py` on `img/`
   - `enhance` - `rust-image-resizer` on `img/` with `--codec jpeg --jpeg-quality 8` (JPEG, not the tool's AVIF default - training wants JPG, an AVIF pass would force a second conversion at validate time)
 - **Desktop shell** (`app/desktop/`, Tauri v2 under `src-tauri/`): manages the backend (`uv run -m app.backend.main`; repo root resolved from `ANIMA_ROOT` env → CWD if it contains `scripts/train.py` → `C:\Dev\anima-lora-trainer`) through a supervisor in `main.rs`. Startup probes `/api/health` first: if a backend already listens on `:10200` (manual run, or left over from a force-killed instance) the app **adopts** it instead of fighting for the port - quitting then leaves that process alone. Otherwise it spawns `uv`, waits for `/api/health` (child exit detected via the shell event stream closing), navigates the window to `http://127.0.0.1:10200`, then watches the child: a crash is respawned with 2/4/8s backoff, up to `MAX_FAILED_STARTS` (3) starts that don't stay healthy ≥30s; after that the webview shows an error page with a **Retry** button (`retry_backend` command, needs `withGlobalTauri: true` in `tauri.conf.json`). Each backend generation's stdout/stderr plus supervisor lifecycle markers (start/healthy/exit/respawn) are tee'd to `%LOCALAPPDATA%\dev.maxkr.anima-studio\logs\backend-<epoch>-gen<N>.log` (last 10 kept) - the first place to look when the app misbehaves after a training run; nothing else is persisted. Window close **quits** the app (backend torn down via `RunEvent::Exit` → `teardown_child` → `taskkill /F /T`, since a plain kill orphans the Python child holding the port) - unless a job is starting/running, in which case close is refused (`ExitRequested` → `prevent_exit` + **minimize**): the window stays in the taskbar, never in the tray. The tray icon (Show/Quit, left-click restores a minimized window) exists only as the force-quit path while jobs run. Single instance, placeholder start page in `app/desktop/public/index.html`. Build: `bunx @tauri-apps/cli build` (NSIS, per-user install); dev: `cargo run` in `src-tauri/`.
+
+- **Dataset location**: the shell resolves it from the config file `%LOCALAPPDATA%\dev.maxkr.anima-studio\config.json` (key `dataset_dir`; relative paths resolve against the config dir) and hands it to the backend as `ANIMA_DATASETS_DIR`; default `%LOCALAPPDATA%\dev.maxkr.anima-studio\datasets`. The backend (`config.py`) honors the variable and falls back to the repo's `datasets/` when it is absent (manual runs).
+
+## App Versioning
+
+The desktop app's version lives in two files that must be bumped together, in one commit, before building:
+
+- `app/desktop/src-tauri/Cargo.toml` - `version` (crate version; `Cargo.lock` follows on the next cargo build)
+- `app/desktop/src-tauri/tauri.conf.json` - `version` (what the NSIS bundle carries: installer filename `Anima Studio_<version>_x64-setup.exe` + the uninstall entry)
+
+Convention: semver - minor for features, patch for fixes. Build: `powershell -ExecutionPolicy Bypass -File app/desktop/build.ps1` (web frontend with bun, sidecars with cargo, then `tauri build`); the installer lands in `app/desktop/src-tauri/target/release/bundle/nsis/`. Upgrades install in place (NSIS `currentUser` installs into `%LOCALAPPDATA%\Anima Studio`); the app data dir `%LOCALAPPDATA%\dev.maxkr.anima-studio` (logs, `config.json`, `datasets/`) is never touched by the installer and survives upgrades.
 
 ## Python Environment
 

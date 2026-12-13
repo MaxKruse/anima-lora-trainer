@@ -567,6 +567,7 @@ else:
 def main() -> None:
     import uvicorn
 
+    print(f"[studio] datasets dir: {DATASETS_DIR}", file=sys.stderr)
     uvicorn.run(app, host=HOST, port=PORT, log_level="info")
 
 

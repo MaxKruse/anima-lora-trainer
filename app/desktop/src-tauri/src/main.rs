@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -78,6 +78,29 @@ fn repo_root() -> PathBuf {
         return cwd;
     }
     PathBuf::from(DEFAULT_REPO)
+}
+
+/// Where the backend's datasets live, resolved by the shell and handed to
+/// the backend as ANIMA_DATASETS_DIR (the backend falls back to the repo's
+/// own datasets/ when the variable is absent). Source: the app's config
+/// file <app data dir>\config.json (Windows: %LOCALAPPDATA%\dev.maxkr.
+/// anima-studio\), key `dataset_dir`; relative paths resolve against the
+/// config dir. Default: <app data dir>\datasets.
+fn resolve_dataset_dir(app_data: &Path) -> PathBuf {
+    let config = app_data.join("config.json");
+    if let Ok(text) = std::fs::read_to_string(&config) {
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
+            if let Some(dir) = value.get("dataset_dir").and_then(serde_json::Value::as_str) {
+                let path = PathBuf::from(dir);
+                return if path.is_absolute() {
+                    path
+                } else {
+                    app_data.join(path)
+                };
+            }
+        }
+    }
+    app_data.join("datasets")
 }
 
 fn backend_base() -> String {
@@ -183,11 +206,23 @@ fn spawn_child(
             root.display()
         ));
     }
-    let (events, child) = app
-        .shell()
-        .command("uv")
+    // The shell owns the dataset location (config file / AppData default);
+    // the backend reads it from the environment and falls back to the
+    // repo's datasets/ when the variable is absent. Local, not roaming:
+    // datasets are large machine-local data (app_data_dir() is %APPDATA%).
+    let datasets = app.path().app_local_data_dir().ok().map(|dir| {
+        let resolved = resolve_dataset_dir(&dir);
+        let _ = std::fs::create_dir_all(&resolved);
+        resolved
+    });
+    let mut command = app.shell().command("uv");
+    command = command
         .current_dir(&root)
-        .args(["run", "-m", "app.backend.main"])
+        .args(["run", "-m", "app.backend.main"]);
+    if let Some(dir) = datasets {
+        command = command.env("ANIMA_DATASETS_DIR", dir);
+    }
+    let (events, child) = command
         .spawn()
         .map_err(|e| format!("failed to start backend: {e}"))?;
     *app.state::<Backend>().child.lock().expect("backend lock") = Some(child);
@@ -473,4 +508,65 @@ fn main() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_dataset_dir;
+    use std::path::PathBuf;
+
+    /// Fresh temp dir standing in for the app data dir; unique per test so
+    /// cargo's parallel test threads never share one.
+    fn temp_app_data(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("anima-studio-cfg-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp app data dir");
+        dir
+    }
+
+    #[test]
+    fn default_is_app_data_datasets() {
+        let app_data = temp_app_data("default");
+        assert_eq!(resolve_dataset_dir(&app_data), app_data.join("datasets"));
+        std::fs::remove_dir_all(&app_data).ok();
+    }
+
+    #[test]
+    fn config_absolute_dir_wins() {
+        let app_data = temp_app_data("abs");
+        let target = std::env::temp_dir().join("anima-studio-cfg-target");
+        let cfg = serde_json::json!({"dataset_dir": target.to_str().expect("utf-8 path")});
+        std::fs::write(app_data.join("config.json"), cfg.to_string()).expect("write config");
+        assert_eq!(resolve_dataset_dir(&app_data), target);
+        std::fs::remove_dir_all(&app_data).ok();
+    }
+
+    #[test]
+    fn config_relative_dir_resolves_against_config_dir() {
+        let app_data = temp_app_data("rel");
+        std::fs::write(
+            app_data.join("config.json"),
+            r#"{"dataset_dir": "my-datasets"}"#,
+        )
+        .expect("write config");
+        assert_eq!(resolve_dataset_dir(&app_data), app_data.join("my-datasets"));
+        std::fs::remove_dir_all(&app_data).ok();
+    }
+
+    #[test]
+    fn malformed_config_falls_back_to_default() {
+        let app_data = temp_app_data("bad");
+        std::fs::write(app_data.join("config.json"), "{not json").expect("write config");
+        assert_eq!(resolve_dataset_dir(&app_data), app_data.join("datasets"));
+        std::fs::remove_dir_all(&app_data).ok();
+    }
+
+    #[test]
+    fn config_without_dataset_dir_falls_back_to_default() {
+        let app_data = temp_app_data("empty");
+        std::fs::write(app_data.join("config.json"), r#"{"other": 1}"#).expect("write config");
+        assert_eq!(resolve_dataset_dir(&app_data), app_data.join("datasets"));
+        std::fs::remove_dir_all(&app_data).ok();
+    }
 }
