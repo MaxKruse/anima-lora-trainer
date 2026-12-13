@@ -964,6 +964,19 @@ def _run_single(
         sys.exit(1)
 
 
+def missing_base_models(root: Path | None = None) -> list[str]:
+    """Absolute paths of the base model files absent under `root` (default:
+    the project root). Empty when all three are in place. A fresh install
+    without them would otherwise die deep inside kohya, so main() fails fast
+    on this list instead."""
+    root = _project_root if root is None else root
+    return [
+        str(root / rel)
+        for rel in MODEL_PATHS.values()
+        if not (root / rel).is_file()
+    ]
+
+
 def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
@@ -988,6 +1001,21 @@ def main() -> None:
         if warnings:
             print(f"\n  ({len(warnings)} warning(s) \u2014 training is still allowed)")
         sys.exit(0)
+
+    # Base models must be in place before any real work: a missing file
+    # here is a setup problem (fresh install), not a training error.
+    missing = missing_base_models()
+    if missing:
+        print("ERROR: Base model files are missing:", file=sys.stderr)
+        for path in missing:
+            print(f"  {path}", file=sys.stderr)
+        print(
+            "  Download them from https://huggingface.co/circlestone-labs/Anima "
+            "(split_files/) into the models/ directories above, then re-run "
+            "(see README 'Model Setup').",
+            file=sys.stderr,
+        )
+        sys.exit(1)
 
     dataset = ensure_dataset(args)
     training_type = args.type
