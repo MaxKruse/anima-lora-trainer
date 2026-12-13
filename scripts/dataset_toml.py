@@ -4,11 +4,79 @@ Supports both single-folder datasets and multi-folder datasets
 (e.g., base character + outfit variations in subdirectories).
 """
 
-import toml
 from pathlib import Path
 from typing import Any
 
 from scripts.constants import IMAGE_EXTENSIONS
+
+# TOML basic-string escapes (spec: \\ \" \b \t \n \f \r; other control
+# characters as \uXXXX). The `toml` library's encoder cannot be used: its
+# %r-based string writer corrupts Windows paths containing a backslash-x
+# sequence (see _render_dataset_toml).
+_TOML_BASIC_ESCAPES = {
+    "\\": "\\\\",
+    '"': '\\"',
+    "\b": "\\b",
+    "\t": "\\t",
+    "\n": "\\n",
+    "\f": "\\f",
+    "\r": "\\r",
+}
+
+
+def _toml_str(value: str) -> str:
+    """Encode a Python string as a TOML basic string with spec-valid escapes."""
+    chars = []
+    for ch in value:
+        escape = _TOML_BASIC_ESCAPES.get(ch)
+        if escape is not None:
+            chars.append(escape)
+        elif ord(ch) < 0x20 or ord(ch) == 0x7F:
+            chars.append(f"\\u{ord(ch):04X}")
+        else:
+            chars.append(ch)
+    return '"' + "".join(chars) + '"'
+
+
+def _toml_value(value: Any) -> str:
+    """Render a bool/int/float/str scalar as a TOML value literal."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        return repr(value)
+    if isinstance(value, str):
+        return _toml_str(value)
+    raise TypeError(f"Unsupported TOML value type: {type(value).__name__}")
+
+
+def _render_dataset_toml(config: dict[str, Any]) -> str:
+    """Serialize the dataset config dict to TOML text.
+
+    Hand-rolled because the ``toml`` library's string encoder corrupts
+    Windows paths containing a backslash followed by 'x' - the default
+    %LOCALAPPDATA%\\xyz.mkruse.anima-studio dataset root does - emitting
+    invalid escapes that kohya's parser rejects with
+    "Reserved escape sequence used".
+    """
+    lines: list[str] = []
+    for dataset in config["datasets"]:
+        lines.append("[[datasets]]")
+        for key, value in dataset.items():
+            if key != "subsets":
+                lines.append(f"{key} = {_toml_value(value)}")
+        lines.append("")
+        for subset in dataset["subsets"]:
+            lines.append("[[datasets.subsets]]")
+            for key, value in subset.items():
+                lines.append(f"{key} = {_toml_value(value)}")
+            lines.append("")
+    lines.append("[general]")
+    for key, value in config["general"].items():
+        lines.append(f"{key} = {_toml_value(value)}")
+    lines.append("")
+    return "\n".join(lines)
 
 
 def _count_images_in_dir(dir_path: Path) -> int:
@@ -80,8 +148,9 @@ def generate_dataset_toml(
 ) -> str:
     """Generate a .toml dataset config for training.
 
-    Uses the toml library for proper serialization so that paths with
-    special characters (quotes, backslashes, spaces) are handled safely.
+    Serialized by a small built-in writer with spec-valid string escaping;
+    the ``toml`` library's encoder corrupts Windows paths containing a
+    backslash-x sequence (see _render_dataset_toml).
 
     Args:
         batch_size: Training batch size.
@@ -151,7 +220,7 @@ def generate_dataset_toml(
 
     output = Path(output_path)
     output.parent.mkdir(parents=True, exist_ok=True)
-    with open(output, "w", encoding="utf-8") as f:
-        toml.dump(config, f)
+    with open(output, "w", encoding="utf-8", newline="\n") as f:
+        f.write(_render_dataset_toml(config))
 
     return str(output)

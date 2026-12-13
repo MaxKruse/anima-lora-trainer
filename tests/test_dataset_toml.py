@@ -42,6 +42,29 @@ class TestGenerateDatasetToml:
         subset = dataset["subsets"][0]
         assert subset["image_dir"] == "/images"
 
+    def test_windows_path_with_backslash_x_round_trips(self, tmp_path):
+        """Regression for the failed Sinder-Anima job.
+
+        The default dataset root %LOCALAPPDATA%\\xyz.mkruse.anima-studio\\datasets
+        contains a literal backslash-x sequence. The toml library's string
+        encoder mangled such paths into invalid escape sequences, so the
+        generated file failed to parse ("Reserved escape sequence used") and
+        training died at step 0. The output must parse and round-trip exactly.
+        """
+        output_path = tmp_path / "dataset.toml"
+        windows_dir = (
+            r"C:\Users\test\AppData\Local\xyz.mkruse.anima-studio"
+            r"\datasets\sinder\out\.work\bucket-rebalance\non_dominant"
+        )
+        generate_dataset_toml(
+            subsets=_subsets(image_dir=windows_dir, num_repeats=45),
+            batch_size=4,
+            output_path=str(output_path),
+        )
+
+        data = toml.load(str(output_path))
+        assert data["datasets"][0]["subsets"][0]["image_dir"] == windows_dir
+
     def test_num_repeats_passed_through(self, tmp_path):
         output_path = tmp_path / "dataset.toml"
         generate_dataset_toml(
