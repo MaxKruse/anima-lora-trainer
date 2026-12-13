@@ -1,9 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::io::Write;
+use std::io::{BufRead, Read, Seek, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command as StdCommand, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use tauri::{
@@ -18,6 +19,9 @@ use tauri_plugin_shell::ShellExt;
 const BACKEND_HOST: &str = "127.0.0.1";
 const BACKEND_PORT: u16 = 10200;
 const BACKEND_URL: &str = "http://127.0.0.1:10200/";
+/// Last-resort runtime root for dev machines that keep the repo at the
+/// historical location. Installed builds never reach it: the installer
+/// bundles the runtime as resources (see tauri.conf.json).
 const DEFAULT_REPO: &str = r"C:\Dev\anima-lora-trainer";
 /// Consecutive failed starts before the app gives up and shows the error page.
 const MAX_FAILED_STARTS: u32 = 3;
@@ -25,6 +29,21 @@ const MAX_FAILED_STARTS: u32 = 3;
 /// MAX_FAILED_STARTS (an occasional crash after real uptime is worth
 /// respawning for, indefinitely).
 const HEALTHY_ENOUGH: Duration = Duration::from_secs(30);
+/// Cap for the one-time environment sync. A wedged network connection is
+/// the only thing this catches; uv's own retries handle the rest.
+const SYNC_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+
+/// How the runtime root (the Python project the backend + training run
+/// from) was located. `Bundled` means the installer shipped the runtime as
+/// resources and the shell owns a venv for it; every other source is a dev
+/// checkout whose `.venv` plain `uv run` maintains.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum RootSource {
+    Env,
+    Cwd,
+    Bundled,
+    Default,
+}
 
 /// Set only by the tray "Quit" item: the ExitRequested handler must not
 /// prevent this one.
@@ -33,6 +52,10 @@ static FORCE_QUIT: AtomicBool = AtomicBool::new(false);
 /// Set when teardown_child() removes a child we spawned, so the supervisor
 /// can tell an intentional shutdown from a crash.
 static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+
+/// The environment-sync child (bundled installs only), recorded so an app
+/// quit mid-setup cannot orphan it: RunEvent::Exit taskkills it.
+static SYNC_CHILD: Mutex<Option<u32>> = Mutex::new(None);
 
 /// Bumped whenever a fresh backend generation replaces the previous one
 /// (retry). A supervisor whose generation went stale stops respawning, so
@@ -67,17 +90,87 @@ fn has_active_jobs() -> bool {
     })
 }
 
-/// Where the Python repo lives: ANIMA_ROOT wins, then a repo found in the
-/// current dir, then the machine default.
-fn repo_root() -> PathBuf {
-    if let Ok(root) = std::env::var("ANIMA_ROOT") {
-        return PathBuf::from(root);
+/// A usable runtime root: the training entry point plus the uv project
+/// files the environment bootstrap syncs from.
+fn is_runtime_root(path: &Path) -> bool {
+    path.join("scripts/train.py").is_file()
+        && path.join("pyproject.toml").is_file()
+        && path.join("uv.lock").is_file()
+}
+
+/// Resolution order: ANIMA_ROOT (dev override, taken as-is), the current
+/// dir, the bundled resources, the machine default. Pure core so every
+/// branch is testable without an AppHandle.
+fn pick_root(
+    env_root: Option<String>,
+    cwd: &Path,
+    candidates: &[PathBuf],
+    default: &Path,
+) -> Option<(PathBuf, RootSource)> {
+    if let Some(root) = env_root {
+        return Some((PathBuf::from(root), RootSource::Env));
     }
-    let cwd = std::env::current_dir().unwrap_or_default();
-    if cwd.join("scripts/train.py").is_file() {
-        return cwd;
+    if is_runtime_root(cwd) {
+        return Some((cwd.to_path_buf(), RootSource::Cwd));
     }
-    PathBuf::from(DEFAULT_REPO)
+    for cand in candidates {
+        if is_runtime_root(cand) {
+            return Some((cand.clone(), RootSource::Bundled));
+        }
+    }
+    if is_runtime_root(default) {
+        return Some((default.to_path_buf(), RootSource::Default));
+    }
+    None
+}
+
+/// Where Tauri may have put the bundled resources (the layout varies
+/// between platform and installer), plus the exe's own directory.
+fn resource_candidates(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    if let Ok(dir) = app.path().resource_dir() {
+        out.push(dir.join("resources"));
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(exe_dir) = exe.parent() {
+                out.push(exe_dir.join("resources"));
+                out.push(exe_dir.to_path_buf());
+            }
+        }
+        out.push(dir);
+    }
+    out
+}
+
+fn runtime_root(app: &tauri::AppHandle) -> Option<(PathBuf, RootSource)> {
+    pick_root(
+        std::env::var("ANIMA_ROOT").ok(),
+        &std::env::current_dir().unwrap_or_default(),
+        &resource_candidates(app),
+        Path::new(DEFAULT_REPO),
+    )
+}
+
+/// The uv executable: PATH first, then the standard install locations - a
+/// uv installed moments ago is not on this process's PATH yet, but the
+/// error page's Retry should still find it without an app restart.
+fn find_uv() -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path).collect();
+    if let Some(found) = find_uv_in(&dirs) {
+        return Some(found);
+    }
+    std::env::var("USERPROFILE")
+        .ok()
+        .map(PathBuf::from)
+        .and_then(|home| {
+            find_uv_in(&[home.join(".local").join("bin"), home.join(".cargo").join("bin")])
+        })
+}
+
+fn find_uv_in(dirs: &[PathBuf]) -> Option<PathBuf> {
+    dirs.iter()
+        .map(|dir| dir.join("uv.exe"))
+        .find(|cand| cand.is_file())
 }
 
 /// Where the backend's datasets live, resolved by the shell and handed to
@@ -194,16 +287,224 @@ fn teardown_child(app: &tauri::AppHandle, mark: bool) {
         .spawn();
 }
 
+/// Kills an in-flight environment sync (app quit or a retry that superseded
+/// it), so neither is orphaned holding the venv.
+fn kill_sync_child() {
+    if let Some(pid) = SYNC_CHILD.lock().expect("sync lock").take() {
+        let _ = StdCommand::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .status();
+    }
+}
+
+fn env_setup_log_path(app: &tauri::AppHandle) -> Option<PathBuf> {
+    app.path()
+        .app_log_dir()
+        .ok()
+        .map(|dir| dir.join("env-setup.log"))
+}
+
+/// Last ~2 KiB of a file, for error pages (the full log stays on disk).
+fn log_tail(path: &Path) -> String {
+    const MAX: u64 = 2048;
+    let Ok(meta) = std::fs::metadata(path) else {
+        return String::new();
+    };
+    let skip = meta.len().saturating_sub(MAX);
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return String::new();
+    };
+    if file.seek(std::io::SeekFrom::Start(skip)).is_err() {
+        return String::new();
+    }
+    let mut buf = Vec::new();
+    if file.read_to_end(&mut buf).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&buf).into_owned()
+}
+
+/// The resolved runtime the backend runs from: root dir, uv executable,
+/// whether the root is the installer's bundled copy (then the shell owns
+/// the venv and syncs it before every start), and where that venv lives.
+struct RuntimePlan {
+    root: PathBuf,
+    uv: PathBuf,
+    bundled: bool,
+    venv: Option<PathBuf>,
+}
+
+/// Drains one of uv's output pipes into the log and keeps its newest line
+/// for the setup page's status.
+fn spawn_tee_reader<R>(
+    pipe: R,
+    log: Arc<Mutex<std::fs::File>>,
+    last_line: Arc<Mutex<String>>,
+) -> std::thread::JoinHandle<()>
+where
+    R: Read + Send + 'static,
+{
+    std::thread::spawn(move || {
+        // Line-based reads keep multi-byte characters intact across pipe
+        // buffer boundaries (a fixed-size read can split one mid-char).
+        let mut reader = std::io::BufReader::new(pipe);
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match reader.read_line(&mut line) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    if let Ok(mut file) = log.lock() {
+                        let _ = file.write_all(line.as_bytes());
+                    }
+                    if !line.trim().is_empty() {
+                        if let Ok(mut last) = last_line.lock() {
+                            *last = line.trim_end().to_string();
+                        }
+                    }
+                }
+            }
+        }
+    })
+}
+
+/// One-time environment bootstrap for the bundled runtime: sync the
+/// bundled pyproject/uv.lock into a venv under the app's data dir with
+/// `uv sync --frozen`. uv's output is tee'd to env-setup.log and streamed
+/// onto the setup page (the first run downloads the PyTorch/CUDA stack,
+/// several GB, and the user must see that something is happening).
+async fn sync_environment(
+    app: &tauri::AppHandle,
+    plan: &RuntimePlan,
+    generation: u32,
+) -> Result<(), String> {
+    let venv = plan.venv.clone().expect("bundled plan carries a venv");
+    let log_path = env_setup_log_path(app).ok_or("no app log dir for env-setup.log")?;
+    if let Some(dir) = log_path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+
+    let mut command = StdCommand::new(&plan.uv);
+    command
+        .current_dir(&plan.root)
+        .arg("sync")
+        .arg("--project")
+        .arg(&plan.root)
+        .arg("--frozen")
+        .env("UV_PROJECT_ENVIRONMENT", &venv)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("failed to run uv sync: {e}"))?;
+    *SYNC_CHILD.lock().expect("sync lock") = Some(child.id());
+
+    // Tee both pipes into the log and keep the newest line for the page.
+    let log = Arc::new(Mutex::new(
+        std::fs::File::create(&log_path)
+            .map_err(|e| format!("cannot write {}: {e}", log_path.display()))?,
+    ));
+    if let Ok(mut file) = log.lock() {
+        let _ = writeln!(
+            file,
+            "uv sync --project {} --frozen -> {}",
+            plan.root.display(),
+            venv.display()
+        );
+    }
+    let last_line = Arc::new(Mutex::new(String::new()));
+    let mut readers = Vec::new();
+    if let Some(pipe) = child.stdout.take() {
+        readers.push(spawn_tee_reader(pipe, Arc::clone(&log), Arc::clone(&last_line)));
+    }
+    if let Some(pipe) = child.stderr.take() {
+        readers.push(spawn_tee_reader(pipe, Arc::clone(&log), Arc::clone(&last_line)));
+    }
+
+    let started = Instant::now();
+    let mut tick = 0u32;
+    let status = loop {
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        if FORCE_QUIT.load(Ordering::SeqCst)
+            || SHUTTING_DOWN.load(Ordering::SeqCst)
+            || GENERATION.load(Ordering::SeqCst) != generation
+        {
+            kill_sync_child();
+            for reader in readers {
+                let _ = reader.join();
+            }
+            return Err("setup interrupted".into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => {
+                if started.elapsed() >= SYNC_TIMEOUT {
+                    kill_sync_child();
+                    for reader in readers {
+                        let _ = reader.join();
+                    }
+                    return Err(format!(
+                        "uv sync did not finish within {} minutes - check your network \
+                         connection and retry (log: {})",
+                        SYNC_TIMEOUT.as_secs() / 60,
+                        log_path.display()
+                    ));
+                }
+                tick += 1;
+                if tick % 4 == 0 {
+                    // ~2s cadence: elapsed time + the newest uv output line.
+                    let last = last_line
+                        .lock()
+                        .map(|l| l.clone())
+                        .unwrap_or_default();
+                    let elapsed = started.elapsed().as_secs();
+                    eval_setup_status(
+                        app,
+                        &format!(
+                            "uv sync running ({}m{:02}s) - {}\nLog: {}",
+                            elapsed / 60,
+                            elapsed % 60,
+                            last,
+                            log_path.display()
+                        ),
+                    );
+                }
+            }
+            Err(e) => {
+                for reader in readers {
+                    let _ = reader.join();
+                }
+                return Err(format!("failed to watch uv sync: {e}"));
+            }
+        }
+    };
+    for reader in readers {
+        let _ = reader.join();
+    }
+    *SYNC_CHILD.lock().expect("sync lock") = None;
+
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "uv sync failed ({status}). Last output:\n{}\nFull log: {}",
+            log_tail(&log_path),
+            log_path.display()
+        ))
+    }
+}
+
 /// Starts the backend child and returns its event stream. The caller owns
 /// the stream: it closes (recv() -> None) exactly when the child exits.
 fn spawn_child(
     app: &tauri::AppHandle,
+    plan: &RuntimePlan,
 ) -> Result<tauri::async_runtime::Receiver<CommandEvent>, String> {
-    let root = repo_root();
-    if !root.join("scripts/train.py").is_file() {
+    if !plan.root.join("scripts/train.py").is_file() {
         return Err(format!(
-            "no scripts/train.py under {} - set ANIMA_ROOT to the anima-lora-trainer repo",
-            root.display()
+            "no scripts/train.py under {} - the runtime root is missing its training entry point",
+            plan.root.display()
         ));
     }
     // The shell owns the dataset location (config file / AppData default);
@@ -215,10 +516,19 @@ fn spawn_child(
         let _ = std::fs::create_dir_all(&resolved);
         resolved
     });
-    let mut command = app.shell().command("uv");
-    command = command
-        .current_dir(&root)
-        .args(["run", "-m", "app.backend.main"]);
+    let mut command = app.shell().command(plan.uv.clone());
+    command = command.current_dir(&plan.root);
+    if plan.bundled {
+        // Bundled runtime: the frozen lock is never rewritten (the install
+        // copy stays pristine) and the venv lives under the app's data dir.
+        let venv = plan.venv.as_ref().expect("bundled plan carries a venv");
+        command = command
+            .args(["run", "--frozen", "-m", "app.backend.main"])
+            .env("UV_PROJECT_ENVIRONMENT", venv.as_os_str());
+    } else {
+        // Dev checkout: plain `uv run` maintains the repo's own .venv.
+        command = command.args(["run", "-m", "app.backend.main"]);
+    }
     if let Some(dir) = datasets {
         command = command.env("ANIMA_DATASETS_DIR", dir);
     }
@@ -232,6 +542,17 @@ fn spawn_child(
 fn navigate_to_app(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.eval(&format!("window.location.href = '{BACKEND_URL}'"));
+    }
+}
+
+/// Replaces the webview content with the given HTML.
+fn eval_html(app: &tauri::AppHandle, html: &str) {
+    let script = format!(
+        "document.open();document.write({});document.close();",
+        serde_json::to_string(html).unwrap_or_default()
+    );
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.eval(&script);
     }
 }
 
@@ -256,15 +577,79 @@ p{{margin:0;color:#8b949e;font-size:12px}}
 <h1>Anima Studio backend failed to start</h1>
 <pre>{escaped}</pre>
 <button onclick="if(window.__TAURI__){{window.__TAURI__.core.invoke('retry_backend').catch(function(e){{alert(e)}})}}">Retry</button>
-<p>Requires uv on PATH and ANIMA_ROOT pointing at the anima-lora-trainer repo. You can also quit from the tray icon and restart the app.</p>
+<p>Check the logs under %LOCALAPPDATA%\xyz.mkruse.anima-studio\logs (backend-*.log, env-setup.log), then Retry. You can also quit from the tray icon and restart the app.</p>
 </div></body></html>"#
     );
+    eval_html(app, &html);
+}
+
+/// uv is a hard requirement - it owns the whole Python environment. A
+/// dedicated page with install instructions instead of a generic backend
+/// error: the fix is always "install uv", so say exactly that.
+fn show_uv_missing_page(app: &tauri::AppHandle) {
+    let html = r#"<!doctype html>
+<html><head><meta charset="utf-8"><title>Anima Studio</title>
+<style>
+html,body{height:100%;margin:0;background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif}
+body{display:flex;align-items:center;justify-content:center}
+.box{max-width:640px;padding:24px;text-align:center;display:flex;flex-direction:column;gap:14px}
+h1{margin:0;font-size:16px;color:#d29922}
+p{margin:0;color:#8b949e;font-size:13px;line-height:1.6}
+pre{margin:0;white-space:pre-wrap;text-align:left;background:#161b22;border:1px solid #30363d;border-radius:6px;padding:10px 12px;font-size:12px;color:#c9d1d9}
+button{cursor:pointer;background:#238636;color:#fff;border:0;border-radius:6px;padding:8px 20px;font-size:14px;align-self:center}
+</style></head><body><div class="box">
+<h1>uv is required</h1>
+<p>Anima Studio uses <strong>uv</strong> (Astral's Python package manager) to set up and manage its Python environment, but it was not found on this system.</p>
+<p>Install uv with either command below, then press Retry - or restart Anima Studio if the installer only updated your PATH:</p>
+<pre>winget install --id=astral-sh.uv -e
+
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"</pre>
+<button onclick="if(window.__TAURI__){window.__TAURI__.core.invoke('retry_backend').catch(function(e){alert(e)})}">Retry</button>
+<p>More options: https://docs.astral.sh/uv/getting-started/installation/</p>
+</div></body></html>"#;
+    eval_html(app, html);
+}
+
+/// First-launch environment bootstrap page. The venv sync downloads the
+/// PyTorch/CUDA stack (several GB, once), so the status line tracks uv's
+/// output live - a frozen-looking page for minutes reads as a hang.
+fn show_setup_page(app: &tauri::AppHandle, _log_path: &Path) {
+    let html = r#"<!doctype html>
+<html><head><meta charset="utf-8"><title>Anima Studio</title>
+<style>
+html,body{height:100%;margin:0;background:#0d1117;color:#c9d1d9;font-family:system-ui,sans-serif}
+body{display:flex;align-items:center;justify-content:center}
+.box{max-width:640px;padding:24px;text-align:center;display:flex;flex-direction:column;gap:14px;align-items:center}
+h1{margin:0;font-size:16px}
+.spin{width:28px;height:28px;border:3px solid #21262d;border-top-color:#58a6ff;border-radius:50%;animation:r 0.9s linear infinite}
+@keyframes r{to{transform:rotate(1turn)}}
+pre{margin:0;white-space:pre-wrap;text-align:left;width:100%;box-sizing:border-box;background:#161b22;border:1px solid #30363d;border-radius:6px;padding:10px 12px;font-size:12px;color:#8b949e;min-height:3.5em}
+p{margin:0;color:#8b949e;font-size:12px;line-height:1.6}
+</style></head><body><div class="box">
+<h1>Setting up the Python environment</h1>
+<div class="spin"></div>
+<pre id="setup-status">Starting uv sync…</pre>
+<p>First launch only: uv installs the PyTorch/CUDA stack into a private environment
+(about 3-4&nbsp;GB download, several GB on disk). Later launches start in seconds.</p>
+</div>
+<script>
+window.__setSetupStatus = function (text) {
+  var el = document.getElementById('setup-status');
+  if (el) { el.textContent = text; }
+};
+</script>
+</body></html>"#;
+    eval_html(app, html);
+}
+
+/// Pushes a status line onto the setup page (no-op once the app has
+/// navigated away from it).
+fn eval_setup_status(app: &tauri::AppHandle, status: &str) {
     if let Some(win) = app.get_webview_window("main") {
-        let script = format!(
-            "document.open();document.write({});document.close();",
-            serde_json::to_string(&html).unwrap_or_default()
-        );
-        let _ = win.eval(&script);
+        let _ = win.eval(&format!(
+            "window.__setSetupStatus && window.__setSetupStatus({});",
+            serde_json::to_string(status).unwrap_or_default()
+        ));
     }
 }
 
@@ -304,6 +689,7 @@ async fn supervise(
     app: tauri::AppHandle,
     generation: u32,
     mut events: tauri::async_runtime::Receiver<CommandEvent>,
+    plan: RuntimePlan,
 ) {
     loop {
         if FORCE_QUIT.load(Ordering::SeqCst) || SHUTTING_DOWN.load(Ordering::SeqCst) {
@@ -368,7 +754,7 @@ async fn supervise(
         {
             return;
         }
-        match spawn_child(&app) {
+        match spawn_child(&app, &plan) {
             Ok(rx) => events = rx,
             Err(e) => {
                 log_line(&mut log, &format!("spawn failed: {e}"));
@@ -379,20 +765,97 @@ async fn supervise(
     }
 }
 
-/// Tray/menu retry entry point: replaces whatever child is around with a
-/// fresh generation and supervises it again.
-#[tauri::command]
-fn retry_backend(app: tauri::AppHandle) {
+/// The whole startup path: adopt a backend that is already listening, or
+/// resolve the runtime root, make sure uv is there, bootstrap the venv
+/// (bundled installs only), then hand the child to the supervisor.
+async fn start_flow(app: tauri::AppHandle, generation: u32) {
+    // A backend already listening (started manually, or left over by an
+    // instance that was force-killed): adopt it instead of fighting for
+    // the port. Quit then leaves that process alone.
+    if probe_backend().await {
+        navigate_to_app(&app);
+        return;
+    }
+    let Some((root, source)) = runtime_root(&app) else {
+        show_backend_error(
+            &app,
+            "no usable runtime found: ANIMA_ROOT is not set, the current directory is not the \
+             anima-lora-trainer repo, and the runtime bundled with the installer is missing. \
+             Reinstall Anima Studio.",
+        );
+        return;
+    };
+    let bundled = source == RootSource::Bundled;
+    let Some(uv) = find_uv() else {
+        show_uv_missing_page(&app);
+        return;
+    };
+    let mut venv = None;
+    if bundled {
+        // The venv lives in the app's data dir: upgrades replace the
+        // install dir, never user data - and `uv sync` keeps it current.
+        let Some(data) = app.path().app_local_data_dir().ok() else {
+            show_backend_error(
+                &app,
+                "no app data directory - cannot create the Python environment",
+            );
+            return;
+        };
+        let dir = data.join("venv");
+        let _ = std::fs::create_dir_all(&dir);
+        venv = Some(dir);
+    }
+    let plan = RuntimePlan {
+        root,
+        uv,
+        bundled,
+        venv: venv.clone(),
+    };
+    if bundled {
+        if let Some(log_path) = env_setup_log_path(&app) {
+            show_setup_page(&app, &log_path);
+        }
+        if let Err(e) = sync_environment(&app, &plan, generation).await {
+            // A quit or a superseding retry ends the sync on purpose; only
+            // real failures reach the user as an error page.
+            if !FORCE_QUIT.load(Ordering::SeqCst)
+                && !SHUTTING_DOWN.load(Ordering::SeqCst)
+                && GENERATION.load(Ordering::SeqCst) == generation
+            {
+                show_backend_error(&app, &e);
+            }
+            return;
+        }
+    }
+    if FORCE_QUIT.load(Ordering::SeqCst)
+        || SHUTTING_DOWN.load(Ordering::SeqCst)
+        || GENERATION.load(Ordering::SeqCst) != generation
+    {
+        return;
+    }
+    match spawn_child(&app, &plan) {
+        Ok(events) => supervise(app, generation, events, plan).await,
+        Err(e) => show_backend_error(&app, &e),
+    }
+}
+
+/// Starts a full startup generation: bump the counter (retiring any older
+/// supervisor), clear the previous child and sync, then run the flow.
+fn start(app: tauri::AppHandle) {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     SHUTTING_DOWN.store(false, Ordering::SeqCst);
     app.state::<Backend>().failed_starts.store(0, Ordering::SeqCst);
     teardown_child(&app, false);
-    match spawn_child(&app) {
-        Ok(events) => {
-            tauri::async_runtime::spawn(supervise(app, generation, events));
-        }
-        Err(e) => show_backend_error(&app, &e),
-    }
+    kill_sync_child();
+    tauri::async_runtime::spawn(async move {
+        start_flow(app, generation).await;
+    });
+}
+
+/// Tray/menu retry entry point: a fresh full startup generation.
+#[tauri::command]
+fn retry_backend(app: tauri::AppHandle) {
+    start(app);
 }
 
 fn main() {
@@ -473,21 +936,7 @@ fn main() {
                 })
                 .build(app)?;
 
-            tauri::async_runtime::spawn(async move {
-                // A backend already listening (started manually, or left
-                // over by an instance that was force-killed): adopt it
-                // instead of fighting for the port. Quit then leaves that
-                // process alone.
-                if probe_backend().await {
-                    navigate_to_app(&handle);
-                    return;
-                }
-                let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-                match spawn_child(&handle) {
-                    Ok(events) => supervise(handle, generation, events).await,
-                    Err(e) => show_backend_error(&handle, &e),
-                }
-            });
+            start(handle);
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -505,6 +954,7 @@ fn main() {
             }
             tauri::RunEvent::Exit => {
                 teardown_child(app, true);
+                kill_sync_child();
             }
             _ => {}
         });
@@ -512,8 +962,8 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_dataset_dir;
-    use std::path::PathBuf;
+    use super::{find_uv_in, pick_root, resolve_dataset_dir, RootSource};
+    use std::path::{Path, PathBuf};
 
     /// Fresh temp dir standing in for the app data dir; unique per test so
     /// cargo's parallel test threads never share one.
@@ -565,8 +1015,71 @@ mod tests {
     #[test]
     fn config_without_dataset_dir_falls_back_to_default() {
         let app_data = temp_app_data("empty");
-        std::fs::write(app_data.join("config.json"), r#"{"other": 1}"#).expect("write config");
+        std::fs::write(app_data.join("config.json"), r#"{"other": 1}"#)
+            .expect("write config");
         assert_eq!(resolve_dataset_dir(&app_data), app_data.join("datasets"));
         std::fs::remove_dir_all(&app_data).ok();
+    }
+
+    /// Builds a directory that passes is_runtime_root().
+    fn fake_runtime_root(name: &str) -> PathBuf {
+        let dir = temp_app_data(name);
+        std::fs::create_dir_all(dir.join("scripts")).expect("scripts dir");
+        std::fs::write(dir.join("scripts/train.py"), "").expect("train.py");
+        std::fs::write(dir.join("pyproject.toml"), "").expect("pyproject");
+        std::fs::write(dir.join("uv.lock"), "").expect("uv.lock");
+        dir
+    }
+
+    #[test]
+    fn pick_root_prefers_env_override() {
+        let (root, source) = pick_root(
+            Some(r"C:\elsewhere".to_string()),
+            Path::new(r"C:\repo"),
+            &[],
+            Path::new(r"C:\default"),
+        )
+        .expect("env root");
+        assert_eq!(source, RootSource::Env);
+        assert_eq!(root, PathBuf::from(r"C:\elsewhere"));
+    }
+
+    #[test]
+    fn pick_root_falls_through_cwd_candidates_default() {
+        let cwd = fake_runtime_root("root-cwd");
+        let bundled = fake_runtime_root("root-bundled");
+        let empty = temp_app_data("root-empty");
+
+        let (root, source) =
+            pick_root(None, &cwd, &[bundled.clone()], Path::new(r"C:\nope")).expect("cwd root");
+        assert_eq!(source, RootSource::Cwd);
+        assert_eq!(root, cwd);
+
+        // A cwd that is not a runtime root falls through to the candidates.
+        let (root, source) =
+            pick_root(None, &empty, &[bundled.clone()], Path::new(r"C:\nope")).expect("bundled");
+        assert_eq!(source, RootSource::Bundled);
+        assert_eq!(root, bundled);
+
+        // The machine default is the last resort.
+        let (root, source) = pick_root(None, &empty, &[], &cwd).expect("default root");
+        assert_eq!(source, RootSource::Default);
+        assert_eq!(root, cwd);
+
+        // Nothing usable anywhere.
+        assert!(pick_root(None, &empty, &[], Path::new(r"C:\nope")).is_none());
+
+        for dir in [&cwd, &bundled, &empty] {
+            std::fs::remove_dir_all(dir).ok();
+        }
+    }
+
+    #[test]
+    fn find_uv_in_only_matches_uv_exe() {
+        let dir = temp_app_data("uv-bin");
+        assert_eq!(find_uv_in(&[dir.clone()]), None);
+        std::fs::write(dir.join("uv.exe"), "").expect("fake uv");
+        assert_eq!(find_uv_in(&[dir.clone()]), Some(dir.join("uv.exe")));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Anima Studio",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "identifier": "xyz.mkruse.anima-studio",
   "build": {
     "beforeDevCommand": "",
@@ -26,6 +26,15 @@
     "publisher": "mkruse.xyz",
     "targets": ["nsis"],
     "icon": ["icons/icon.ico", "icons/icon.png"],
+    "resources": {
+      "../../../scripts": "scripts",
+      "../../../sd-scripts": "sd-scripts",
+      "../../../app/backend": "app/backend",
+      "../../../app/web/dist": "app/web/dist",
+      "../../../app/bin": "app/bin",
+      "../../../pyproject.toml": "pyproject.toml",
+      "../../../uv.lock": "uv.lock"
+    },
     "windows": {
       "nsis": {
         "installMode": "currentUser",
