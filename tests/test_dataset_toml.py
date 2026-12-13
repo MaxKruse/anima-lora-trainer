@@ -43,10 +43,11 @@ class TestGenerateDatasetToml:
         assert subset["image_dir"] == "/images"
 
     def test_windows_path_with_backslash_x_round_trips(self, tmp_path):
-        """Regression for the failed Sinder-Anima job.
+        r"""Regression for the failed Sinder-Anima job.
 
-        The default dataset root %LOCALAPPDATA%\\xyz.mkruse.anima-studio\\datasets
-        contains a literal backslash-x sequence. The toml library's string
+        A dataset root containing a literal backslash-x sequence (the
+        default root under %LOCALAPPDATA% had one at the time; any path
+        with e.g. a C:\xfactor component does). The toml library's string
         encoder mangled such paths into invalid escape sequences, so the
         generated file failed to parse ("Reserved escape sequence used") and
         training died at step 0. The output must parse and round-trip exactly.

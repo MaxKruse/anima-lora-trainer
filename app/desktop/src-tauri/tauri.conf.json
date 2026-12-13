@@ -10,16 +10,7 @@
   },
   "app": {
     "withGlobalTauri": true,
-    "windows": [
-      {
-        "label": "main",
-        "title": "Anima Studio",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 900,
-        "minHeight": 560
-      }
-    ]
+    "windows": []
   },
   "bundle": {
     "active": true,

@@ -173,6 +173,30 @@ fn find_uv_in(dirs: &[PathBuf]) -> Option<PathBuf> {
         .find(|cand| cand.is_file())
 }
 
+/// The app's single data root: `%LOCALAPPDATA%\Anima Studio` - the same
+/// folder the NSIS installer puts the app itself in (its productName), so
+/// install and user data live in one place. Tauri's identifier-based data
+/// dir is deliberately unused: it scattered config/logs/datasets/venv
+/// under %LOCALAPPDATA%\<identifier> instead. Pure core (LOCALAPPDATA
+/// injected) so every branch is testable without the OS.
+fn app_data_dir(local_appdata: Option<String>) -> Option<PathBuf> {
+    let base = local_appdata?;
+    let mut dir = PathBuf::from(base);
+    dir.push("Anima Studio");
+    Some(dir)
+}
+
+/// The app's data root from the process environment; None when LOCALAPPDATA
+/// cannot be resolved (callers surface an error page instead of guessing).
+fn app_data() -> Option<PathBuf> {
+    app_data_dir(std::env::var("LOCALAPPDATA").ok())
+}
+
+/// `<app data>\logs`: one backend log per start (last 10 kept) + env-setup.log.
+fn app_log_dir() -> Option<PathBuf> {
+    app_data().map(|dir| dir.join("logs"))
+}
+
 /// Where the backend's datasets live, resolved by the shell and handed to
 /// the backend as ANIMA_DATASETS_DIR (the backend falls back to the repo's
 /// own datasets/ when the variable is absent). Source: the app's config
@@ -200,14 +224,14 @@ fn backend_base() -> String {
     format!("http://{BACKEND_HOST}:{BACKEND_PORT}")
 }
 
-/// One log file per backend start, under the app's log dir (Windows:
-/// %LOCALAPPDATA%\<identifier>\logs). The supervisor must drain
+/// One log file per backend start, under the app's log dir
+/// (%LOCALAPPDATA%\Anima Studio\logs). The supervisor must drain
 /// the child's stdout/stderr anyway (an undrained pipe blocks the backend
 /// once the OS buffer fills); the bytes are tee'd here so a crash leaves
 /// evidence - without this the backend output is discarded and any
 /// post-training death is undiagnosable.
-fn open_backend_log(app: &tauri::AppHandle, generation: u32) -> Option<std::fs::File> {
-    let dir = app.path().app_log_dir().ok()?;
+fn open_backend_log(generation: u32) -> Option<std::fs::File> {
+    let dir = app_log_dir()?;
     std::fs::create_dir_all(&dir).ok()?;
     // Keep the last 10 backend logs; older ones are dead weight. Names sort
     // chronologically: fixed-width epoch stamp first, generation second.
@@ -297,11 +321,8 @@ fn kill_sync_child() {
     }
 }
 
-fn env_setup_log_path(app: &tauri::AppHandle) -> Option<PathBuf> {
-    app.path()
-        .app_log_dir()
-        .ok()
-        .map(|dir| dir.join("env-setup.log"))
+fn env_setup_log_path() -> Option<PathBuf> {
+    app_log_dir().map(|dir| dir.join("env-setup.log"))
 }
 
 /// Last ~2 KiB of a file, for error pages (the full log stays on disk).
@@ -379,7 +400,7 @@ async fn sync_environment(
     generation: u32,
 ) -> Result<(), String> {
     let venv = plan.venv.clone().expect("bundled plan carries a venv");
-    let log_path = env_setup_log_path(app).ok_or("no app log dir for env-setup.log")?;
+    let log_path = env_setup_log_path().ok_or("no app log dir for env-setup.log")?;
     if let Some(dir) = log_path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
@@ -507,11 +528,10 @@ fn spawn_child(
             plan.root.display()
         ));
     }
-    // The shell owns the dataset location (config file / AppData default);
+    // The shell owns the dataset location (config file / app data default);
     // the backend reads it from the environment and falls back to the
-    // repo's datasets/ when the variable is absent. Local, not roaming:
-    // datasets are large machine-local data (app_data_dir() is %APPDATA%).
-    let datasets = app.path().app_local_data_dir().ok().map(|dir| {
+    // repo's datasets/ when the variable is absent.
+    let datasets = app_data().map(|dir| {
         let resolved = resolve_dataset_dir(&dir);
         let _ = std::fs::create_dir_all(&resolved);
         resolved
@@ -577,7 +597,7 @@ p{{margin:0;color:#8b949e;font-size:12px}}
 <h1>Anima Studio backend failed to start</h1>
 <pre>{escaped}</pre>
 <button onclick="if(window.__TAURI__){{window.__TAURI__.core.invoke('retry_backend').catch(function(e){{alert(e)}})}}">Retry</button>
-<p>Check the logs under %LOCALAPPDATA%\xyz.mkruse.anima-studio\logs (backend-*.log, env-setup.log), then Retry. You can also quit from the tray icon and restart the app.</p>
+<p>Check the logs under %LOCALAPPDATA%\Anima Studio\logs (backend-*.log, env-setup.log), then Retry. You can also quit from the tray icon and restart the app.</p>
 </div></body></html>"#
     );
     eval_html(app, &html);
@@ -698,7 +718,7 @@ async fn supervise(
         if GENERATION.load(Ordering::SeqCst) != generation {
             return;
         }
-        let mut log = open_backend_log(&app, generation);
+        let mut log = open_backend_log(generation);
         log_line(&mut log, &format!("backend start (generation {generation})"));
         let healthy_at = if wait_healthy(&mut events, &mut log).await {
             Some(Instant::now())
@@ -792,9 +812,10 @@ async fn start_flow(app: tauri::AppHandle, generation: u32) {
     };
     let mut venv = None;
     if bundled {
-        // The venv lives in the app's data dir: upgrades replace the
-        // install dir, never user data - and `uv sync` keeps it current.
-        let Some(data) = app.path().app_local_data_dir().ok() else {
+        // The venv lives in the app's data dir (== the install dir): the
+        // NSIS upgrade overwrites the installed files but leaves the data
+        // subdirs (venv, datasets, logs) alone, and `uv sync` keeps it current.
+        let Some(data) = app_data() else {
             show_backend_error(
                 &app,
                 "no app data directory - cannot create the Python environment",
@@ -812,7 +833,7 @@ async fn start_flow(app: tauri::AppHandle, generation: u32) {
         venv: venv.clone(),
     };
     if bundled {
-        if let Some(log_path) = env_setup_log_path(&app) {
+        if let Some(log_path) = env_setup_log_path() {
             show_setup_page(&app, &log_path);
         }
         if let Err(e) = sync_environment(&app, &plan, generation).await {
@@ -891,6 +912,27 @@ fn main() {
         .setup(|app| {
             let handle = app.handle().clone();
 
+            // The window is built here rather than declared in
+            // tauri.conf.json for one reason: its webview's data_directory
+            // (the WebView2 EBWebView cache) must live under the unified
+            // app data root. Tauri forces it under the identifier's app
+            // data dir unless already set, and the config only accepts
+            // paths relative to %LOCALAPPDATA%\<window label> - neither
+            // can reach %LOCALAPPDATA%\Anima Studio.
+            let mut window = tauri::webview::WebviewWindowBuilder::new(
+                app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title("Anima Studio")
+            .inner_size(1280.0, 800.0)
+            .min_inner_size(900.0, 560.0)
+            .visible(true);
+            if let Some(dir) = app_data() {
+                window = window.data_directory(dir.join("EBWebView"));
+            }
+            let _window = window.build()?;
+
             let show = MenuItem::with_id(app, "show", "Show", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
             let menu = Menu::with_items(app, &[&show, &quit])?;
@@ -962,7 +1004,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_uv_in, pick_root, resolve_dataset_dir, RootSource};
+    use super::{app_data_dir, find_uv_in, pick_root, resolve_dataset_dir, RootSource};
     use std::path::{Path, PathBuf};
 
     /// Fresh temp dir standing in for the app data dir; unique per test so
@@ -973,6 +1015,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp app data dir");
         dir
+    }
+
+    #[test]
+    fn app_data_dir_is_anima_studio_under_local_appdata() {
+        let dir = app_data_dir(Some(r"C:\Users\test\AppData\Local".to_string()));
+        assert_eq!(
+            dir,
+            Some(PathBuf::from(r"C:\Users\test\AppData\Local\Anima Studio"))
+        );
+    }
+
+    #[test]
+    fn app_data_dir_requires_local_appdata() {
+        assert_eq!(app_data_dir(None), None);
     }
 
     #[test]

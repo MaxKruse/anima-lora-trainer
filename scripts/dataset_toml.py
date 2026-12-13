@@ -52,13 +52,12 @@ def _toml_value(value: Any) -> str:
 
 
 def _render_dataset_toml(config: dict[str, Any]) -> str:
-    """Serialize the dataset config dict to TOML text.
+    r"""Serialize the dataset config dict to TOML text.
 
     Hand-rolled because the ``toml`` library's string encoder corrupts
-    Windows paths containing a backslash followed by 'x' - the default
-    %LOCALAPPDATA%\\xyz.mkruse.anima-studio dataset root does - emitting
-    invalid escapes that kohya's parser rejects with
-    "Reserved escape sequence used".
+    Windows paths containing a backslash followed by 'x' (e.g. a
+    ``C:\xfactor\...`` component) - emitting invalid escapes that kohya's
+    parser rejects with "Reserved escape sequence used".
     """
     lines: list[str] = []
     for dataset in config["datasets"]:
