@@ -114,7 +114,7 @@ def extract(src: Path, scratch: Path, min_long_edge: int, thumb: int, workers: i
             if n == 0:
                 print(f"  warning: no frames from {path.name}", file=sys.stderr)
     rows.sort(key=lambda r: r["id"])
-    _write_index(scratch / "index.csv", rows)
+    _write_index(scratch / "index.csv", rows, scratch.parent)
     print(f"Extracted {len(rows)} candidate frames from {len({r['src'] for r in rows})} "
           f"source(s); scrapped {skipped_small} under {min_long_edge}px, "
           f"{skipped_not_media} non-media files.", file=sys.stderr)
@@ -146,19 +146,38 @@ def extract_thumbs(path: Path, frames_dir: Path, thumb: int, base_id: str, dur: 
     return len(list(frames_dir.glob(f"{base_id}_f*.jpg")))
 
 
-def _write_index(path: Path, rows: list[dict]) -> None:
+def _write_index(path: Path, rows: list[dict], root: Path | None = None) -> None:
     with path.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["id", "kind", "src", "w", "h", "dur_s", "t_s"])
         for r in rows:
-            w.writerow([r["id"], r["kind"], r["src"], r["w"], r["h"], r["dur"], r["t"]])
+            src = r["src"]
+            if root is not None:
+                # Relative to the dataset root: the scratch dir then survives
+                # dataset moves (the configurable dataset_dir makes moves
+                # a normal operation). Falls back to absolute when the source
+                # is not under the root.
+                try:
+                    src = src.relative_to(root)
+                except ValueError:
+                    pass
+            w.writerow([r["id"], r["kind"], src, r["w"], r["h"], r["dur"], r["t"]])
 
 
-def _read_index(path: Path) -> list[dict]:
+def _read_index(path: Path, root: Path) -> list[dict]:
     with path.open(encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
     for r in rows:
-        r["src"] = Path(r["src"])
+        src = Path(r["src"])
+        if not src.is_absolute():
+            src = root / src
+        if not src.exists():
+            raise SystemExit(
+                f"index.csv points at a missing file: {src}\n"
+                "The dataset moved or the scratch dir is stale - re-run the "
+                "extract stage to regenerate it."
+            )
+        r["src"] = src
         r["w"], r["h"] = int(r["w"]), int(r["h"])
         r["dur"], r["t"] = float(r["dur_s"]), float(r["t_s"])
     return rows
@@ -249,7 +268,7 @@ def pick_keeper(rows: list[dict], members: list[int]) -> int:
 
 def cluster(scratch: Path, target: int, thresholds: list[int], dark_mean: float,
             min_contrast: float, dim_p50: float, dim_contrast: float) -> None:
-    rows = _read_index(scratch / "index.csv")
+    rows = _read_index(scratch / "index.csv", scratch.parent)
     bits, kept, drops = hash_all(scratch, rows, dark_mean, min_contrast, dim_p50, dim_contrast)
     drop_str = ", ".join(f"{k}={v}" for k, v in sorted(drops.items())) or "none"
     print(f"Hashed {len(bits)} candidates ({sum(drops.values())} dropped: {drop_str}).",
@@ -275,7 +294,7 @@ def cluster(scratch: Path, target: int, thresholds: list[int], dark_mean: float,
 
 def materialize(scratch: Path, out: Path, workers: int, sheet_cols: int, dark_mean: float,
                 min_contrast: float, dim_p50: float, dim_contrast: float) -> None:
-    rows = {r["id"]: r for r in _read_index(scratch / "index.csv")}
+    rows = {r["id"]: r for r in _read_index(scratch / "index.csv", scratch.parent)}
     with (scratch / "survivors.csv").open(encoding="utf-8") as f:
         ids = [r["id"] for r in csv.DictReader(f)]
     # Guard: re-check luminance rules on the exact hashed candidate image so a

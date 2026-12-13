@@ -12,9 +12,10 @@ import subprocess
 from pathlib import Path
 
 import numpy as np
+import pytest
 from PIL import Image
 
-from scripts.unique_frames import extract, materialize
+from scripts.unique_frames import cluster, extract, materialize
 
 # Luminance-rule defaults, passed explicitly so the tests do not drift with
 # the module constants.
@@ -76,6 +77,53 @@ def test_extract_long_clip_keeps_1fps_slots(tmp_path):
     rows = sorted(_read_index(scratch), key=lambda r: r["id"])
     assert [r["id"] for r in rows] == ["long_f001", "long_f002", "long_f003"]
     assert [r["t_s"] for r in rows] == ["0.0", "1.0", "2.0"]
+
+
+def test_extract_writes_dataset_relative_src(tmp_path):
+    """index.csv stores sources relative to the dataset root, so the scratch
+    dir survives a dataset move (the config-driven dataset_dir makes moves
+    a normal operation)."""
+    root = tmp_path / "ds"
+    src = root / "downloads" / "q"
+    src.mkdir(parents=True)
+    _bright_jpeg(src / "still.jpg", (800, 800))
+
+    scratch = root / ".scratch"
+    extract(src, scratch, min_long_edge=768, thumb=384, workers=2)
+
+    rows = _read_index(scratch)
+    assert Path(rows[0]["src"]) == Path("downloads") / "q" / "still.jpg"
+
+
+def test_cluster_resolves_relative_src(tmp_path):
+    """cluster finds still candidates through the dataset root, not the CWD."""
+    root = tmp_path / "ds"
+    scratch = root / ".scratch"
+    (scratch / "frames").mkdir(parents=True)
+    (root / "downloads").mkdir()
+    _bright_jpeg(root / "downloads" / "a.jpg", (800, 800))
+    with (scratch / "index.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "kind", "src", "w", "h", "dur_s", "t_s"])
+        w.writerow(["a_f0", "still", "downloads/a.jpg", 800, 800, 0.0, 0.0])
+
+    cluster(scratch, 1, [8], *LUMA)
+
+    assert (scratch / "survivors.csv").is_file()
+
+
+def test_stale_absolute_src_fails_clearly(tmp_path):
+    """A pre-move index.csv (absolute, now-missing paths) must fail with an
+    actionable message, not a bare FileNotFoundError mid-hash."""
+    scratch = tmp_path / ".scratch"
+    scratch.mkdir()
+    with (scratch / "index.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "kind", "src", "w", "h", "dur_s", "t_s"])
+        w.writerow(["x_f0", "still", str(tmp_path / "gone.jpg"), 800, 800, 0.0, 0.0])
+
+    with pytest.raises(SystemExit, match="extract"):
+        cluster(scratch, 1, [8], *LUMA)
 
 
 def test_materialize_short_survivor_writes_full_res(tmp_path):
