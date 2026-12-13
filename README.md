@@ -131,7 +131,11 @@ Then open <http://127.0.0.1:10200>.
 
 ### Desktop app (Tauri)
 
-`app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / hide / quit). It finds the repo via `ANIMA_ROOT` (env var), the current working directory, or `C:\Dev\anima-lora-trainer`.
+`app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / hide / quit).
+
+**Requirement: [uv](https://docs.astral.sh/uv/).** The installer is self-contained - it ships the whole app runtime - and sets up its own Python environment with uv. The first launch downloads the PyTorch/CUDA stack (~3-4 GB, one-time; the app shows live progress). If uv is missing, the app tells you how to install it instead of failing obscurely. The base models are *not* part of the installer: download them as described in [Model Setup](#model-setup); when they are missing, training fails immediately and names the exact files and paths it needs.
+
+Running from a repo checkout instead of the installer: the app uses the checkout's own `.venv` (via `uv run`) and finds it through the `ANIMA_ROOT` env var or the current working directory.
 
 **Workflow in the UI**
 
