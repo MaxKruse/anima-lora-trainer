@@ -133,7 +133,15 @@ Then open <http://127.0.0.1:10200>.
 
 `app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / hide / quit).
 
-**Requirement: [uv](https://docs.astral.sh/uv/).** The installer is self-contained - it ships the whole app runtime - and sets up its own Python environment with uv. The first launch downloads the PyTorch/CUDA stack (~3-4 GB, one-time; the app shows live progress). If uv is missing, the app tells you how to install it instead of failing obscurely. The base models are *not* part of the installer: download them as described in [Model Setup](#model-setup); when they are missing, training fails immediately and names the exact files and paths it needs.
+**Building the setup exe from source.** Prerequisites: [Rust](https://rustup.rs) (cargo), [bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), and the WebView2 runtime (ships with Edge on Windows 10/11). The two sidecars build from the private `tools/` submodules - clone the repo with access to those repos (see the limitations below). Then, from the repo root:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File app/desktop/build.ps1
+```
+
+The script builds the frontend, both sidecars, and the desktop shell, then bundles `Anima Studio_<version>_x64-setup.exe`. It preflights every bundled resource first, so a missing source fails with a clear error instead of a broken installer.
+
+**Requirement: [uv](https://docs.astral.sh/uv/).** The installer is self-contained - it ships the whole app runtime - and sets up its own Python environment with uv. The first launch downloads the PyTorch/CUDA stack (~3-4 GB, one-time; the app shows live progress). If uv is missing, the app tells you how to install it instead of failing obscurely. Everything the app writes lives under `%LOCALAPPDATA%\Anima Studio` - the same folder as the install: datasets (root configurable via `config.json` there), logs, the Python environment, and the WebView2 cache. The base models are *not* part of the installer: download them as described in [Model Setup](#model-setup); when they are missing, training fails immediately and names the exact files and paths it needs.
 
 Running from a repo checkout instead of the installer: the app uses the checkout's own `.venv` (via `uv run`) and finds it through the `ANIMA_ROOT` env var or the current working directory.
 
