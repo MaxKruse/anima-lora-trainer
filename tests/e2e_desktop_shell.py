@@ -10,7 +10,7 @@ instance or anything else already holds port 10200.
 Checks, in order:
   1. the backend a fresh app spawns becomes healthy on :10200
   2. the supervisor writes a backend log (start/healthy markers + the
-     backend's own output) under %LOCALAPPDATA%/dev.maxkr.anima-studio/logs
+     backend's own output) under %LOCALAPPDATA%/xyz.mkruse.anima-studio/logs
   3. killing the backend tree makes the supervisor log the exit and
      respawn the backend (port comes back, second log file appears)
   4. killing the app takes its whole tree down and frees the port
@@ -26,7 +26,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 EXE = REPO / "app" / "desktop" / "src-tauri" / "target" / "release" / "anima-studio.exe"
 PORT = 10200
-LOG_DIR = Path(os.environ.get("LOCALAPPDATA", ".")) / "dev.maxkr.anima-studio" / "logs"
+LOG_DIR = Path(os.environ.get("LOCALAPPDATA", ".")) / "xyz.mkruse.anima-studio" / "logs"
 
 _failures: list[str] = []
 

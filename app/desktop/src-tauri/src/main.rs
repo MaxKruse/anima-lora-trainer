@@ -83,9 +83,9 @@ fn repo_root() -> PathBuf {
 /// Where the backend's datasets live, resolved by the shell and handed to
 /// the backend as ANIMA_DATASETS_DIR (the backend falls back to the repo's
 /// own datasets/ when the variable is absent). Source: the app's config
-/// file <app data dir>\config.json (Windows: %LOCALAPPDATA%\dev.maxkr.
-/// anima-studio\), key `dataset_dir`; relative paths resolve against the
-/// config dir. Default: <app data dir>\datasets.
+/// file <app data dir>\config.json (Windows: under %LOCALAPPDATA%), key
+/// `dataset_dir`; relative paths resolve against the config dir.
+/// Default: <app data dir>\datasets.
 fn resolve_dataset_dir(app_data: &Path) -> PathBuf {
     let config = app_data.join("config.json");
     if let Ok(text) = std::fs::read_to_string(&config) {
@@ -107,8 +107,8 @@ fn backend_base() -> String {
     format!("http://{BACKEND_HOST}:{BACKEND_PORT}")
 }
 
-/// One log file per backend start, under the app's log dir
-/// (%LOCALAPPDATA%\dev.maxkr.anima-studio\logs). The supervisor must drain
+/// One log file per backend start, under the app's log dir (Windows:
+/// %LOCALAPPDATA%\<identifier>\logs). The supervisor must drain
 /// the child's stdout/stderr anyway (an undrained pipe blocks the backend
 /// once the OS buffer fills); the bytes are tee'd here so a crash leaves
 /// evidence - without this the backend output is discarded and any

@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Anima Studio",
-  "version": "0.2.0",
-  "identifier": "dev.maxkr.anima-studio",
+  "version": "0.2.1",
+  "identifier": "xyz.mkruse.anima-studio",
   "build": {
     "beforeDevCommand": "",
     "beforeBuildCommand": "",
