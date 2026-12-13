@@ -107,7 +107,7 @@ def extract(src: Path, scratch: Path, min_long_edge: int, thumb: int, workers: i
             rows.append({"id": f"{base_id}_f0", "kind": kind, "src": path,
                          "w": w, "h": h, "dur": dur, "t": 0.0})
         else:
-            n = extract_thumbs(path, frames_dir, thumb, base_id)
+            n = extract_thumbs(path, frames_dir, thumb, base_id, dur)
             for k in range(n):
                 rows.append({"id": f"{base_id}_f{k+1:03d}", "kind": kind, "src": path,
                              "w": w, "h": h, "dur": dur, "t": float(k)})
@@ -120,16 +120,26 @@ def extract(src: Path, scratch: Path, min_long_edge: int, thumb: int, workers: i
           f"{skipped_not_media} non-media files.", file=sys.stderr)
 
 
-def extract_thumbs(path: Path, frames_dir: Path, thumb: int, base_id: str) -> int:
-    """fps=1 thumbnails of one clip; frame k (1-based) is at t=k-1 seconds."""
+def extract_thumbs(path: Path, frames_dir: Path, thumb: int, base_id: str, dur: float) -> int:
+    """fps=1 thumbnails of one clip; frame k (1-based) is at t=k-1 seconds.
+
+    Sub-1s clips get no 1fps slot (fps yields round(dur) frames), so they
+    take frame 0 directly - the t=0 slot is all they contribute anyway.
+    """
     out = f"{base_id}_f%03d.jpg"
     # Drop stale frames from an earlier run of this source so the count below
     # reflects this extraction, not the longest one ever made.
     for stale in frames_dir.glob(f"{base_id}_f*.jpg"):
         stale.unlink()
+    # format=yuvj444p pins full-range 4:4:4: a zero-frame graph (empty or
+    # undecodable clip) then initialises the mjpeg encoder with explicit
+    # params instead of the limited-range defaults it rejects under default
+    # strict compliance, and the JPEG stays range-standard.
+    grid = "fps=1" if dur >= 1.0 else "select=eq(n\\,0)"
     subprocess.run(
         ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
-         "-vf", f"fps=1,scale='if(gt(a,1),-2,{thumb})':'if(gt(a,1),{thumb},-2)'", "-q:v", "8",
+         "-vf", f"{grid},scale='if(gt(a,1),-2,{thumb})':'if(gt(a,1),{thumb},-2)',format=yuvj444p",
+         "-q:v", "8",
          str(frames_dir / out)],
         check=True,
     )
@@ -296,12 +306,18 @@ def materialize(scratch: Path, out: Path, workers: int, sheet_cols: int, dark_me
         else:
             # fps=1 resample (not -ss seek): yields the exact frame the
             # thumbnail pass hashed. Input seeking lands on black frames on
-            # some VFR social-media mp4s.
+            # some VFR social-media mp4s. Sub-1s clips have no 1fps slot and
+            # were hashed from frame 0, so re-extract frame 0 to match.
+            # format=yuvj444p: see extract_thumbs.
             t = int(row["t"])
+            if row["dur"] < 1.0:
+                chain = "select=eq(n\\,0),format=yuvj444p"
+            else:
+                chain = f"fps=1,select=gte(n\\,{t}),format=yuvj444p"
             subprocess.run(
                 ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                  "-i", str(row["src"]),
-                 "-vf", f"fps=1,select=gte(n\\,{t})", "-frames:v", "1", "-q:v", "2", str(dest)],
+                 "-vf", chain, "-frames:v", "1", "-q:v", "2", str(dest)],
                 check=True,
             )
 
