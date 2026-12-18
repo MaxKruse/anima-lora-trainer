@@ -38,6 +38,12 @@ dependencies = [
 [project.scripts]
 lora-train = "scripts.train:main"
 
+# Lint gate: pinned rule set so findings cannot drift with ruff releases.
+# Run via the pinned runner documented in AGENTS.md (`uvx ruff@0.17.8 check ...`);
+# ruff is intentionally NOT a project dependency (the repo .venv is not touched).
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
 [dependency-groups]
 dev = [
     "pytest",

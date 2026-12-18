@@ -131,7 +131,7 @@ Then open <http://127.0.0.1:10200>.
 
 ### Desktop app (Tauri)
 
-`app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / hide / quit).
+`app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / quit).
 
 **Building the setup exe from source.** Prerequisites: [Rust](https://rustup.rs) (cargo), [bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), and the WebView2 runtime (ships with Edge on Windows 10/11). The two sidecars build from the private `tools/` submodules - clone the repo with access to those repos (see the limitations below). Then, from the repo root:
 
@@ -158,7 +158,7 @@ Running from a repo checkout instead of the installer: the app uses the checkout
 - Jobs are tracked in the backend's memory: restarting it loses live tracking, but the backend re-surfaces runs that were left on disk as read-only failed entries.
 - Downloads need network access to rule34; the rate limit and file cap are configurable (2400/min and 1000 files by default).
 - The `tools/` submodules are **private** GitHub repos (`MaxKruse/rust34-downloader`, `MaxKruse/rust-image-resizer`) - cloning them needs an SSH key or token with access to your account.
-- Desktop mode: quitting the app kills the backend tree, including any in-flight job.
+- Desktop mode: quitting from the tray kills the backend tree, including any in-flight job. Closing the window while a job is starting or running is refused (the window minimizes instead), so jobs survive accidental closes.
 
 ## Dataset Requirements
 
