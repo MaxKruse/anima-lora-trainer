@@ -43,6 +43,7 @@ export interface Dataset {
   chart: string | null;
   has_downloads: boolean;
   scratch: { frames: boolean; clustered: boolean };
+  scratch_index: boolean;
 }
 
 // Same-origin in production (backend serves dist/); the Vite dev server
@@ -91,6 +92,7 @@ export interface JobView {
   error: string | null;
   disk_job: boolean;
   log_tail: string[];
+  event_count: number;
 }
 
 export interface TrainDefaults {
@@ -213,11 +215,12 @@ export const api = {
   startPrep: (body: PrepRequest) =>
     post<{ job_id: string; stages: string[] }>("/prep", body),
   jobs: () => get<JobView[]>("/jobs"),
-  job: (id: string) => get<JobView>(`/jobs/${encodeURIComponent(id)}`),
   cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
-  jobStreamUrl: (id: string) => `/api/jobs/${encodeURIComponent(id)}/stream`,
+  jobStreamUrl: (id: string, after?: number) =>
+    after !== undefined
+      ? `/api/jobs/${encodeURIComponent(id)}/stream?after=${after}`
+      : `/api/jobs/${encodeURIComponent(id)}/stream`,
   // File URLs are assembled, not fetched: <img src> / <a href> consume them.
   fileUrl: (name: string, p: string) =>
     `/api/datasets/${encodeURIComponent(name)}/file?p=${encodeURIComponent(p)}`,
-  post,
 };

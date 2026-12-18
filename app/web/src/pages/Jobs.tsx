@@ -111,7 +111,9 @@ function JobDetail({ job }: { job: JobView }) {
   useEffect(() => {
     setLive(job);
     setLogs(job.log_tail);
-    const es = new EventSource(api.jobStreamUrl(job.id));
+    // Start the replay after the seeded tail so log lines are not
+    // duplicated (the poll seed and the replay cover the same ring).
+    const es = new EventSource(api.jobStreamUrl(job.id, job.event_count));
     es.onmessage = (e) => {
       const ev = JSON.parse(e.data) as { type: string; line?: string; view?: JobView };
       if (ev.type === "log" && ev.line !== undefined) {
