@@ -46,6 +46,7 @@ from scripts.constants import (
     CONCEPT_STRATEGIES,
     IMAGE_EXTENSIONS,
     MODEL_PATHS,
+    PLAN_RUN_LABELS,
     PROJECT_ROOT,
     SHARED_DEFAULTS,
     STYLE_DEFAULTS,
@@ -816,6 +817,153 @@ def _concept_run_specs(lora_name: str, strategies: list[str]) -> list[tuple[str,
     return [(f"sweep-{i}", f"{lora_name}-Sweep{i}") for i in range(1, len(strategies) + 1)]
 
 
+def _parse_run_plan(raw: str, training_type: str) -> list[dict[str, Any]]:
+    """Parse + validate a --run-plan JSON string into per-run overrides.
+
+    Each run is {"label"?, "optimizer"?, "scheduler"?, "max_steps"?,
+    "learning_rate"?, "strategy"?}; missing fields fall through to the
+    type/CLI defaults downstream. Labels default to A, B, C.... Exits with
+    an ERROR message on any invalid input (concept runs require a strategy,
+    Automagic3 is concept-rejected, labels must be unique).
+    """
+    try:
+        plan = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise SystemExit(f"ERROR: --run-plan is not valid JSON: {e}")
+    if (
+        not isinstance(plan, dict)
+        or not isinstance(plan.get("runs"), list)
+        or not plan["runs"]
+    ):
+        raise SystemExit(
+            'ERROR: --run-plan must be {"runs": [ {...}, ... ]} with at least one run.'
+        )
+    runs: list[dict[str, Any]] = []
+    labels: set[str] = set()
+    for i, run in enumerate(plan["runs"]):
+        if not isinstance(run, dict):
+            raise SystemExit(f"ERROR: run {i + 1} in --run-plan must be an object.")
+        label = run.get("label")
+        if label is not None:
+            label = str(label).strip()
+            if not label:
+                raise SystemExit(f"ERROR: run {i + 1} has an empty label.")
+        else:
+            label = (
+                PLAN_RUN_LABELS[i] if i < len(PLAN_RUN_LABELS) else str(i + 1)
+            )
+        if label in labels:
+            raise SystemExit(f"ERROR: duplicate run label {label!r} in --run-plan.")
+        labels.add(label)
+        clean: dict[str, Any] = {"label": label}
+        for key in ("optimizer", "scheduler", "strategy"):
+            value = run.get(key)
+            if value is not None:
+                value = str(value).strip()
+                if not value:
+                    raise SystemExit(f"ERROR: run {label!r} has an empty {key}.")
+                clean[key] = value
+        steps = run.get("max_steps")
+        if steps is not None:
+            if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
+                raise SystemExit(
+                    f"ERROR: run {label!r}: max_steps must be a positive integer."
+                )
+            clean["max_steps"] = steps
+        lr = run.get("learning_rate")
+        if lr is not None:
+            if isinstance(lr, bool) or not isinstance(lr, (int, float)) or lr <= 0:
+                raise SystemExit(
+                    f"ERROR: run {label!r}: learning_rate must be a positive number."
+                )
+            clean["learning_rate"] = float(lr)
+        strategy = clean.get("strategy")
+        if training_type == "concept":
+            if strategy is None:
+                raise SystemExit(
+                    f"ERROR: concept run {label!r} needs a strategy (one of: "
+                    + ", ".join(CONCEPT_STRATEGIES)
+                    + ")."
+                )
+            if strategy not in CONCEPT_STRATEGIES:
+                raise SystemExit(
+                    f"ERROR: concept run {label!r}: unknown strategy {strategy!r}."
+                )
+            if is_automagic3_optimizer(clean.get("optimizer")):
+                raise SystemExit(
+                    f"ERROR: concept run {label!r}: Automagic3 is not supported "
+                    "for concept training (concept strategies own the LR schedule)."
+                )
+        elif strategy is not None:
+            raise SystemExit(
+                f"ERROR: run {label!r}: strategy is concept-only, but the plan "
+                f"type is {training_type}."
+            )
+        runs.append(clean)
+    return runs
+
+
+def _plan_run_specs(
+    lora_name: str, runs: list[dict[str, Any]]
+) -> list[tuple[str, str, dict[str, Any]]]:
+    """(output dir, run lora name, param overrides) for a run plan.
+
+    A single run trains flat (out/<Name>.safetensors), like any single run.
+    N>1 runs get numbered dirs and label-suffixed names:
+    out/run-1/<Name>-A.safetensors, out/run-2/<Name>-B.safetensors, ...
+    """
+    if len(runs) == 1:
+        run = runs[0]
+        overrides = {k: v for k, v in run.items() if k != "label"}
+        return [(".", lora_name, overrides)]
+    return [
+        (f"run-{i}", f"{lora_name}-{run['label']}",
+         {k: v for k, v in run.items() if k != "label"})
+        for i, run in enumerate(runs, start=1)
+    ]
+
+
+def _describe_run(overrides: dict[str, Any]) -> str:
+    """Short identity line for a run in the log (its overrides)."""
+    return " ".join(f"{k}={v}" for k, v in overrides.items()) or "defaults"
+
+
+def _check_plan_args(args: Any) -> None:
+    """Reject CLI combinations that conflict with an explicit run plan.
+
+    The plan owns optimizer/scheduler/steps/lr/strategy per run, so flat
+    flags for those are ambiguous. Also validates the plan JSON early,
+    before dataset/model checks.
+    """
+    if args.run_plan is None:
+        return
+    conflicts = []
+    if args.strategy is not None:
+        conflicts.append("--strategy")
+    if args.max_steps is not None:
+        conflicts.append("--max-steps")
+    if args.lr is not None:
+        conflicts.append("--lr")
+    if (args.optimizer or "") != SHARED_DEFAULTS["optimizer"]:
+        conflicts.append("--optimizer")
+    if (args.scheduler or "") != SHARED_DEFAULTS["scheduler"]:
+        conflicts.append("--scheduler")
+    if conflicts:
+        raise SystemExit(
+            "ERROR: --run-plan defines these per run; also passing "
+            + ", ".join(conflicts)
+            + " is ambiguous. Remove the flag(s)."
+        )
+    _parse_run_plan(args.run_plan, args.type)
+
+
+def _apply_run_overrides(
+    params: dict[str, Any], overrides: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge per-run overrides onto parsed params (None values skipped)."""
+    return {**params, **{k: v for k, v in overrides.items() if v is not None}}
+
+
 def _check_concept_args(args: Any) -> None:
     """Reject CLI combinations that would conflict with concept training."""
     if args.strategy is not None and args.type != "concept":
@@ -840,27 +988,37 @@ def _check_concept_args(args: Any) -> None:
 
 
 def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: str) -> None:
-    """Execute training: one run, or a concept sweep of per-strategy runs."""
+    """Execute training: one run, a run plan, or a concept sweep.
+
+    Every entry is one independent run with its own output dir, LoRA name,
+    work dir and per-run overrides. A --run-plan runs the user's A/B/C...
+    comparison; a concept run without a plan sweeps all strategies.
+    """
     output_base = build_output_dir(str(dataset_path), args.output)
     output_base.mkdir(parents=True, exist_ok=True)
 
     # Resolve image directory
     img_dir = get_dataset_img_dir(str(dataset_path))
 
-    # Concept runs sweep all strategies by default; each entry is one
-    # independent run with its own output dir, LoRA name and work dir.
-    if training_type == "concept":
+    if args.run_plan is not None:
+        specs = _plan_run_specs(lora_name, _parse_run_plan(args.run_plan, training_type))
+    elif training_type == "concept":
         strategies = [args.strategy] if args.strategy else list(CONCEPT_STRATEGIES)
+        specs = [
+            (dir_name, run_name, {"strategy": strategy})
+            for (dir_name, run_name), strategy in zip(
+                _concept_run_specs(lora_name, strategies), strategies
+            )
+        ]
     else:
-        strategies = [None]
-    specs = _concept_run_specs(lora_name, strategies)
+        specs = [(".", lora_name, {})]
 
-    for i, ((dir_name, run_name), strategy) in enumerate(zip(specs, strategies), start=1):
+    for i, (dir_name, run_name, overrides) in enumerate(specs, start=1):
         if len(specs) > 1:
-            logger.info("Concept sweep %d/%d: strategy=%s -> out/%s/%s",
-                        i, len(specs), strategy, dir_name, run_name)
+            logger.info("Run %d/%d: %s -> out/%s/%s",
+                        i, len(specs), _describe_run(overrides), dir_name, run_name)
         _run_single(args, img_dir, output_base / dir_name, run_name,
-                    training_type, strategy, sweep=len(specs) > 1)
+                    training_type, overrides, sweep=len(specs) > 1)
 
 
 def _run_single(
@@ -869,14 +1027,14 @@ def _run_single(
     out_dir: Path,
     lora_name: str,
     training_type: str,
-    strategy: str | None,
+    overrides: dict[str, Any],
     sweep: bool,
 ) -> None:
-    """Execute one training run (one entry of a concept sweep, or the job)."""
+    """Execute one training run (one entry of a plan or concept sweep)."""
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Abort if the final model already exists at the output path (in a sweep
-    # a completed strategy is skipped instead, so re-running resumes).
+    # Abort if the final model already exists at the output path (in a multi-run
+    # job a completed run is skipped instead, so re-running resumes).
     existing_model = out_dir / f"{lora_name}.safetensors"
     if existing_model.exists():
         if sweep:
@@ -890,15 +1048,15 @@ def _run_single(
     # Use a .work subdirectory for intermediate files
     work_dir = out_dir / ".work"
 
-    params = parse_params(args, training_type)
+    params = _apply_run_overrides(parse_params(args, training_type), overrides)
     params.update({
         "lora_name": lora_name,
         "training_images": str(img_dir),
         "output_dir": str(work_dir),
         "job_id": lora_name,
         "training_type": training_type,
-        "strategy": strategy,
     })
+    strategy = params.get("strategy")
 
     (_project_root / "jobs").mkdir(exist_ok=True)
 
@@ -1005,8 +1163,9 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
-    # Reject conflicting concept combinations before anything else
+    # Reject conflicting concept/plan combinations before anything else
     _check_concept_args(args)
+    _check_plan_args(args)
 
     # Validate mode
     if args.validate:

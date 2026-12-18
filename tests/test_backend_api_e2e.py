@@ -208,6 +208,20 @@ class TestDefaultsOptimizer:
         assert r.status_code == 200
         assert len(r.json()["phases"]) == 2
 
+    def test_defaults_honour_custom_steps_and_scheduler(self, studio):
+        r = studio.client.get(
+            "/api/defaults",
+            params={"type": "character", "batch_size": 4, "max_steps": 400,
+                    "scheduler": "constant"},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["max_steps"] == 400
+        phases = body["phases"]
+        assert sum(p["steps"] for p in phases) == 400
+        # An explicit non-cosine scheduler is applied verbatim to all phases.
+        assert all(p["scheduler"] == "constant" for p in phases)
+
     def test_automagic3_defaults_single_constant_phase(self, studio):
         r = studio.client.get(
             "/api/defaults",
@@ -221,3 +235,100 @@ class TestDefaultsOptimizer:
         # The requested optimizer is echoed back (the UI re-fills its field
         # from the response; a stale default would clobber what was typed).
         assert r.json()["optimizer"] == "Automagic3"
+
+
+# ===========================================================================
+# Run plans (A/B/C... comparison runs)
+# ===========================================================================
+
+class TestTrainRunPlan:
+    """POST /api/train with a user-defined run plan.
+
+    The plan travels as --run-plan <json>; per-run fields (optimizer,
+    scheduler, steps, lr, strategy) must not also arrive as flat flags.
+    """
+
+    def test_runs_carry_run_plan_arg(self, studio):
+        make_dataset(studio, "e2e-plan")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan",
+                "type": "character",
+                "runs": [
+                    {"label": "A", "optimizer": "Automagic3",
+                     "scheduler": "constant", "max_steps": 400},
+                    {"optimizer": "AdamW8Bit", "max_steps": 800},
+                ],
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        assert "--run-plan" in cmd
+        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
+        assert [x["label"] for x in plan["runs"]] == ["A", "B"]
+        assert plan["runs"][0]["optimizer"] == "Automagic3"
+        assert plan["runs"][1]["max_steps"] == 800
+        # Per-run fields must not leak into flat CLI flags.
+        assert "--optimizer" not in cmd
+        assert "--scheduler" not in cmd
+        assert "--max-steps" not in cmd
+        wait_terminal(studio, job_id)
+
+    def test_labels_auto_assigned_when_missing(self, studio):
+        make_dataset(studio, "e2e-plan-lbl")
+        r = studio.client.post(
+            "/api/train",
+            json={"dataset": "e2e-plan-lbl", "type": "character", "runs": [{}, {}]},
+        )
+        assert r.status_code == 200, r.text
+        cmd = studio.jm._JOBS[r.json()["job_id"]].command
+        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
+        assert [x["label"] for x in plan["runs"]] == ["A", "B"]
+        wait_terminal(studio, r.json()["job_id"])
+
+    def test_plan_conflicts_with_flat_fields(self, studio):
+        make_dataset(studio, "e2e-plan-conf")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan-conf",
+                "type": "character",
+                "optimizer": "AdamW8Bit",
+                "runs": [{}],
+            },
+        )
+        assert r.status_code == 400
+
+    def test_concept_runs_need_strategy(self, studio):
+        make_dataset(studio, "e2e-plan-cs")
+        r = studio.client.post(
+            "/api/train",
+            json={"dataset": "e2e-plan-cs", "type": "concept", "runs": [{}]},
+        )
+        assert r.status_code == 400
+
+    def test_concept_rejects_automagic3_run(self, studio):
+        make_dataset(studio, "e2e-plan-ca")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan-ca",
+                "type": "concept",
+                "runs": [{"strategy": "constant", "optimizer": "Automagic3"}],
+            },
+        )
+        assert r.status_code == 400
+
+    def test_duplicate_labels_rejected(self, studio):
+        make_dataset(studio, "e2e-plan-dup")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan-dup",
+                "type": "character",
+                "runs": [{"label": "A"}, {"label": "A"}],
+            },
+        )
+        assert r.status_code == 400

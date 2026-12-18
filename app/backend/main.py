@@ -106,6 +106,17 @@ def dataset_validate(name: str, req: ValidateRequest) -> dict:
     }
 
 
+class RunSpec(BaseModel):
+    """One A/B/C... run of a plan: per-run overrides on top of the plan."""
+
+    label: str | None = None
+    optimizer: str | None = None
+    scheduler: str | None = None
+    max_steps: int | None = None
+    learning_rate: float | None = None
+    strategy: Literal["constant", "cosine-floor", "cosine-restarts"] | None = None
+
+
 class TrainRequest(BaseModel):
     dataset: str
     type: Literal["character", "style", "concept"]
@@ -124,6 +135,70 @@ class TrainRequest(BaseModel):
     compile: bool | None = None  # None = default (off); True → --compile
     no_gradient_checkpointing: bool = False
     no_cache_latents: bool = False
+    # A/B/C... comparison runs. When present, each run is trained
+    # sequentially (one LoRA per run) and the flat per-run fields
+    # (lr/optimizer/scheduler/max_steps/strategy) must be absent.
+    runs: list[RunSpec] = []
+
+
+_PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+# Flat fields a run plan owns per run (conflict-checked in _validate_run_plan).
+_PLAN_OWNED_FIELDS = ("lr", "max_steps", "optimizer", "scheduler", "strategy")
+
+
+def _run_labels(req: TrainRequest) -> list[str]:
+    """Resolved labels per run (explicit or A, B, C...)."""
+    labels = []
+    for i, r in enumerate(req.runs):
+        label = (r.label or "").strip()
+        labels.append(label or (_PLAN_LABELS[i] if i < len(_PLAN_LABELS) else str(i + 1)))
+    return labels
+
+
+def _validate_run_plan(req: TrainRequest) -> None:
+    """Reject run-plan combinations the trainer would reject anyway (400s)."""
+    from scripts.validation import is_automagic3_optimizer
+
+    bad = [f for f in _PLAN_OWNED_FIELDS if getattr(req, f) is not None]
+    if bad:
+        raise HTTPException(
+            400,
+            "the run plan defines " + ", ".join(bad)
+            + " per run - do not also set them at plan level",
+        )
+    labels = _run_labels(req)
+    dupes = {label for label in labels if labels.count(label) > 1}
+    if dupes:
+        raise HTTPException(400, f"duplicate run label(s): {', '.join(sorted(dupes))}")
+    for label, r in zip(labels, req.runs):
+        if req.type == "concept":
+            if r.strategy is None:
+                raise HTTPException(
+                    400,
+                    f"concept run {label!r} needs a strategy "
+                    "(constant / cosine-floor / cosine-restarts)",
+                )
+            if is_automagic3_optimizer(r.optimizer):
+                raise HTTPException(
+                    400,
+                    f"concept run {label!r}: Automagic3 is not supported for "
+                    "concept training (strategies own the LR schedule)",
+                )
+        elif r.strategy is not None:
+            raise HTTPException(
+                400, f"run {label!r}: strategy is concept-only, but type is {req.type}"
+            )
+
+
+def _run_plan_json(req: TrainRequest) -> str:
+    """Serialize the run plan for --run-plan (labels resolved, Nones dropped)."""
+    runs = []
+    for label, r in zip(_run_labels(req), req.runs):
+        d = r.model_dump(exclude_none=True)
+        d["label"] = label
+        runs.append(d)
+    return json.dumps({"runs": runs})
 
 
 def _build_train_args(req: TrainRequest) -> list[str]:
@@ -135,20 +210,25 @@ def _build_train_args(req: TrainRequest) -> list[str]:
         args += ["--network-dim", str(req.network_dim)]
     if req.alpha is not None:
         args += ["--alpha", str(req.alpha)]
-    if req.lr is not None:
-        args += ["--lr", f"{req.lr}"]
     if req.batch_size is not None:
         args += ["--bs", str(req.batch_size)]
-    if req.max_steps is not None:
-        args += ["--max-steps", str(req.max_steps)]
-    if req.optimizer is not None:
-        args += ["--optimizer", req.optimizer]
-    if req.scheduler is not None:
-        args += ["--scheduler", req.scheduler]
     if req.repeats is not None:
         args += ["--repeats", str(req.repeats)]
-    if req.strategy is not None:
-        args += ["--strategy", req.strategy]
+    if req.runs:
+        _validate_run_plan(req)
+        args += ["--run-plan", _run_plan_json(req)]
+    else:
+        # Legacy flat single-run form.
+        if req.lr is not None:
+            args += ["--lr", f"{req.lr}"]
+        if req.max_steps is not None:
+            args += ["--max-steps", str(req.max_steps)]
+        if req.optimizer is not None:
+            args += ["--optimizer", req.optimizer]
+        if req.scheduler is not None:
+            args += ["--scheduler", req.scheduler]
+        if req.strategy is not None:
+            args += ["--strategy", req.strategy]
     if req.rebalance is False:
         args += ["--no-rebalance-buckets"]
     if req.vae_2d is False:
@@ -169,13 +249,17 @@ def train_defaults(
     batch_size: int = 4,
     strategy: str | None = None,
     optimizer: str | None = None,
+    max_steps: int | None = None,
+    learning_rate: float | None = None,
+    scheduler: str | None = None,
 ) -> dict:
-    """Effective training defaults for (type, dataset, batch size).
+    """Effective training defaults for one (planned) run.
 
     Computed with the same functions the training run uses, so the UI shows
-    exactly what an empty-override run would do. ``optimizer`` collapses the
-    phase plan the same way the run does (Automagic3 -> single constant
-    phase); an invalid combination answers 400 instead of 500.
+    exactly what the run would do. The optional ``optimizer``/``max_steps``/
+    ``learning_rate``/``scheduler``/``strategy`` override the type defaults
+    the same way a run-plan entry does (the Train page previews each run
+    with it); an invalid combination answers 400 instead of 500.
     """
     if type not in ("character", "style", "concept"):
         raise HTTPException(400, "type must be character, style or concept")
@@ -198,42 +282,45 @@ def train_defaults(
         "concept": CONCEPT_DEFAULTS,
     }[type]
 
-    max_steps: int | None
-    scheduler: str | None
+    eff_steps: int | None
+    eff_scheduler: str | None
     if type == "concept":
         if strategy is not None and strategy not in CONCEPT_STRATEGIES:
             raise HTTPException(400, f"unknown strategy: {strategy}")
-        max_steps = (
+        eff_steps = max_steps if max_steps is not None else (
             calculate_max_steps(batch_size, type, strategy) if strategy else None
         )
-        scheduler = None  # the strategy owns the schedule
+        eff_scheduler = None  # the strategy owns the schedule
     else:
-        max_steps = calculate_max_steps(batch_size, type)
-        scheduler = defaults["scheduler"]
+        eff_steps = max_steps if max_steps is not None else calculate_max_steps(
+            batch_size, type
+        )
+        eff_scheduler = scheduler or defaults["scheduler"]
+    eff_lr = learning_rate if learning_rate is not None else defaults["learning_rate"]
 
     phases: list[dict] = []
-    if max_steps is not None:
+    if eff_steps is not None:
         try:
             phases = build_training_phases(
-                type, batch_size, max_steps, defaults["learning_rate"],
-                "cosine", strategy, optimizer,
+                type, batch_size, eff_steps, eff_lr,
+                eff_scheduler or "cosine", strategy, optimizer,
             )
         except ValueError as e:
             raise HTTPException(400, str(e))
 
     repeats: int | None = None
-    if dataset and max_steps is not None:
+    if dataset and eff_steps is not None:
         num_images = ds.scan_dataset(dataset)["images"]
         if num_images > 0:
-            repeats = calculate_repeats(num_images, batch_size, max_steps)
+            repeats = calculate_repeats(num_images, batch_size, eff_steps)
 
     resp: dict = {
         "network_dim": defaults["network_dim"],
         "alpha": defaults["network_alpha"],
-        "learning_rate": defaults["learning_rate"],
+        "learning_rate": eff_lr,
         "optimizer": optimizer or defaults["optimizer"],
-        "scheduler": scheduler,
-        "max_steps": max_steps,
+        "scheduler": eff_scheduler,
+        "max_steps": eff_steps,
         "repeats": repeats,
         "phases": phases,
     }

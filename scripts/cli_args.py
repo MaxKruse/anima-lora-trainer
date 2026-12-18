@@ -97,6 +97,21 @@ Examples:
              "(all bs=4 budgets; they scale with batch size like character training). "
              "Default for concept: sweep all strategies (one LoRA per strategy in out/sweep-N/).",
     )
+    parser.add_argument(
+        "--run-plan",
+        type=str,
+        default=None,
+        help=(
+            'JSON plan for A/B/C... comparison runs: {"runs": [{"label": "A", '
+            '"optimizer": "Automagic3", "scheduler": "constant", "max_steps": 400, '
+            '"learning_rate": 0.0002, "strategy": "constant"}, ...]}. Every field is '
+            "optional (type defaults apply); labels default to A, B, C.... Each run "
+            "trains sequentially - N>1 runs land in out/run-N/<Name>-<Label>, and "
+            "runs whose final model already exists are skipped. Conflicts with "
+            "--strategy/--scheduler/--optimizer/--lr/--max-steps (the plan defines "
+            "these per run)."
+        ),
+    )
 
     # Validate
     parser.add_argument(

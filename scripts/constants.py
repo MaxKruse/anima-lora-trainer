@@ -51,6 +51,9 @@ CONCEPT_DEFAULTS = {
     "max_steps": None,         # per-strategy budget, see calculate_concept_steps
 }
 
+# Default labels for --run-plan runs (A, B, C, ... Z, then 27, 28, ...).
+PLAN_RUN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
 # Concept training strategies; a default `--type concept` run sweeps all of
 # them (one LoRA per strategy, see _concept_run_specs in scripts/train.py).
 # Steps are the batch-size-4 budgets; other batch sizes scale with the
