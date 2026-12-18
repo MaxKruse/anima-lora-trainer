@@ -283,17 +283,17 @@ def test_dataset_status_exposes_scratch_index(studio):
 class TestDefaultsOptimizer:
     """/api/defaults reflects the optimizer's phase plan.
 
-    Automagic3 adapts the LR itself: the plan preview collapses to a single
-    constant-LR phase, exactly like a run with --optimizer Automagic3.
+    Automagic3 no longer collapses the plan: it keeps the type's two-phase
+    structure (adapting the LR within each phase), exactly like AdamW8Bit.
     """
 
-    def test_default_optimizer_is_single_phase(self, studio):
-        # Automagic3 is the default optimizer: single constant-LR phase.
+    def test_default_optimizer_is_automagic3_two_phase(self, studio):
+        # Automagic3 is the default optimizer: two-phase character plan.
         r = studio.client.get("/api/defaults", params={"type": "character"})
         assert r.status_code == 200
         body = r.json()
         assert body["optimizer"] == "Automagic3"
-        assert len(body["phases"]) == 1
+        assert len(body["phases"]) == 2
 
     def test_adamw8bit_keeps_two_phases(self, studio):
         r = studio.client.get(
@@ -316,19 +316,31 @@ class TestDefaultsOptimizer:
         # An explicit non-cosine scheduler is applied verbatim to all phases.
         assert all(p["scheduler"] == "constant" for p in phases)
 
-    def test_automagic3_defaults_single_constant_phase(self, studio):
+    def test_automagic3_keeps_two_phase_plan(self, studio):
         r = studio.client.get(
             "/api/defaults",
             params={"type": "character", "optimizer": "Automagic3"},
         )
         assert r.status_code == 200
         phases = r.json()["phases"]
-        assert len(phases) == 1
-        assert phases[0]["scheduler"] == "constant"
-        assert phases[0]["steps"] == 1000  # full character budget at bs=4
+        assert len(phases) == 2
+        assert [p["steps"] for p in phases] == [750, 250]  # character 75/25
         # The requested optimizer is echoed back (the UI re-fills its field
         # from the response; a stale default would clobber what was typed).
         assert r.json()["optimizer"] == "Automagic3"
+
+    def test_single_phase_preview_is_one_phase(self, studio):
+        # A/B run-plan preview: the whole budget trains as one phase.
+        r = studio.client.get(
+            "/api/defaults",
+            params={"type": "character", "single_phase": True},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        phases = body["phases"]
+        assert len(phases) == 1
+        assert phases[0]["steps"] == body["max_steps"]
+        assert phases[0]["init_from_previous"] is False
 
 
 # ===========================================================================
@@ -338,8 +350,10 @@ class TestDefaultsOptimizer:
 class TestTrainRunPlan:
     """POST /api/train with a user-defined run plan.
 
-    The plan travels as --run-plan <json>; per-run fields (optimizer,
-    scheduler, steps, lr, strategy) must not also arrive as flat flags.
+    The plan travels as --run-plan <json>; each run becomes an explicit
+    one-element phase list (an A/B run is single-phase). Per-run fields
+    (optimizer, scheduler, steps, lr, strategy) must not also arrive as
+    flat flags.
     """
 
     def test_runs_carry_run_plan_arg(self, studio):
@@ -363,7 +377,10 @@ class TestTrainRunPlan:
         plan = json.loads(cmd[cmd.index("--run-plan") + 1])
         assert [x["label"] for x in plan["runs"]] == ["A", "B"]
         assert plan["runs"][0]["optimizer"] == "Automagic3"
-        assert plan["runs"][1]["max_steps"] == 800
+        # Each run resolves to a one-element phase list.
+        assert plan["runs"][0]["phases"][0]["steps"] == 400
+        assert plan["runs"][0]["phases"][0]["scheduler"] == "constant"
+        assert plan["runs"][1]["phases"][0]["steps"] == 800
         # Per-run fields must not leak into flat CLI flags.
         assert "--optimizer" not in cmd
         assert "--scheduler" not in cmd

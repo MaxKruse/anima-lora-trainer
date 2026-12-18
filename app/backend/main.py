@@ -237,11 +237,46 @@ def _validate_run_plan(req: TrainRequest) -> None:
 
 
 def _run_plan_json(req: TrainRequest) -> str:
-    """Serialize the run plan for --run-plan (labels resolved, Nones dropped)."""
+    """Serialize the run plan for --run-plan (labels resolved, phases built).
+
+    Each run becomes an explicit phase list. Character/style runs resolve
+    their max_steps / learning_rate / scheduler into a one-element phase -
+    an A/B comparison run is single-phase - with empty fields falling back
+    to the type's auto step budget and defaults. Concept runs carry the
+    strategy and let the trainer derive the phase schedule.
+    """
+    from scripts.constants import CHARACTER_DEFAULTS, STYLE_DEFAULTS
+    from scripts.validation import calculate_max_steps
+
+    batch_size = req.batch_size if req.batch_size is not None else 4
     runs = []
     for label, r in zip(_run_labels(req), req.runs):
-        d = r.model_dump(exclude_none=True)
-        d["label"] = label
+        d: dict = {"label": label}
+        if r.optimizer is not None:
+            d["optimizer"] = r.optimizer
+        if req.type == "concept":
+            # The strategy owns the schedule; the trainer derives the phase.
+            d["strategy"] = r.strategy
+        else:
+            defaults = (
+                CHARACTER_DEFAULTS if req.type == "character" else STYLE_DEFAULTS
+            )
+            steps = (
+                r.max_steps
+                if r.max_steps is not None
+                else calculate_max_steps(batch_size, req.type, None)
+            )
+            lr = (
+                r.learning_rate
+                if r.learning_rate is not None
+                else defaults["learning_rate"]
+            )
+            sched = (
+                r.scheduler if r.scheduler is not None else defaults["scheduler"]
+            )
+            d["phases"] = [
+                {"steps": steps, "learning_rate": lr, "scheduler": sched}
+            ]
         runs.append(d)
     return json.dumps({"runs": runs})
 
@@ -297,6 +332,7 @@ def train_defaults(
     max_steps: int | None = None,
     learning_rate: float | None = None,
     scheduler: str | None = None,
+    single_phase: bool = False,
 ) -> dict:
     """Effective training defaults for one (planned) run.
 
@@ -305,6 +341,8 @@ def train_defaults(
     ``learning_rate``/``scheduler``/``strategy`` override the type defaults
     the same way a run-plan entry does (the Train page previews each run
     with it); an invalid combination answers 400 instead of 500.
+    ``single_phase`` previews a run-plan A/B entry: one phase over the whole
+    budget instead of the type's multi-phase plan.
     """
     if type not in ("character", "style", "concept"):
         raise HTTPException(400, "type must be character, style or concept")
@@ -346,13 +384,25 @@ def train_defaults(
 
     phases: list[dict] = []
     if eff_steps is not None:
-        try:
-            phases = build_training_phases(
-                type, batch_size, eff_steps, eff_lr,
-                eff_scheduler or "cosine", strategy, eff_optimizer,
-            )
-        except ValueError as e:
-            raise HTTPException(400, str(e))
+        if single_phase and type != "concept":
+            # Run-plan A/B preview: one phase over the whole budget (one
+            # kohya run per plan entry), not the type's multi-phase plan.
+            phases = [
+                {
+                    "steps": eff_steps,
+                    "learning_rate": eff_lr,
+                    "scheduler": eff_scheduler or "cosine",
+                    "init_from_previous": False,
+                }
+            ]
+        else:
+            try:
+                phases = build_training_phases(
+                    type, batch_size, eff_steps, eff_lr,
+                    eff_scheduler or "cosine", strategy, eff_optimizer,
+                )
+            except ValueError as e:
+                raise HTTPException(400, str(e))
 
     repeats: int | None = None
     if dataset and eff_steps is not None:
