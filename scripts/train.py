@@ -1203,7 +1203,7 @@ def _run_single(
                         lora_name, existing_model)
             return
         print(f"ERROR: Output model already exists: {existing_model}", file=sys.stderr)
-        print(f"  Remove it or use --name / --output to choose a different path.", file=sys.stderr)
+        print("  Remove the existing file, or run with a different LoRA name.", file=sys.stderr)
         sys.exit(1)
 
     # Run-plan entries need separate manifests even though outputs stay flat.
@@ -1226,7 +1226,9 @@ def _run_single(
     resume_info = _get_resume_info(work_dir)
     if resume_info["incomplete"]:
         logger.info(
-            "Resuming incomplete run (was at step %d/%d)",
+            "Resuming incomplete run: completed phases are skipped, the "
+            "interrupted phase restarts from its beginning (last reported "
+            "step %d/%d)",
             resume_info["current_step"], resume_info["total_steps"],
         )
 
