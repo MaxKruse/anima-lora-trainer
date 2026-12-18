@@ -5,15 +5,83 @@ step renumbering).
 These exercise the pure helpers without a GPU.
 """
 
-import json
+import torch
+from safetensors import safe_open
+from safetensors.torch import load_file, save_file
 
 from scripts.train import (
     _build_config_from_params,
+    _clear_cancel_file,
     _cleanup_extra_checkpoints,
+    _plan_phases,
     _rename_checkpoints_to_total,
     _roll_phase_final,
+    _stamp_output_names,
 )
 from scripts.validation import build_training_phases
+
+
+class TestCancelFileClearing:
+    """A stale cancel file from a force-killed run must not insta-cancel
+    the next run with the same LoRA name (the trainer's finally-unlink is
+    the only other removal path and never runs under taskkill)."""
+
+    def test_clear_removes_existing_file(self, tmp_path):
+        path = tmp_path / "My-LoRA.cancel"
+        path.write_text("")
+        _clear_cancel_file(path)
+        assert not path.exists()
+
+    def test_clear_tolerates_missing_file(self, tmp_path):
+        _clear_cancel_file(tmp_path / "never.cancel")  # must not raise
+
+
+class TestOutputNameStamping:
+    """Rolled models carry the phase-suffixed output name in their metadata.
+
+    Phase runs train under {name}-phaseN so phase-local step files cannot
+    collide with overall-numbered checkpoints; the bookkeeping rolls the
+    files back to clean names, and the stamp rewrites the ss_output_name
+    metadata inside so it matches.
+    """
+
+    def _write(self, path, output_name):
+        save_file(
+            {"w": torch.zeros(4)},
+            str(path),
+            metadata={"ss_output_name": output_name, "ss_v2": "SDXL"},
+        )
+
+    def _meta(self, path):
+        with safe_open(str(path), framework="pt") as f:
+            return dict(f.metadata() or {})
+
+    def test_phase_suffix_rewritten_to_clean_name(self, tmp_path):
+        path = tmp_path / "My-LoRA.safetensors"
+        self._write(path, "My-LoRA-phase2")
+        _stamp_output_names(tmp_path, "My-LoRA")
+        meta = self._meta(path)
+        assert meta["ss_output_name"] == "My-LoRA"
+        assert meta["ss_v2"] == "SDXL"  # other keys untouched
+        assert load_file(str(path), device="cpu")["w"].shape == (4,)  # weights intact
+
+    def test_clean_name_is_no_op(self, tmp_path):
+        path = tmp_path / "My-LoRA.safetensors"
+        self._write(path, "My-LoRA")
+        _stamp_output_names(tmp_path, "My-LoRA")
+        assert self._meta(path)["ss_output_name"] == "My-LoRA"
+
+    def test_missing_metadata_is_skipped(self, tmp_path):
+        path = tmp_path / "My-LoRA.safetensors"
+        save_file({"w": torch.zeros(4)}, str(path))
+        _stamp_output_names(tmp_path, "My-LoRA")
+        assert self._meta(path) == {}
+
+    def test_step_checkpoints_stamped_too(self, tmp_path):
+        ckpt = tmp_path / "My-LoRA-step00000500.safetensors"
+        self._write(ckpt, "My-LoRA-phase1")
+        _stamp_output_names(tmp_path, "My-LoRA")
+        assert self._meta(ckpt)["ss_output_name"] == "My-LoRA"
 
 
 class TestConfigPhases:
@@ -190,6 +258,42 @@ class TestKohyaArgsScheduler:
         phase = {"steps": 100, "learning_rate": 0.0001, "init_from_previous": False}
         args = self._build(self._params(scheduler="linear"), tmp_path, phase)
         assert args.lr_scheduler == "linear"
+
+
+class TestPlanPhases:
+    """_plan_phases: the single phase-plan path shared by both run entries.
+
+    Automagic3 adapts the learning rate itself, so its runs collapse to a
+    single constant-LR phase; every other optimizer keeps the type's
+    two-phase plan.
+    """
+
+    def _params(self, **overrides):
+        p = {
+            "batch_size": 4,
+            "learning_rate": 0.0002,
+            "scheduler": "cosine",
+            "optimizer": "AdamW8Bit",
+        }
+        p.update(overrides)
+        return p
+
+    def test_character_two_phases_with_default_optimizer(self):
+        phases = _plan_phases(self._params(), "character", None, 1000)
+        assert [p["steps"] for p in phases] == [750, 250]
+
+    def test_character_single_phase_with_automagic3(self):
+        phases = _plan_phases(
+            self._params(optimizer="Automagic3"), "character", None, 1000
+        )
+        assert [p["steps"] for p in phases] == [1000]
+        assert phases[0]["scheduler"] == "constant"
+
+    def test_optimizer_match_is_case_insensitive(self):
+        phases = _plan_phases(
+            self._params(optimizer="automagic3"), "character", None, 1000
+        )
+        assert [p["steps"] for p in phases] == [1000]
 
 
 class TestCheckpointBookkeeping:

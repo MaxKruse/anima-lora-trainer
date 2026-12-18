@@ -111,7 +111,9 @@ function JobDetail({ job }: { job: JobView }) {
   useEffect(() => {
     setLive(job);
     setLogs(job.log_tail);
-    const es = new EventSource(api.jobStreamUrl(job.id));
+    // Start the replay after the seeded tail so log lines are not
+    // duplicated (the poll seed and the replay cover the same ring).
+    const es = new EventSource(api.jobStreamUrl(job.id, job.event_count));
     es.onmessage = (e) => {
       const ev = JSON.parse(e.data) as { type: string; line?: string; view?: JobView };
       if (ev.type === "log" && ev.line !== undefined) {
@@ -120,12 +122,13 @@ function JobDetail({ job }: { job: JobView }) {
           return next.length > 600 ? next.slice(-600) : next;
         });
       } else if (ev.type === "status" && ev.view) {
-        // 1 Hz status events carry no loss (sent every 4th tick); keep the
-        // last curve instead of blanking it.
+        // 1 Hz status events carry no curves (sent every 4th tick); keep
+        // the last ones instead of blanking them.
         const view = ev.view;
         setLive((prev) => ({
           ...view,
           loss: view.loss.length > 0 ? view.loss : prev.loss,
+          lr: view.lr.length > 0 ? view.lr : prev.lr,
         }));
       } else if (ev.type === "done") {
         es.close();
@@ -191,16 +194,29 @@ function JobDetail({ job }: { job: JobView }) {
       </div>
 
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
-        <div className="panel p-3">
-          <div className="label">Loss (current phase)</div>
-          <div className="mt-2">
-            <Sparkline points={live.loss} />
+        <div className="flex flex-col gap-3">
+          <div className="panel p-3">
+            <div className="label">Loss (current phase)</div>
+            <div className="mt-2">
+              <Sparkline points={live.loss} />
+            </div>
+            {live.error && (
+              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs text-danger">
+                {live.error}
+              </pre>
+            )}
           </div>
-          {live.error && (
-            <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs text-danger">
-              {live.error}
-            </pre>
-          )}
+          <div className="panel p-3">
+            <div className="label">LR (current phase)</div>
+            <div className="mt-2">
+              <Sparkline
+                points={live.lr}
+                stroke="var(--color-warn)"
+                format={(v) => v.toPrecision(3)}
+                emptyText="lr curve appears after the first steps"
+              />
+            </div>
+          </div>
         </div>
         <div className="panel flex flex-col p-3">
           <div className="label">Log</div>

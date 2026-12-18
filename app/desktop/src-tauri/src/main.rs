@@ -73,15 +73,28 @@ struct Backend {
 /// tree, so while work is in flight the window minimizes instead of closing.
 fn has_active_jobs() -> bool {
     let url = format!("http://{BACKEND_HOST}:{BACKEND_PORT}/api/jobs");
-    let Ok(resp) = reqwest::blocking::Client::builder()
+    let resp = match reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(1))
         .build()
         .and_then(|client| client.get(&url).send())
-    else {
-        return false;
+    {
+        Ok(resp) => resp,
+        Err(e) if e.is_timeout() => {
+            // The backend is listening but too slow to answer in 1s: it may
+            // well be alive with a training job in flight. Treat it as
+            // active and refuse the close instead of tree-killing the job.
+            return true;
+        }
+        Err(_) => {
+            // Connection refused (or any pre-response transport failure):
+            // nothing is listening, the backend is gone - closing is safe.
+            return false;
+        }
     };
     let Ok(jobs) = resp.json::<Vec<serde_json::Value>>() else {
-        return false;
+        // The backend answered but with an unexpected body: it is alive,
+        // so assume jobs may be running and block the close.
+        return true;
     };
     jobs.iter().any(|j| {
         j.get("status")

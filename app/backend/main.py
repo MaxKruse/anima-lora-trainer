@@ -6,6 +6,7 @@ Run from the project root:
 """
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -14,11 +15,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.backend import datasets as ds
 from app.backend import jobs as jm
@@ -57,8 +60,29 @@ def datasets_list() -> list[dict]:
     return ds.list_datasets()
 
 
+_DATASET_NAME_DRIVE = re.compile(r"^[A-Za-z]:")
+
+
+def _check_dataset_name(name: str) -> None:
+    """Reject dataset names that could escape DATASETS_DIR (400).
+
+    '.'/'..' climb out of the datasets root; separators and drive-letter
+    prefixes point somewhere else entirely. Every /api/datasets/<name>
+    route runs this first - the routes are where a browser can steer the
+    name (ds.safe_dataset_path roots at DATASETS_DIR / name unchecked).
+    """
+    if (
+        name in (".", "..")
+        or "/" in name
+        or "\\" in name
+        or _DATASET_NAME_DRIVE.match(name)
+    ):
+        raise HTTPException(400, "invalid dataset name")
+
+
 @router.get("/datasets/{name}")
 def dataset_detail(name: str) -> dict:
+    _check_dataset_name(name)
     if not (DATASETS_DIR / name).is_dir():
         raise HTTPException(status_code=404, detail="dataset not found")
     return ds.scan_dataset(name)
@@ -66,6 +90,7 @@ def dataset_detail(name: str) -> dict:
 
 @router.get("/datasets/{name}/images")
 def dataset_images(name: str) -> dict:
+    _check_dataset_name(name)
     if not (DATASETS_DIR / name).is_dir():
         raise HTTPException(status_code=404, detail="dataset not found")
     return {"images": ds.list_images(name)}
@@ -73,21 +98,24 @@ def dataset_images(name: str) -> dict:
 
 @router.get("/datasets/{name}/file")
 def dataset_file(name: str, p: str) -> FileResponse:
+    _check_dataset_name(name)
     path = ds.safe_dataset_path(name, p)
     if path is None:
         raise HTTPException(status_code=400, detail="bad or missing path")
     # FileResponse stats the file: etag + last-modified, so in-place
     # replacements (crop sweeps, validation conversions) revalidate.
-    return FileResponse(path, headers={"cache-control": "public, max-age=86400"})
+    return FileResponse(path, headers={"cache-control": "no-cache"})
 
 
 @router.get("/datasets/{name}/caption")
 def dataset_caption(name: str, p: str) -> dict:
+    _check_dataset_name(name)
     return {"caption": ds.read_caption(name, p)}
 
 
 @router.post("/datasets/{name}/validate")
 def dataset_validate(name: str, req: ValidateRequest) -> dict:
+    _check_dataset_name(name)
     if not (DATASETS_DIR / name).is_dir():
         raise HTTPException(status_code=404, detail="dataset not found")
     # Lazy import: pulls PIL and the validation helpers only when needed.
@@ -104,6 +132,27 @@ def dataset_validate(name: str, req: ValidateRequest) -> dict:
         "warnings": warnings,
         "validation": ds.scan_dataset(name)["validation"],
     }
+
+
+class RunSpec(BaseModel):
+    """One A/B/C... run of a plan: per-run overrides on top of the plan."""
+
+    # The label becomes <Name>-<Label> (cancel files, output dirs), so it
+    # must stay file-name-safe; the trainer's _parse_run_plan enforces the
+    # same charset.
+    label: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,16}$")
+    optimizer: str | None = None
+    scheduler: str | None = None
+    max_steps: int | None = None
+    learning_rate: float | None = None
+    strategy: Literal["constant", "cosine-floor", "cosine-restarts"] | None = None
+
+    @field_validator("learning_rate")
+    @classmethod
+    def _finite_learning_rate(cls, v: float | None) -> float | None:
+        if v is not None and not math.isfinite(v):
+            raise ValueError("learning_rate must be a finite number")
+        return v
 
 
 class TrainRequest(BaseModel):
@@ -124,6 +173,77 @@ class TrainRequest(BaseModel):
     compile: bool | None = None  # None = default (off); True → --compile
     no_gradient_checkpointing: bool = False
     no_cache_latents: bool = False
+    # A/B/C... comparison runs. When present, each run is trained
+    # sequentially (one LoRA per run) and the flat per-run fields
+    # (lr/optimizer/scheduler/max_steps/strategy) must be absent.
+    runs: list[RunSpec] = []
+
+    @field_validator("lr")
+    @classmethod
+    def _finite_lr(cls, v: float | None) -> float | None:
+        if v is not None and not math.isfinite(v):
+            raise ValueError("lr must be a finite number")
+        return v
+
+
+_PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+# Flat fields a run plan owns per run (conflict-checked in _validate_run_plan).
+_PLAN_OWNED_FIELDS = ("lr", "max_steps", "optimizer", "scheduler", "strategy")
+
+
+def _run_labels(req: TrainRequest) -> list[str]:
+    """Resolved labels per run (explicit or A, B, C...)."""
+    labels = []
+    for i, r in enumerate(req.runs):
+        label = (r.label or "").strip()
+        labels.append(label or (_PLAN_LABELS[i] if i < len(_PLAN_LABELS) else str(i + 1)))
+    return labels
+
+
+def _validate_run_plan(req: TrainRequest) -> None:
+    """Reject run-plan combinations the trainer would reject anyway (400s)."""
+    from scripts.validation import is_automagic3_optimizer
+
+    bad = [f for f in _PLAN_OWNED_FIELDS if getattr(req, f) is not None]
+    if bad:
+        raise HTTPException(
+            400,
+            "the run plan defines " + ", ".join(bad)
+            + " per run - do not also set them at plan level",
+        )
+    labels = _run_labels(req)
+    dupes = {label for label in labels if labels.count(label) > 1}
+    if dupes:
+        raise HTTPException(400, f"duplicate run label(s): {', '.join(sorted(dupes))}")
+    for label, r in zip(labels, req.runs):
+        if req.type == "concept":
+            if r.strategy is None:
+                raise HTTPException(
+                    400,
+                    f"concept run {label!r} needs a strategy "
+                    "(constant / cosine-floor / cosine-restarts)",
+                )
+            if is_automagic3_optimizer(r.optimizer):
+                raise HTTPException(
+                    400,
+                    f"concept run {label!r}: Automagic3 is not supported for "
+                    "concept training (strategies own the LR schedule)",
+                )
+        elif r.strategy is not None:
+            raise HTTPException(
+                400, f"run {label!r}: strategy is concept-only, but type is {req.type}"
+            )
+
+
+def _run_plan_json(req: TrainRequest) -> str:
+    """Serialize the run plan for --run-plan (labels resolved, Nones dropped)."""
+    runs = []
+    for label, r in zip(_run_labels(req), req.runs):
+        d = r.model_dump(exclude_none=True)
+        d["label"] = label
+        runs.append(d)
+    return json.dumps({"runs": runs})
 
 
 def _build_train_args(req: TrainRequest) -> list[str]:
@@ -135,20 +255,25 @@ def _build_train_args(req: TrainRequest) -> list[str]:
         args += ["--network-dim", str(req.network_dim)]
     if req.alpha is not None:
         args += ["--alpha", str(req.alpha)]
-    if req.lr is not None:
-        args += ["--lr", f"{req.lr}"]
     if req.batch_size is not None:
         args += ["--bs", str(req.batch_size)]
-    if req.max_steps is not None:
-        args += ["--max-steps", str(req.max_steps)]
-    if req.optimizer is not None:
-        args += ["--optimizer", req.optimizer]
-    if req.scheduler is not None:
-        args += ["--scheduler", req.scheduler]
     if req.repeats is not None:
         args += ["--repeats", str(req.repeats)]
-    if req.strategy is not None:
-        args += ["--strategy", req.strategy]
+    if req.runs:
+        _validate_run_plan(req)
+        args += ["--run-plan", _run_plan_json(req)]
+    else:
+        # Legacy flat single-run form.
+        if req.lr is not None:
+            args += ["--lr", f"{req.lr}"]
+        if req.max_steps is not None:
+            args += ["--max-steps", str(req.max_steps)]
+        if req.optimizer is not None:
+            args += ["--optimizer", req.optimizer]
+        if req.scheduler is not None:
+            args += ["--scheduler", req.scheduler]
+        if req.strategy is not None:
+            args += ["--strategy", req.strategy]
     if req.rebalance is False:
         args += ["--no-rebalance-buckets"]
     if req.vae_2d is False:
@@ -168,11 +293,18 @@ def train_defaults(
     dataset: str | None = None,
     batch_size: int = 4,
     strategy: str | None = None,
+    optimizer: str | None = None,
+    max_steps: int | None = None,
+    learning_rate: float | None = None,
+    scheduler: str | None = None,
 ) -> dict:
-    """Effective training defaults for (type, dataset, batch size).
+    """Effective training defaults for one (planned) run.
 
     Computed with the same functions the training run uses, so the UI shows
-    exactly what an empty-override run would do.
+    exactly what the run would do. The optional ``optimizer``/``max_steps``/
+    ``learning_rate``/``scheduler``/``strategy`` override the type defaults
+    the same way a run-plan entry does (the Train page previews each run
+    with it); an invalid combination answers 400 instead of 500.
     """
     if type not in ("character", "style", "concept"):
         raise HTTPException(400, "type must be character, style or concept")
@@ -195,41 +327,46 @@ def train_defaults(
         "concept": CONCEPT_DEFAULTS,
     }[type]
 
-    max_steps: int | None
-    scheduler: str | None
+    eff_steps: int | None
+    eff_scheduler: str | None
     if type == "concept":
         if strategy is not None and strategy not in CONCEPT_STRATEGIES:
             raise HTTPException(400, f"unknown strategy: {strategy}")
-        max_steps = (
+        eff_steps = max_steps if max_steps is not None else (
             calculate_max_steps(batch_size, type, strategy) if strategy else None
         )
-        scheduler = None  # the strategy owns the schedule
+        eff_scheduler = None  # the strategy owns the schedule
     else:
-        max_steps = calculate_max_steps(batch_size, type)
-        scheduler = defaults["scheduler"]
-
-    phases = (
-        build_training_phases(
-            type, batch_size, max_steps, defaults["learning_rate"],
-            "cosine", strategy,
+        eff_steps = max_steps if max_steps is not None else calculate_max_steps(
+            batch_size, type
         )
-        if max_steps is not None
-        else []
-    )
+        eff_scheduler = scheduler or defaults["scheduler"]
+    eff_lr = learning_rate if learning_rate is not None else defaults["learning_rate"]
+    eff_optimizer = optimizer or defaults["optimizer"]
+
+    phases: list[dict] = []
+    if eff_steps is not None:
+        try:
+            phases = build_training_phases(
+                type, batch_size, eff_steps, eff_lr,
+                eff_scheduler or "cosine", strategy, eff_optimizer,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     repeats: int | None = None
-    if dataset and max_steps is not None:
+    if dataset and eff_steps is not None:
         num_images = ds.scan_dataset(dataset)["images"]
         if num_images > 0:
-            repeats = calculate_repeats(num_images, batch_size, max_steps)
+            repeats = calculate_repeats(num_images, batch_size, eff_steps)
 
     resp: dict = {
         "network_dim": defaults["network_dim"],
         "alpha": defaults["network_alpha"],
-        "learning_rate": defaults["learning_rate"],
-        "optimizer": defaults["optimizer"],
-        "scheduler": scheduler,
-        "max_steps": max_steps,
+        "learning_rate": eff_lr,
+        "optimizer": eff_optimizer,
+        "scheduler": eff_scheduler,
+        "max_steps": eff_steps,
         "repeats": repeats,
         "phases": phases,
     }
@@ -253,12 +390,21 @@ def train_start(req: TrainRequest) -> dict:
             status_code=400,
             detail="dataset not validated - run Validate on the dataset first",
         )
-    if jm.running_train_job() is not None:
+    lora_name = req.name or derive_lora_name(req.dataset, req.type)
+    args = _build_train_args(req)  # 400s on invalid plans before the slot is touched
+    # Atomic one-GPU gate: check+reserve under one lock, so two concurrent
+    # POSTs cannot both pass. The slot is held only across the spawn; from
+    # then on the live job itself answers 409.
+    if not jm.reserve_train_slot():
         raise HTTPException(
             status_code=409, detail="a training job is already running (one GPU)"
         )
-    lora_name = req.name or derive_lora_name(req.dataset, req.type)
-    job = jm.start_training(req.dataset, req.type, lora_name, _build_train_args(req))
+    try:
+        job = jm.start_training(req.dataset, req.type, lora_name, args)
+    finally:
+        # The slot is held only across the spawn (also on failure): from
+        # here the live job itself answers 409 via reserve's liveness check.
+        jm.release_train_slot()
     return {"job_id": job.id}
 
 
@@ -480,6 +626,7 @@ def download_start(req: DownloadRequest) -> dict:
 @router.post("/datasets/{name}/open")
 def dataset_open(name: str, p: str = "") -> dict:
     """Open the dataset root (or a subfolder under it) in the file manager."""
+    _check_dataset_name(name)
     ds_dir = DATASETS_DIR / name
     if not ds_dir.is_dir():
         raise HTTPException(404, "dataset not found")
@@ -499,14 +646,6 @@ def dataset_open(name: str, p: str = "") -> dict:
 @router.get("/jobs")
 def jobs_list() -> list[dict]:
     return [j.view() for j in jm.list_jobs()]
-
-
-@router.get("/jobs/{job_id}")
-def job_get(job_id: str) -> dict:
-    job = jm.get_job(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="job not found")
-    return job.view()
 
 
 @router.post("/jobs/{job_id}/cancel")
@@ -543,12 +682,39 @@ def job_stream(job_id: str, after: int = 0) -> StreamingResponse:
 
 
 app = FastAPI(title="Anima Studio")
+
+
+@app.exception_handler(RequestValidationError)
+def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 in the standard detail shape, but non-finite floats echoed as
+    strings: NaN/inf are not JSON-serializable and Starlette renders
+    responses with allow_nan=False, so the default handler would crash the
+    response (500) instead of answering 422 for e.g. lr=NaN."""
+    detail = jsonable_encoder(exc.errors())
+    for err in detail:
+        if isinstance(err.get("input"), float) and not math.isfinite(err["input"]):
+            err["input"] = repr(err["input"])
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 # Surface runs interrupted by a previous backend restart (read-only entries).
 jm.scan_disk_jobs()
-# Tauri's webview can load the backend from a non-http origin; keep dev
-# flexible. Same-origin in normal operation.
+# Clear dead job-*.json artifacts of the old manifest scheme; .cancel files
+# and everything else in the jobs dir survive.
+jm.sweep_stale_artifacts()
+# Only the app's own origins may call the API: Tauri's WebView2 serves the
+# frontend from http://tauri.localhost, plus the backend's own port for dev.
+# Any other origin gets no CORS headers, so state-changing endpoints are
+# same-origin only now (the browser blocks cross-site requests outright).
 app.add_middleware(
-    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
+    CORSMiddleware,
+    allow_origins=[
+        "http://tauri.localhost",
+        "http://localhost:10200",
+        "http://127.0.0.1:10200",
+    ],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 app.include_router(router)
 

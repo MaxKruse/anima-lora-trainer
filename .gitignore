@@ -32,9 +32,6 @@ Thumbs.db
 # training job artifacts
 /jobs
 
-# output directories inside datasets (training results)
-datasets/*/out/
-
 # app (Anima Studio)
 app/web/node_modules/
 app/bin/

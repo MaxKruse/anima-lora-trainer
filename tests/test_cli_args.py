@@ -65,6 +65,28 @@ def test_no_rebalance_buckets_disables():
     assert params["rebalance_buckets"] is False
 
 
+def test_default_optimizer_is_automagic3():
+    # Character/style default to the self-adapting optimizer.
+    assert _parse([])["optimizer"] == "Automagic3"
+
+
+def test_explicit_optimizer_wins_over_default():
+    assert _parse(["--optimizer", "AdamW8Bit"])["optimizer"] == "AdamW8Bit"
+
+
+def test_nan_lr_rejected():
+    # NaN passes a <= 0 check; reject non-finite at the boundary.
+    with pytest.raises(SystemExit):
+        _parse(["--lr", "nan"])
+
+
+def test_concept_keeps_adamw8bit_default():
+    # Concept strategies own the LR schedule; Automagic3 is rejected there.
+    parser = build_parser()
+    args = parser.parse_args(["--type", "concept", "--dataset", "datasets/x"])
+    assert parse_params(args, "concept")["optimizer"] == "AdamW8Bit"
+
+
 def test_rebalance_buckets_flag_removed():
     """Rebalance is on by default; the no-op --rebalance-buckets opt-in is gone."""
     parser = build_parser()

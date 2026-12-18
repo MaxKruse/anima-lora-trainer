@@ -205,7 +205,9 @@ function PrepPanel({
       case "extract":
         return ds.has_downloads;
       case "cluster":
-        return ds.scratch.frames;
+        // The backend preflight requires .scratch/index.csv (not just the
+        // frames dir); gate on the same signal so the stage never 400s.
+        return ds.scratch_index;
       case "materialize":
         return ds.scratch.clustered;
       case "dedupe":
@@ -221,7 +223,7 @@ function PrepPanel({
   useEffect(() => {
     setSelected((sel) => sel.filter((s) => available(s)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ds.has_downloads, ds.scratch.frames, ds.scratch.clustered, ds.images]);
+  }, [ds.has_downloads, ds.scratch_index, ds.scratch.clustered, ds.images]);
 
   const run = async () => {
     if (selected.length === 0 || running) return;

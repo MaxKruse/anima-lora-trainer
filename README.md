@@ -131,7 +131,7 @@ Then open <http://127.0.0.1:10200>.
 
 ### Desktop app (Tauri)
 
-`app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / hide / quit).
+`app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / quit).
 
 **Building the setup exe from source.** Prerequisites: [Rust](https://rustup.rs) (cargo), [bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), and the WebView2 runtime (ships with Edge on Windows 10/11). The two sidecars build from the private `tools/` submodules - clone the repo with access to those repos (see the limitations below). Then, from the repo root:
 
@@ -149,8 +149,8 @@ Running from a repo checkout instead of the installer: the app uses the checkout
 
 1. **Download** tab - dataset name + query (usually the poster username), rate limit, max files → lands in `datasets/<name>/downloads/`
 2. **Datasets** → open a dataset → **prep pipeline** panel - check the stages you want (media download: extract → cluster → materialize; image download: dedupe; then crop sweep, quality enhance) → **Run stages**; they auto-advance and stop on the first failure
-3. **Validate** the dataset → **Train** tab - the form is pre-filled with the exact parameters the Python logic will use (they update live when you change type, dataset, or batch size)
-4. **Jobs** tab - live log tail and step/loss sparkline, cancel
+3. **Validate** the dataset → **Train** tab - build the run list (A/B/C...: optimizer, scheduler, steps, lr per run), preview each run's plan live, and save setups as named presets
+4. **Jobs** tab - live log tail, step/loss/LR sparklines, cancel
 
 **Limitations**
 
@@ -158,7 +158,7 @@ Running from a repo checkout instead of the installer: the app uses the checkout
 - Jobs are tracked in the backend's memory: restarting it loses live tracking, but the backend re-surfaces runs that were left on disk as read-only failed entries.
 - Downloads need network access to rule34; the rate limit and file cap are configurable (2400/min and 1000 files by default).
 - The `tools/` submodules are **private** GitHub repos (`MaxKruse/rust34-downloader`, `MaxKruse/rust-image-resizer`) - cloning them needs an SSH key or token with access to your account.
-- Desktop mode: quitting the app kills the backend tree, including any in-flight job.
+- Desktop mode: quitting from the tray kills the backend tree, including any in-flight job. Closing the window while a job is starting or running is refused (the window minimizes instead), so jobs survive accidental closes.
 
 ## Dataset Requirements
 
@@ -278,6 +278,32 @@ uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/
 
 **Defaults:** dim=16, alpha=1, lr=0.0001, per-strategy step budget (see table). Sweep output lands in numbered run dirs, one LoRA each: `out/sweep-1/<Name>-Concept-Sweep1.safetensors`, `out/sweep-2/...-Sweep2`, `out/sweep-3/...-Sweep3` (strategy identity is recorded in each `training_config.json`). `--scheduler` is not supported for concept (each strategy owns its schedule); `--max-steps` only applies to a single `--strategy` run. Re-running a sweep skips strategies whose model already exists.
 
+### Automagic3 (`--optimizer Automagic3`)
+
+A self-adapting optimizer (vendored from [ostris/ai-toolkit](https://github.com/ostris/ai-toolkit), MIT), the **default for character and style runs**. It adjusts its own learning rate every step by "polarity voting": the LR rises while update directions stay consistent, falls when signs start alternating (the overshoot signature), and holds on noise. Because the optimizer owns the schedule, character/style runs become a **single-phase constant plan** over the whole budget (no 75/25 or 50/50 split) and the LR scheduler is disabled. Not available for concept runs (their strategies own the schedule).
+
+```bash
+uv run python scripts/train.py --type character --dataset datasets/emiru/ --optimizer Automagic3
+```
+
+`--lr` is the launch point (the controller adapts away from it), and the adapted LR is logged every step. In the Studio app the Jobs page shows a live LR sparkline next to the loss curve - that curve is the thing to watch.
+
+### Run plans (A/B/C... comparisons)
+
+`--run-plan` trains a list of per-run configurations sequentially in one job - one LoRA per run, so you can compare optimizers, schedulers and step budgets on the same dataset:
+
+```bash
+uv run python scripts/train.py --type character --dataset datasets/emiru/ \
+  --run-plan '{"runs": [
+    {"label": "A", "optimizer": "Automagic3", "max_steps": 400},
+    {"label": "B", "optimizer": "AdamW8Bit", "max_steps": 400}
+  ]}'
+```
+
+Every field is optional (type defaults apply); labels default to A, B, C.... With more than one run the outputs land in `out/run-N/<Name>-<Label>.safetensors`, and re-running the plan skips runs whose LoRA already exists. A single run stays flat, like any single run. The CLI concept sweep (`--type concept` without flags) is unchanged - a plan generalizes it to any parameter comparison.
+
+In the Studio app the Train page is this editor: add/remove runs, set optimizer / scheduler / max steps / lr per run (concept: strategy), see each run's phase plan previewed live, and save the whole setup as a named preset.
+
 ### Custom Parameters
 
 Override any default:
@@ -326,8 +352,9 @@ echo > jobs/<lora-name>.cancel
 | `--batch-size`, `--bs` | 4 | Training batch size |
 | `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; split into two phases: character 75/25, style 50/50; concept: per-strategy budget) |
 | `--strategy` | all (concept sweep) | Concept strategy: `constant`, `cosine-floor` or `cosine-restarts` (concept only; default sweeps all three, see Concept Training) |
-| `--optimizer` | AdamW8Bit | Optimizer type |
-| `--scheduler`, `-s` | cosine | LR scheduler, applied to all phases (with the default, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2) |
+| `--run-plan` | - | JSON A/B/C... run plan (see Run plans); conflicts with `--strategy`/`--scheduler`/`--optimizer`/`--lr`/`--max-steps` |
+| `--optimizer` | Automagic3 (char/style), AdamW8Bit (concept) | Optimizer type; `Automagic3` = self-adapting LR, single-phase plan (default for character/style - see above); `AdamW8Bit` = the classic two-phase plan |
+| `--scheduler`, `-s` | cosine | LR scheduler for AdamW8Bit runs (Automagic3 owns its own LR); with AdamW8Bit, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2 |
 | `--resolution` | 768 | Image resolution (768-1024) |
 | `--repeats`, `-r` | auto | Override num_repeats (auto: single epoch covering the full step budget) |
 | `--mixed-precision` | bf16 | fp16 / bf16 / no |
@@ -354,9 +381,9 @@ echo > jobs/<lora-name>.cancel
 | `network_alpha` | 1 | Effective scale 0.125 - lets you prompt detail in/out |
 | `learning_rate` | 0.0002 | Aggressive but stable with cosine decay; the phase 2 detail pass runs constant at 1/5 of this LR |
 | `batch_size` | 4 | Balanced gradient signal vs VRAM (~17GB), sweet spot for default params |
-| `max_steps` | 1000 total (bs=4) | Two phases: 75% cosine at full LR (identity) + 25% constant at LR/5 (shading/detail), auto-scaled from batch_size (see below) |
-| `optimizer` | AdamW8Bit | Memory-efficient, no convergence sacrifice |
-| `scheduler` | cosine (phase 1) / constant (phase 2) | Phase 1: smooth cosine decay from peak LR to near-zero; phase 2: the reduced LR/5 held constant |
+| `max_steps` | 1000 total (bs=4) | Auto-scaled from batch_size. Default optimizer (Automagic3) trains it as one constant-LR phase; with `--optimizer AdamW8Bit` it splits 75% cosine at full LR (identity) + 25% constant at LR/5 (shading/detail) |
+| `optimizer` | Automagic3 | Self-adapting LR: rises while update directions stay consistent, falls when they alternate; the optimizer owns the schedule (single-phase plan) |
+| `scheduler` | owned by the optimizer | Automagic3 adapts its own LR every step; with AdamW8Bit: phase 1 cosine decay from peak LR, phase 2 constant at LR/5 |
 | `mixed_precision` | bf16 | Required for Anima/Qwen3 |
 | `timestep_sampling` | sigmoid | Focuses on mid-to-high noise levels |
 | `caption_tag_dropout` | 0.1 | 10% random tag drops - better generalization |

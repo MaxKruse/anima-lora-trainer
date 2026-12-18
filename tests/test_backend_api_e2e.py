@@ -33,14 +33,18 @@ def studio(tmp_path_factory):
     jobs_dir.mkdir()
 
     import app.backend.jobs as jm
+    from app.backend import datasets as ds
 
     originals = {
         "jm": {n: getattr(jm, n) for n in ("PROJECT_ROOT", "DATASETS_DIR", "JOBS_DIR", "_JOBS")},
+        # scan_dataset/list_images root at the datasets module's own binding.
+        "ds": {"DATASETS_DIR": ds.DATASETS_DIR},
     }
     jm.PROJECT_ROOT = root
     jm.DATASETS_DIR = datasets
     jm.JOBS_DIR = jobs_dir
     jm._JOBS = {}
+    ds.DATASETS_DIR = datasets
     # First import of main runs scan_disk_jobs() - against the tmp tree.
     from app.backend import main
 
@@ -57,6 +61,8 @@ def studio(tmp_path_factory):
     finally:
         for name, value in originals["jm"].items():
             setattr(jm, name, value)
+        for name, value in originals["ds"].items():
+            setattr(ds, name, value)
         for name, value in originals["main"].items():
             setattr(main, name, value)
 
@@ -80,15 +86,17 @@ def train(studio, dataset: str) -> str:
     return r.json()["job_id"]
 
 
-def get_job(studio, job_id: str) -> dict:
-    r = studio.client.get(f"/api/jobs/{job_id}")
+def get_job(studio, job_id: str) -> dict | None:
+    """Job snapshot from the /api/jobs list: the single-job route is gone,
+    and the list entries carry event_count for SSE resume."""
+    r = studio.client.get("/api/jobs")
     assert r.status_code == 200, r.text
-    return r.json()
+    return next((j for j in r.json() if j["id"] == job_id), None)
 
 
 def wait_terminal(studio, job_id: str, timeout: float = 20.0) -> dict:
     assert wait_for(
-        lambda: get_job(studio, job_id)["status"] in TERMINAL, timeout
+        lambda: (get_job(studio, job_id) or {}).get("status") in TERMINAL, timeout
     ), f"job {job_id} never reached a terminal state"
     return get_job(studio, job_id)
 
@@ -115,7 +123,9 @@ def test_one_gpu_gate(studio, monkeypatch):
     make_dataset(studio, "e2eb")
     make_dataset(studio, "e2ec")
     job_id = train(studio, "e2eb")
-    assert wait_for(lambda: get_job(studio, job_id)["status"] == "running", 10)
+    assert wait_for(
+        lambda: (get_job(studio, job_id) or {}).get("status") == "running", 10
+    )
 
     r = studio.client.post(
         "/api/train", json={"dataset": "e2ec", "type": "character"}
@@ -125,6 +135,40 @@ def test_one_gpu_gate(studio, monkeypatch):
     wait_terminal(studio, job_id)
     second = train(studio, "e2ec")  # gate opens once the first job finished
     wait_terminal(studio, second)
+
+
+def test_single_job_route_gone(studio, monkeypatch):
+    """The single-job GET /api/jobs/<id> is deleted: clients seed from the
+    /api/jobs list and follow the SSE stream. A job that exists must still
+    404 there - the route is gone, not the job."""
+    monkeypatch.setenv("STUB_SLEEP", "0")
+    make_dataset(studio, "e2e-noroute")
+    job_id = train(studio, "e2e-noroute")
+    assert get_job(studio, job_id) is not None  # listed...
+    assert studio.client.get(f"/api/jobs/{job_id}").status_code == 404  # not here
+    assert get_job(studio, job_id) is not None  # ...still listed
+    wait_terminal(studio, job_id)  # leave no live job for the next test
+
+
+def test_job_list_carries_event_count(studio, monkeypatch):
+    """The list entries expose the SSE sequence number, and the stream's
+    ?after= resumes from it: a finished job reconnected past its last event
+    gets straight to the terminal done event, nothing replayed."""
+    monkeypatch.setenv("STUB_SLEEP", "0")
+    make_dataset(studio, "e2e-evcount")
+    job_id = train(studio, "e2e-evcount")
+    wait_terminal(studio, job_id)
+    listed = {j["id"]: j for j in studio.client.get("/api/jobs").json()}
+    count = listed[job_id]["event_count"]
+    assert isinstance(count, int) and count > 0
+
+    with studio.client.stream(
+        "GET", f"/api/jobs/{job_id}/stream", params={"after": count}
+    ) as r:
+        lines = [ln for ln in r.iter_lines() if ln.startswith("data: ")]
+    events = [json.loads(ln[len("data: "):]) for ln in lines]
+    assert len(events) == 1 and events[0]["type"] == "done"
+    assert events[0]["status"] == "completed"
 
 
 def test_sse_stream_ends_with_done(studio, monkeypatch):
@@ -190,3 +234,266 @@ def test_interrupted_run_does_not_block_close(studio):
     # The desktop shell's close gate reads exactly this: no job may report
     # starting/running, or the window can never be closed.
     assert not any(j["status"] in ("starting", "running") for j in jobs)
+
+
+# ===========================================================================
+# Dataset name guard (path traversal)
+# ===========================================================================
+
+class TestDatasetNameGuard:
+    """/api/datasets/<name> must not let a crafted name escape the datasets
+    root. Percent-encoded dots/colons arrive decoded as '.'/'..'/'C:' and
+    the guard 400s them (a literal '/' never matches the route at all)."""
+
+    def test_dot_names_rejected_on_every_endpoint(self, studio):
+        for url in ("/api/datasets/%2E", "/api/datasets/%2E%2E"):
+            assert studio.client.get(url).status_code == 400, url
+            assert studio.client.get(f"{url}/images").status_code == 400, url
+            assert studio.client.get(
+                f"{url}/file", params={"p": "x"}
+            ).status_code == 400, url
+            assert studio.client.get(
+                f"{url}/caption", params={"p": "x"}
+            ).status_code == 400, url
+            assert studio.client.post(f"{url}/validate", json={}).status_code == 400, url
+            assert studio.client.post(f"{url}/open").status_code == 400, url
+
+    def test_separator_and_drive_names_rejected(self, studio):
+        for url in ("/api/datasets/a%5Cb", "/api/datasets/C%3A", "/api/datasets/c%3Ax"):
+            assert studio.client.get(url).status_code == 400, url
+
+
+def test_dataset_status_exposes_scratch_index(studio):
+    """The UI gates the cluster prep stage on .scratch/index.csv - the same
+    file the backend preflight requires - so the status payload must expose
+    it instead of the client guessing."""
+    ds = make_dataset(studio, "e2e-scratch")
+    status = studio.client.get("/api/datasets/e2e-scratch").json()
+    assert status["scratch_index"] is False
+    (ds / ".scratch").mkdir()
+    (ds / ".scratch" / "index.csv").write_text("header", encoding="utf-8")
+    status = studio.client.get("/api/datasets/e2e-scratch").json()
+    assert status["scratch_index"] is True
+
+
+# ===========================================================================
+# /api/defaults with an optimizer override
+# ===========================================================================
+
+class TestDefaultsOptimizer:
+    """/api/defaults reflects the optimizer's phase plan.
+
+    Automagic3 adapts the LR itself: the plan preview collapses to a single
+    constant-LR phase, exactly like a run with --optimizer Automagic3.
+    """
+
+    def test_default_optimizer_is_single_phase(self, studio):
+        # Automagic3 is the default optimizer: single constant-LR phase.
+        r = studio.client.get("/api/defaults", params={"type": "character"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["optimizer"] == "Automagic3"
+        assert len(body["phases"]) == 1
+
+    def test_adamw8bit_keeps_two_phases(self, studio):
+        r = studio.client.get(
+            "/api/defaults", params={"type": "character", "optimizer": "AdamW8Bit"}
+        )
+        assert r.status_code == 200
+        assert len(r.json()["phases"]) == 2
+
+    def test_defaults_honour_custom_steps_and_scheduler(self, studio):
+        r = studio.client.get(
+            "/api/defaults",
+            params={"type": "character", "batch_size": 4, "max_steps": 400,
+                    "scheduler": "constant"},
+        )
+        assert r.status_code == 200
+        body = r.json()
+        assert body["max_steps"] == 400
+        phases = body["phases"]
+        assert sum(p["steps"] for p in phases) == 400
+        # An explicit non-cosine scheduler is applied verbatim to all phases.
+        assert all(p["scheduler"] == "constant" for p in phases)
+
+    def test_automagic3_defaults_single_constant_phase(self, studio):
+        r = studio.client.get(
+            "/api/defaults",
+            params={"type": "character", "optimizer": "Automagic3"},
+        )
+        assert r.status_code == 200
+        phases = r.json()["phases"]
+        assert len(phases) == 1
+        assert phases[0]["scheduler"] == "constant"
+        assert phases[0]["steps"] == 1000  # full character budget at bs=4
+        # The requested optimizer is echoed back (the UI re-fills its field
+        # from the response; a stale default would clobber what was typed).
+        assert r.json()["optimizer"] == "Automagic3"
+
+
+# ===========================================================================
+# Run plans (A/B/C... comparison runs)
+# ===========================================================================
+
+class TestTrainRunPlan:
+    """POST /api/train with a user-defined run plan.
+
+    The plan travels as --run-plan <json>; per-run fields (optimizer,
+    scheduler, steps, lr, strategy) must not also arrive as flat flags.
+    """
+
+    def test_runs_carry_run_plan_arg(self, studio):
+        make_dataset(studio, "e2e-plan")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan",
+                "type": "character",
+                "runs": [
+                    {"label": "A", "optimizer": "Automagic3",
+                     "scheduler": "constant", "max_steps": 400},
+                    {"optimizer": "AdamW8Bit", "max_steps": 800},
+                ],
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        assert "--run-plan" in cmd
+        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
+        assert [x["label"] for x in plan["runs"]] == ["A", "B"]
+        assert plan["runs"][0]["optimizer"] == "Automagic3"
+        assert plan["runs"][1]["max_steps"] == 800
+        # Per-run fields must not leak into flat CLI flags.
+        assert "--optimizer" not in cmd
+        assert "--scheduler" not in cmd
+        assert "--max-steps" not in cmd
+        wait_terminal(studio, job_id)
+
+    def test_labels_auto_assigned_when_missing(self, studio):
+        make_dataset(studio, "e2e-plan-lbl")
+        r = studio.client.post(
+            "/api/train",
+            json={"dataset": "e2e-plan-lbl", "type": "character", "runs": [{}, {}]},
+        )
+        assert r.status_code == 200, r.text
+        cmd = studio.jm._JOBS[r.json()["job_id"]].command
+        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
+        assert [x["label"] for x in plan["runs"]] == ["A", "B"]
+        wait_terminal(studio, r.json()["job_id"])
+
+    def test_plan_conflicts_with_flat_fields(self, studio):
+        make_dataset(studio, "e2e-plan-conf")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan-conf",
+                "type": "character",
+                "optimizer": "AdamW8Bit",
+                "runs": [{}],
+            },
+        )
+        assert r.status_code == 400
+
+    def test_concept_runs_need_strategy(self, studio):
+        make_dataset(studio, "e2e-plan-cs")
+        r = studio.client.post(
+            "/api/train",
+            json={"dataset": "e2e-plan-cs", "type": "concept", "runs": [{}]},
+        )
+        assert r.status_code == 400
+
+    def test_concept_rejects_automagic3_run(self, studio):
+        make_dataset(studio, "e2e-plan-ca")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan-ca",
+                "type": "concept",
+                "runs": [{"strategy": "constant", "optimizer": "Automagic3"}],
+            },
+        )
+        assert r.status_code == 400
+
+    def test_duplicate_labels_rejected(self, studio):
+        make_dataset(studio, "e2e-plan-dup")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan-dup",
+                "type": "character",
+                "runs": [{"label": "A"}, {"label": "A"}],
+            },
+        )
+        assert r.status_code == 400
+
+    def test_bad_labels_rejected(self, studio):
+        """Labels become <Name>-<Label> cancel files and output dirs, so the
+        charset contract is enforced on RunSpec itself: pydantic rejects the
+        request before the route runs (422, not the route's 400s)."""
+        make_dataset(studio, "e2e-plan-badlbl")
+        for bad in ["bad label", "A" * 17, "", "label!"]:
+            r = studio.client.post(
+                "/api/train",
+                json={
+                    "dataset": "e2e-plan-badlbl",
+                    "type": "character",
+                    "runs": [{"label": bad}],
+                },
+            )
+            assert r.status_code == 422, (bad, r.text)
+
+    def test_non_finite_lr_rejected(self, studio):
+        """NaN/inf would poison the LR schedule (and reach the CLI as
+        'nan'): both the flat lr and per-run learning_rate are rejected."""
+        make_dataset(studio, "e2e-plan-nanlr")
+        bodies = [
+            {"dataset": "e2e-plan-nanlr", "type": "character", "lr": float("nan")},
+            {"dataset": "e2e-plan-nanlr", "type": "character", "lr": float("inf")},
+            {"dataset": "e2e-plan-nanlr", "type": "character",
+             "runs": [{"learning_rate": float("nan")}]},
+        ]
+        for body in bodies:
+            # json.dumps (unlike the client's json= serializer) allows the
+            # NaN/Infinity literals this test needs on the wire.
+            r = studio.client.post(
+                "/api/train",
+                content=json.dumps(body),
+                headers={"content-type": "application/json"},
+            )
+            assert r.status_code == 422, r.text
+
+
+# ===========================================================================
+# Cancel-file contract (run plans)
+# ===========================================================================
+
+def test_run_plan_lora_names_and_cancel_cleanup(studio):
+    """A run-plan job's cancel names cover every LoRA it will start, and
+    stale cancel files for those names are cleared before the spawn - a
+    cancel left by an earlier run of the same name would otherwise kill
+    the new one."""
+    make_dataset(studio, "e2e-cancelplan")
+    name = "e2e-cancelplan-Anima"
+    for n in (name, f"{name}-A", f"{name}-B"):
+        (studio.jobs_dir / f"{n}.cancel").write_text("", encoding="utf-8")
+    (studio.jobs_dir / "unrelated.cancel").write_text("", encoding="utf-8")
+
+    r = studio.client.post(
+        "/api/train",
+        json={
+            "dataset": "e2e-cancelplan",
+            "type": "character",
+            "name": name,
+            "runs": [{"label": "A"}, {"label": "B"}],
+        },
+    )
+    assert r.status_code == 200, r.text
+    job_id = r.json()["job_id"]
+    job = studio.jm.get_job(job_id)
+    assert job.lora_names == [name, f"{name}-A", f"{name}-B"]
+    for n in (name, f"{name}-A", f"{name}-B"):
+        assert not (studio.jobs_dir / f"{n}.cancel").exists(), n
+    # Only this job's names are cleared; anything else in the jobs dir stays.
+    assert (studio.jobs_dir / "unrelated.cancel").exists()
+    wait_terminal(studio, job_id)

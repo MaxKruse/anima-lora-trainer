@@ -76,6 +76,9 @@ def scan_dataset(name: str) -> dict:
             "frames": (scratch / "frames").is_dir(),
             "clustered": (scratch / "survivors.csv").is_file(),
         },
+        # The extract stage's index: the backend preflight gates the cluster
+        # stage on it, so the UI can gate the same way.
+        "scratch_index": (scratch / "index.csv").is_file(),
     }
 
 

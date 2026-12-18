@@ -25,6 +25,8 @@ Also covers the checkpoint planning math: checkpoints are placed at 50%,
 gets a stepwise save interval that hits exactly those points.
 """
 
+import pytest
+
 from scripts.validation import (
     build_training_phases,
     compute_save_interval,
@@ -161,6 +163,48 @@ class TestStylePhases:
         assert [p["scheduler"] for p in phases] == ["linear", "linear"]
         assert "min_lr_ratio" not in phases[0]
         assert "min_lr_ratio" not in phases[1]
+
+
+class TestAutomagic3Phases:
+    """Automagic3 adapts the LR itself: single-phase constant plan.
+
+    The optimizer's group-polarity controller owns the schedule, so the
+    two-phase annealing plans do not apply; the whole budget runs as one
+    constant-LR phase (kohya's LR scheduler is disabled for it upstream).
+    """
+
+    def test_character_automagic3_single_phase_constant(self):
+        phases = build_training_phases(
+            "character", 4, None, 0.0002, optimizer="Automagic3"
+        )
+        assert len(phases) == 1
+        assert phases[0]["steps"] == 1000
+        assert phases[0]["scheduler"] == "constant"
+        assert phases[0]["init_from_previous"] is False
+        assert phases[0]["learning_rate"] == 0.0002
+
+    def test_style_automagic3_ignores_annealing_scheduler(self):
+        phases = build_training_phases(
+            "style", 4, 500, 0.0001, "cosine_with_min_lr", optimizer="automagic3"
+        )
+        assert len(phases) == 1
+        assert phases[0]["steps"] == 500
+        assert phases[0]["scheduler"] == "constant"
+
+    def test_automagic3_respects_explicit_max_steps(self):
+        phases = build_training_phases(
+            "character", 4, 150, 0.0002, optimizer="Automagic3"
+        )
+        assert [p["steps"] for p in phases] == [150]
+
+    def test_concept_automagic3_rejected(self):
+        # Concept strategies own the LR schedule; combining them with a
+        # self-adapting optimizer is refused up front.
+        with pytest.raises(ValueError, match="Automagic3"):
+            build_training_phases(
+                "concept", 4, 400, 0.0001, "constant", "constant",
+                optimizer="Automagic3",
+            )
 
 
 # ===========================================================================

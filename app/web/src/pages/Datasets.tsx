@@ -10,7 +10,14 @@ export default function Datasets({ onOpen }: { onOpen: (name: string) => void })
   useEffect(() => {
     let alive = true;
     const load = () =>
-      api.datasets().then((d) => alive && setDatasets(d)).catch((e) => alive && setError(String(e)));
+      api
+        .datasets()
+        .then((d) => {
+          if (!alive) return;
+          setDatasets(d);
+          setError(null); // a later successful poll clears an earlier failure
+        })
+        .catch((e) => alive && setError(String(e)));
     load();
     const timer = setInterval(load, 3000);
     return () => {
@@ -19,11 +26,17 @@ export default function Datasets({ onOpen }: { onOpen: (name: string) => void })
     };
   }, []);
 
-  if (error) return <div className="text-danger">{error}</div>;
+  // Only a first-load failure replaces the page; once data exists a failed
+  // poll (e.g. during a backend respawn window) stays a transient banner.
+  if (error && datasets === null) return <div className="text-danger">{error}</div>;
   if (!datasets) return <div className="text-muted">Loading…</div>;
 
   return (
-    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+    <>
+      {error && (
+        <p className="mb-2 text-xs text-warn">last poll failed - retrying: {error}</p>
+      )}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
       {datasets.map((d) => (
         <button
           key={d.name}
@@ -58,6 +71,7 @@ export default function Datasets({ onOpen }: { onOpen: (name: string) => void })
           </div>
         </button>
       ))}
-    </div>
+      </div>
+    </>
   );
 }

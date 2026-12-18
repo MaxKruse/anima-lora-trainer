@@ -7,7 +7,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # ── Shared defaults (used by args that don't vary by type) ───────────────
 SHARED_DEFAULTS = {
-    "optimizer": "AdamW8Bit",
+    "optimizer": "Automagic3",  # self-adapting LR; concept overrides below
+    # (concept strategies own the schedule and reject Automagic3)
     "scheduler": "cosine",
     "resolution": 768,
     "mixed_precision": "bf16",
@@ -49,7 +50,11 @@ STYLE_DEFAULTS = {
 CONCEPT_DEFAULTS = {
     **STYLE_DEFAULTS,
     "max_steps": None,         # per-strategy budget, see calculate_concept_steps
+    "optimizer": "AdamW8Bit",  # strategies own the schedule; Automagic3 rejected
 }
+
+# Default labels for --run-plan runs (A, B, C, ... Z, then 27, 28, ...).
+PLAN_RUN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 # Concept training strategies; a default `--type concept` run sweeps all of
 # them (one LoRA per strategy, see _concept_run_specs in scripts/train.py).

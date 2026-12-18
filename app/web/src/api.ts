@@ -43,6 +43,7 @@ export interface Dataset {
   chart: string | null;
   has_downloads: boolean;
   scratch: { frames: boolean; clustered: boolean };
+  scratch_index: boolean;
 }
 
 // Same-origin in production (backend serves dist/); the Vite dev server
@@ -86,10 +87,12 @@ export interface JobView {
   finished_at: number | null;
   runs: JobRun[];
   loss: [number, number][];
+  lr: [number, number][];
   exit_code: number | null;
   error: string | null;
   disk_job: boolean;
   log_tail: string[];
+  event_count: number;
 }
 
 export interface TrainDefaults {
@@ -111,24 +114,39 @@ export interface TrainDefaults {
   concept_budgets?: Record<string, number>;
 }
 
+export type StrategyId = "constant" | "cosine-floor" | "cosine-restarts";
+
+/** One A/B/C... run of a training plan: per-run overrides. */
+export interface RunSpec {
+  label?: string | null;
+  optimizer?: string | null;
+  scheduler?: string | null;
+  max_steps?: number | null;
+  learning_rate?: number | null;
+  strategy?: StrategyId | null;
+}
+
 export interface TrainRequest {
   dataset: string;
   type: "character" | "style" | "concept";
   name?: string | null;
   network_dim?: number | null;
   alpha?: number | null;
-  lr?: number | null;
   batch_size?: number | null;
-  max_steps?: number | null;
-  optimizer?: string | null;
-  scheduler?: string | null;
   repeats?: number | null;
-  strategy?: "constant" | "cosine-floor" | "cosine-restarts" | null;
   rebalance?: boolean | null;
   vae_2d?: boolean | null;
   compile?: boolean | null;
   no_gradient_checkpointing?: boolean;
   no_cache_latents?: boolean;
+  /** A/B/C... comparison runs (the UI always sends at least one). */
+  runs: RunSpec[];
+  // Legacy flat single-run fields (absent when `runs` is set).
+  lr?: number | null;
+  max_steps?: number | null;
+  optimizer?: string | null;
+  scheduler?: string | null;
+  strategy?: StrategyId | null;
 }
 
 export interface DownloadRequest {
@@ -175,12 +193,20 @@ export const api = {
     dataset?: string;
     batch_size?: number;
     strategy?: string | null;
+    optimizer?: string | null;
+    max_steps?: number | null;
+    learning_rate?: number | null;
+    scheduler?: string | null;
   }) => {
     const qs = new URLSearchParams();
     qs.set("type", params.type);
     if (params.dataset) qs.set("dataset", params.dataset);
     if (params.batch_size) qs.set("batch_size", String(params.batch_size));
     if (params.strategy) qs.set("strategy", params.strategy);
+    if (params.optimizer) qs.set("optimizer", params.optimizer);
+    if (params.max_steps) qs.set("max_steps", String(params.max_steps));
+    if (params.learning_rate) qs.set("learning_rate", String(params.learning_rate));
+    if (params.scheduler) qs.set("scheduler", params.scheduler);
     return get<TrainDefaults>(`/defaults?${qs.toString()}`);
   },
   startDownload: (body: DownloadRequest) => post<{ job_id: string }>("/download", body),
@@ -189,11 +215,12 @@ export const api = {
   startPrep: (body: PrepRequest) =>
     post<{ job_id: string; stages: string[] }>("/prep", body),
   jobs: () => get<JobView[]>("/jobs"),
-  job: (id: string) => get<JobView>(`/jobs/${encodeURIComponent(id)}`),
   cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
-  jobStreamUrl: (id: string) => `/api/jobs/${encodeURIComponent(id)}/stream`,
+  jobStreamUrl: (id: string, after?: number) =>
+    after !== undefined
+      ? `/api/jobs/${encodeURIComponent(id)}/stream?after=${after}`
+      : `/api/jobs/${encodeURIComponent(id)}/stream`,
   // File URLs are assembled, not fetched: <img src> / <a href> consume them.
   fileUrl: (name: string, p: string) =>
     `/api/datasets/${encodeURIComponent(name)}/file?p=${encodeURIComponent(p)}`,
-  post,
 };
