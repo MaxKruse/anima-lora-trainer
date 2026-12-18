@@ -1,81 +1,34 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, NumField, TextField } from "../components/fields";
-import {
-  api,
-  type Dataset,
-  type StrategyId,
-  type TrainDefaults,
-  type TrainRequest,
-} from "../api";
+import { api, type Dataset, type TrainDefaults } from "../api";
 import { readableError } from "../lib/errors";
+import {
+  STRATEGY_IDS,
+  buildTrainRequest,
+  cloneRun,
+  defaultAdvanced,
+  freeLabel,
+  makeRun,
+  transitionRunsForType,
+  validateTrainDrafts,
+  type AdvancedDraft,
+  type RunDraft,
+  type TrainType,
+} from "../lib/train";
 
-const TYPES: TrainRequest["type"][] = ["character", "style", "concept"];
-const STRATEGY_IDS: StrategyId[] = ["constant", "cosine-floor", "cosine-restarts"];
+const TYPES: TrainType[] = ["character", "style", "concept"];
 const OPTIMIZERS = ["AdamW8Bit", "Automagic3"];
 const SCHEDULERS = ["cosine", "constant", "cosine_with_min_lr", "cosine_with_restarts"];
-const PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-
-interface RunDraft {
-  id: number;
-  label: string;
-  optimizer: string; // "" = type default
-  scheduler: string; // "" = type default
-  max_steps: string; // "" = auto
-  learning_rate: string; // "" = type default
-  strategy: string; // concept only
-}
-
-interface AdvancedDraft {
-  network_dim: string;
-  alpha: string;
-  batch_size: string;
-  repeats: string;
-  rebalance: boolean;
-  vae_2d: boolean;
-  compile: boolean;
-  no_gradient_checkpointing: boolean;
-  no_cache_latents: boolean;
-}
 
 /** A saved A/B/C... setup: type + runs + plan-level advanced params. */
 interface TrainPreset {
   name: string;
-  type: TrainRequest["type"];
+  type: TrainType;
   advanced: AdvancedDraft;
   runs: RunDraft[];
 }
 
 const PRESETS_KEY = "anima-studio:train-presets";
-
-let nextRunId = 1;
-
-const makeRun = (patch: Partial<RunDraft> = {}): RunDraft => ({
-  id: nextRunId++,
-  label: "",
-  optimizer: "", // "" = type default (Automagic3 for character/style)
-  scheduler: "",
-  max_steps: "",
-  learning_rate: "",
-  strategy: "",
-  ...patch,
-});
-
-const conceptRuns = (): RunDraft[] =>
-  STRATEGY_IDS.map((s, i) =>
-    makeRun({ label: PLAN_LABELS[i], strategy: s, optimizer: "" }),
-  );
-
-const defaultAdvanced = (): AdvancedDraft => ({
-  network_dim: "",
-  alpha: "",
-  batch_size: "4",
-  repeats: "",
-  rebalance: true,
-  vae_2d: true,
-  compile: false,
-  no_gradient_checkpointing: false,
-  no_cache_latents: false,
-});
 
 const loadPresets = (): TrainPreset[] => {
   try {
@@ -85,16 +38,10 @@ const loadPresets = (): TrainPreset[] => {
   }
 };
 
-const freeLabel = (runs: RunDraft[]): string => {
-  const used = new Set(runs.map((r) => r.label));
-  for (const ch of PLAN_LABELS) if (!used.has(ch)) return ch;
-  return String(runs.length + 1);
-};
-
 export default function Train({ onStarted }: { onStarted: (jobId: string) => void }) {
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
   const [dataset, setDataset] = useState("");
-  const [type, setType] = useState<TrainRequest["type"]>("character");
+  const [type, setType] = useState<TrainType>("character");
   const [name, setName] = useState("");
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -118,12 +65,12 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
       .trainDefaults({ type: t, dataset: d || undefined, batch_size: bsNum })
       .then((r) => {
         setDefaults(r);
-        setAdvanced((a) => ({
-          ...a,
-          network_dim: String(r.network_dim),
-          alpha: String(r.alpha),
-          batch_size: String(bsNum ?? 4),
-        }));
+        // network_dim/alpha are NOT re-populated here: they are type
+        // defaults the user may have overridden by hand, and resetting
+        // them on every dataset/type/batch change silently lost that
+        // tuning. Empty fields fall back to the type default (the
+        // placeholder shows it) and the request sends null.
+        setAdvanced((a) => ({ ...a, batch_size: String(bsNum ?? 4) }));
       })
       .catch(() => setDefaults(null));
   }, []);
@@ -153,6 +100,10 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
   // overrides, debounced so typing doesn't storm the backend.
   useEffect(() => {
     const timer = setTimeout(() => {
+      // A multi-run concept plan lets each strategy own its budget; the
+      // backend drops per-run steps/LR for those entries, so the preview
+      // must not send them either (or it would promise a different plan).
+      const conceptPlan = type === "concept" && runs.length > 1;
       for (const r of runs) {
         api
           .trainDefaults({
@@ -161,8 +112,8 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
             batch_size: Number(advanced.batch_size) || 4,
             strategy: r.strategy || null,
             optimizer: r.optimizer || null,
-            max_steps: r.max_steps === "" ? null : Number(r.max_steps),
-            learning_rate: r.learning_rate === "" ? null : Number(r.learning_rate),
+            max_steps: conceptPlan || r.max_steps === "" ? null : Number(r.max_steps),
+            learning_rate: conceptPlan || r.learning_rate === "" ? null : Number(r.learning_rate),
             scheduler: r.scheduler || null,
             // A/B mode (2+ runs): each entry is a single-phase run, so the
             // preview shows one phase; a lone run uses the type's plan.
@@ -187,14 +138,12 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
       }),
     ]);
 
-  const switchType = (t: TrainRequest["type"]) => {
+  const switchType = (t: TrainType) => {
     setType(t);
-    if (t === "concept") {
-      // Seed the three strategy runs unless strategies are already defined.
-      setRuns((rs) => (rs.some((r) => r.strategy) ? rs : conceptRuns()));
-    } else {
-      setRuns((rs) => rs.map((r) => ({ ...r, strategy: "" })));
-    }
+    // Seeds the three strategy runs for concept, clears strategies when
+    // leaving it, and clears the scheduler / Automagic3 that concept
+    // rejects (hidden fields would otherwise ride along and fail the run).
+    setRuns((rs) => transitionRunsForType(rs, t));
     refreshDefaults(t, dataset, advanced.batch_size);
   };
 
@@ -225,7 +174,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
     if (!p) return;
     setType(p.type);
     setAdvanced({ ...defaultAdvanced(), ...p.advanced });
-    setRuns(p.runs.map((r) => ({ ...r, id: nextRunId++ })));
+    setRuns(p.runs.map((r) => cloneRun(r)));
     refreshDefaults(p.type, dataset, p.advanced.batch_size);
   };
 
@@ -236,49 +185,22 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
 
   const start = async () => {
     if (!dataset || starting) return;
+    // Client-side gate: bad numerics, duplicate/missing labels, concept
+    // runs without a strategy, and illegal names fail here with a readable
+    // message instead of mid-run or as an opaque API rejection.
+    const errors = validateTrainDrafts(runs, type, advanced, name);
+    if (errors.length > 0) {
+      setError(errors.join(" "));
+      return;
+    }
     setStarting(true);
     setError(null);
-    const num = (v: string) => (v === "" ? null : Number(v));
-    const shared = {
-      dataset,
-      type,
-      name: name || null,
-      network_dim: num(advanced.network_dim),
-      alpha: num(advanced.alpha),
-      batch_size: num(advanced.batch_size),
-      repeats: num(advanced.repeats),
-      rebalance: advanced.rebalance,
-      vae_2d: advanced.vae_2d,
-      compile: advanced.compile,
-      no_gradient_checkpointing: advanced.no_gradient_checkpointing,
-      no_cache_latents: advanced.no_cache_latents,
-    };
     // One run trains through the flat legacy path (the type's standard
     // plan); an A/B/C run plan is only sent for 2+ runs.
-    const body: TrainRequest =
-      runs.length === 1
-        ? {
-            ...shared,
-            lr: num(runs[0].learning_rate),
-            max_steps: num(runs[0].max_steps),
-            optimizer: runs[0].optimizer || null,
-            scheduler: runs[0].scheduler || null,
-            strategy: (runs[0].strategy || null) as StrategyId | null,
-            runs: [],
-          }
-        : {
-            ...shared,
-            runs: runs.map((r) => ({
-              label: r.label || null,
-              optimizer: r.optimizer || null,
-              scheduler: r.scheduler || null,
-              max_steps: num(r.max_steps),
-              learning_rate: num(r.learning_rate),
-              strategy: (r.strategy || null) as StrategyId | null,
-            })),
-          };
     try {
-      const r = await api.startTrain(body);
+      const r = await api.startTrain(
+        buildTrainRequest({ dataset, type, name, advanced, runs }),
+      );
       onStarted(r.job_id);
     } catch (e) {
       setError(readableError(e));
@@ -290,6 +212,19 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
 
   const planLine = (d: TrainDefaults | null | undefined): string => {
     if (!d || d.phases.length === 0) return "";
+    const manualRepeats = advanced.repeats.trim() !== "";
+    const rep = manualRepeats
+      ? ` · repeats ${advanced.repeats.trim()} (manual)`
+      : d.repeats != null
+        ? ` · repeats ${d.repeats}`
+        : "";
+    if (d.optimizer === "Automagic3") {
+      // Automagic3 adapts the LR itself and kohya's scheduler is disabled
+      // for it: printing the phase schedules would promise a curve the
+      // run never follows.
+      const phaseNote = d.phases.length > 1 ? `${d.phases.length} phases` : "1 phase";
+      return `${d.max_steps ?? "?"} steps${rep} · ${phaseNote}, LR self-adapting (Automagic3)`;
+    }
     const phases = d.phases
       .map(
         (p) =>
@@ -299,7 +234,6 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
           ")",
       )
       .join(" → ");
-    const rep = d.repeats != null ? ` · repeats ${d.repeats}` : "";
     return `${d.max_steps ?? "?"} steps${rep} · ${phases}`;
   };
 
@@ -330,8 +264,9 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
           </select>
           {sel && !sel.validated && (
             <p className="mt-1 text-xs text-warn">
-              This dataset has not been validated - open it in Datasets and run
-              Validate first.
+              {sel.validation_stale
+                ? "This dataset changed since it was validated - open it in Datasets and run Validate again before training."
+                : "This dataset has not been validated - open it in Datasets and run Validate first."}
             </p>
           )}
         </div>
@@ -357,8 +292,11 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
             className="input mt-1 w-full"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder={dataset ? `${dataset} …` : ""}
+            placeholder="derived from dataset + type"
           />
+          <p className="mt-1 text-xs text-muted">
+            if set: letters, digits, _ and - only, up to 64 characters
+          </p>
         </div>
 
         <div className="border-t border-border pt-3">
@@ -408,11 +346,13 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
             {runs.map((r) => (
               <div key={r.id} className="rounded border border-border p-2">
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  <TextField
-                    label="label"
-                    value={r.label}
-                    onChange={(v) => updateRun(r.id, { label: v })}
-                  />
+                  {runs.length > 1 && (
+                    <TextField
+                      label="label"
+                      value={r.label}
+                      onChange={(v) => updateRun(r.id, { label: v })}
+                    />
+                  )}
                   <div>
                     <div className="label">optimizer</div>
                     <select
@@ -451,22 +391,37 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
                       </select>
                     )}
                   </div>
-                  <NumField
-                    label="max steps"
-                    value={r.max_steps}
-                    placeholder={
-                      type === "concept" && r.strategy
-                        ? String(defaults?.concept_budgets?.[r.strategy] ?? "auto")
-                        : "auto"
-                    }
-                    onChange={(v) => updateRun(r.id, { max_steps: v })}
-                  />
-                  <NumField
-                    label="learning rate"
-                    value={r.learning_rate}
-                    placeholder="default"
-                    onChange={(v) => updateRun(r.id, { learning_rate: v })}
-                  />
+                  {type === "concept" && runs.length > 1 ? (
+                    <>
+                      <div>
+                        <div className="label">max steps</div>
+                        <div className="input mt-1 w-full text-muted">strategy budget</div>
+                      </div>
+                      <div>
+                        <div className="label">learning rate</div>
+                        <div className="input mt-1 w-full text-muted">strategy default</div>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <NumField
+                        label="max steps"
+                        value={r.max_steps}
+                        placeholder={
+                          type === "concept" && r.strategy
+                            ? String(defaults?.concept_budgets?.[r.strategy] ?? "auto")
+                            : "auto"
+                        }
+                        onChange={(v) => updateRun(r.id, { max_steps: v })}
+                      />
+                      <NumField
+                        label="learning rate"
+                        value={r.learning_rate}
+                        placeholder="default"
+                        onChange={(v) => updateRun(r.id, { learning_rate: v })}
+                      />
+                    </>
+                  )}
                   {type === "concept" && (
                     <div>
                       <div className="label">strategy</div>
@@ -521,8 +476,8 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
 
         {showAdvanced && (
           <div className="grid grid-cols-2 gap-3 border-t border-border pt-3">
-            <NumField label="network dim" value={advanced.network_dim} onChange={(v) => setAdvanced((a) => ({ ...a, network_dim: v }))} />
-            <NumField label="alpha" value={advanced.alpha} onChange={(v) => setAdvanced((a) => ({ ...a, alpha: v }))} />
+            <NumField label="network dim" value={advanced.network_dim} placeholder={defaults ? String(defaults.network_dim) : ""} onChange={(v) => setAdvanced((a) => ({ ...a, network_dim: v }))} />
+            <NumField label="alpha" value={advanced.alpha} placeholder={defaults ? String(defaults.alpha) : ""} onChange={(v) => setAdvanced((a) => ({ ...a, alpha: v }))} />
             <NumField
               label="batch size"
               value={advanced.batch_size}
@@ -531,7 +486,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
                 refreshDefaults(type, dataset, v);
               }}
             />
-            <NumField label="repeats (auto per run)" value={advanced.repeats} onChange={(v) => setAdvanced((a) => ({ ...a, repeats: v }))} />
+            <NumField label="repeats (empty = auto)" value={advanced.repeats} onChange={(v) => setAdvanced((a) => ({ ...a, repeats: v }))} />
             <Check label="rebalance buckets" checked={advanced.rebalance} onChange={(v) => setAdvanced((a) => ({ ...a, rebalance: v }))} />
             <Check label="2D Qwen VAE" checked={advanced.vae_2d} onChange={(v) => setAdvanced((a) => ({ ...a, vae_2d: v }))} />
             <Check label="compile (triton)" checked={advanced.compile} onChange={(v) => setAdvanced((a) => ({ ...a, compile: v }))} />

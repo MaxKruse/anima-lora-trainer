@@ -23,7 +23,7 @@ export default function Jobs({
   if (jobs.length === 0)
     return (
       <div className="text-sm text-muted">
-        No jobs yet. Start one from the Train tab.
+        No jobs yet. Downloads, prep, and training runs appear here.
       </div>
     );
 
@@ -79,12 +79,25 @@ function JobRow({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">
             {job.label}
-            {job.disk_job && <span className="ml-2 text-xs text-muted">(interrupted - restart to resume)</span>}
+            {job.disk_job && (
+              <span className="ml-2 text-xs text-muted">
+                {job.kind === "train"
+                  ? "(interrupted - start the same dataset + name on the Train tab to resume)"
+                  : "(interrupted - cannot resume)"}
+              </span>
+            )}
           </span>
           <span className="block text-xs text-muted">
             {job.dataset} · {new Date(job.started_at * 1000).toLocaleTimeString()}
+            {job.chain &&
+              ` · stage ${job.chain.index + 1}/${job.chain.stages.length}: ${job.chain.stages[job.chain.index]}`}
             {active && running ? ` · ${active.step}/${active.total} (phase ${active.phase + 1}/${active.phase_count})` : ""}
           </span>
+          {job.chain?.error && (
+            <span className="block truncate text-xs" style={{ color: "var(--color-danger)" }}>
+              {job.chain.error}
+            </span>
+          )}
         </span>
         {running && active && (
           <div className="w-40 shrink-0">
@@ -196,28 +209,37 @@ function JobDetail({ job }: { job: JobView }) {
 
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
         <div className="flex flex-col gap-3">
-          <div className="panel p-3">
-            <div className="label">Loss (current phase)</div>
-            <div className="mt-2">
-              <Sparkline points={live.loss} />
-            </div>
-            {live.error && (
+          {/* Curves only exist for live training jobs; disk jobs and
+              sidecars (download/prep) have no loss/LR stream. */}
+          {live.kind === "train" && !live.disk_job && (
+            <>
+              <div className="panel p-3">
+                <div className="label">Loss (current phase)</div>
+                <div className="mt-2">
+                  <Sparkline points={live.loss} />
+                </div>
+              </div>
+              <div className="panel p-3">
+                <div className="label">LR (current phase)</div>
+                <div className="mt-2">
+                  <Sparkline
+                    points={live.lr}
+                    stroke="var(--color-warn)"
+                    format={(v) => v.toPrecision(3)}
+                    emptyText="lr curve appears after the first steps"
+                  />
+                </div>
+              </div>
+            </>
+          )}
+          {live.error && (
+            <div className="panel p-3">
+              <div className="label">Error</div>
               <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs text-danger">
                 {live.error}
               </pre>
-            )}
-          </div>
-          <div className="panel p-3">
-            <div className="label">LR (current phase)</div>
-            <div className="mt-2">
-              <Sparkline
-                points={live.lr}
-                stroke="var(--color-warn)"
-                format={(v) => v.toPrecision(3)}
-                emptyText="lr curve appears after the first steps"
-              />
             </div>
-          </div>
+          )}
         </div>
         <div className="panel flex flex-col p-3">
           <div className="label">Log</div>

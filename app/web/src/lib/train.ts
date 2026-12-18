@@ -5,6 +5,9 @@ export type TrainType = TrainRequest["type"];
 export const STRATEGY_IDS: StrategyId[] = ["constant", "cosine-floor", "cosine-restarts"];
 const PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LABEL_PATTERN = /^[A-Za-z0-9_-]{1,16}$/;
+// Same charset the API enforces on the LoRA name (it becomes the output
+// file stem and the cancel-file name).
+const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
 export interface RunDraft {
   id: number;
@@ -41,6 +44,9 @@ export const makeRun = (patch: Partial<RunDraft> = {}): RunDraft => ({
   ...patch,
 });
 
+/** A copy with a fresh id - restored preset runs must not collide. */
+export const cloneRun = (run: RunDraft): RunDraft => ({ ...run, id: nextRunId++ });
+
 export const conceptRuns = (): RunDraft[] =>
   STRATEGY_IDS.map((strategy, index) =>
     makeRun({ label: PLAN_LABELS[index], strategy, optimizer: "" }),
@@ -73,11 +79,17 @@ export function transitionRunsForType(runs: RunDraft[], type: TrainType): RunDra
   if (runs.length === 0) return conceptRuns();
   const hasStrategy = runs.some((run) => isStrategy(run.strategy));
   if (runs.length === 1 && !hasStrategy) return conceptRuns();
+  // Concept schedules are owned by the strategy: a scheduler picked for
+  // character/style and the Automagic3 default (unsupported for concept)
+  // would otherwise ride along in hidden fields and get rejected by the
+  // trainer.
   return runs.map((run, index) => ({
     ...run,
     strategy: isStrategy(run.strategy)
       ? run.strategy
       : STRATEGY_IDS[index % STRATEGY_IDS.length],
+    scheduler: "",
+    optimizer: run.optimizer === "Automagic3" ? "" : run.optimizer,
   }));
 }
 
@@ -105,9 +117,18 @@ export function validateTrainDrafts(
   runs: RunDraft[],
   type: TrainType,
   advanced: AdvancedDraft,
+  name?: string,
 ): string[] {
   const errors: string[] = [];
   if (runs.length === 0) errors.push("Add at least one run.");
+  const trimmedName = (name ?? "").trim();
+  if (trimmedName && !NAME_PATTERN.test(trimmedName)) {
+    errors.push("LoRA name: letters, digits, _ and - only, up to 64 characters.");
+  }
+  // A multi-run concept plan lets each strategy own its run's budget; the
+  // backend drops per-run steps/LR for concept entries, so the form hides
+  // those fields and validation must not police values that are never sent.
+  const conceptPlan = type === "concept" && runs.length > 1;
   const labels = new Set<string>();
   runs.forEach((run, index) => {
     const identity = run.label.trim() || `Run ${index + 1}`;
@@ -121,8 +142,10 @@ export function validateTrainDrafts(
     if (type === "concept" && !isStrategy(run.strategy)) {
       errors.push(`${identity}: choose a concept strategy.`);
     }
-    checkNumber(run.max_steps, `${identity}: max steps`, errors, { integer: true, minimum: 1 });
-    checkNumber(run.learning_rate, `${identity}: learning rate`, errors);
+    if (!conceptPlan) {
+      checkNumber(run.max_steps, `${identity}: max steps`, errors, { integer: true, minimum: 1 });
+      checkNumber(run.learning_rate, `${identity}: learning rate`, errors);
+    }
   });
   checkNumber(advanced.network_dim, "network dim", errors, { integer: true, minimum: 1 });
   checkNumber(advanced.alpha, "alpha", errors);
@@ -169,7 +192,9 @@ export function buildTrainRequest({
       lr: numberOrNull(run.learning_rate),
       max_steps: numberOrNull(run.max_steps),
       optimizer: run.optimizer || null,
-      scheduler: run.scheduler || null,
+      // Concept schedules are owned by the strategy; the trainer rejects
+      // --scheduler for concept runs.
+      scheduler: type === "concept" ? null : run.scheduler || null,
       strategy: type === "concept" && isStrategy(run.strategy) ? run.strategy : null,
       runs: [],
     };
@@ -179,9 +204,12 @@ export function buildTrainRequest({
     runs: runs.map((run) => ({
       label: run.label.trim() || null,
       optimizer: run.optimizer || null,
-      scheduler: run.scheduler || null,
-      max_steps: numberOrNull(run.max_steps),
-      learning_rate: numberOrNull(run.learning_rate),
+      // Concept entries: the strategy owns schedule and budget, and the
+      // backend drops these fields for concept runs - never send them
+      // (a silent drop is what made preview and reality diverge).
+      scheduler: type === "concept" ? null : run.scheduler || null,
+      max_steps: type === "concept" ? null : numberOrNull(run.max_steps),
+      learning_rate: type === "concept" ? null : numberOrNull(run.learning_rate),
       strategy: type === "concept" && isStrategy(run.strategy) ? run.strategy : null,
     })),
   };

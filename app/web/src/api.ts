@@ -26,6 +26,8 @@ export interface ImageEntry {
 export interface ValidationMarker {
   dataset: string;
   validated_at: string;
+  /** Absent on markers written before dataset fingerprinting landed. */
+  fingerprint?: string;
   total_images: number;
   total_captions: number;
   tags_count: number;

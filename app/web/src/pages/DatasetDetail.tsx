@@ -6,6 +6,8 @@ import {
   type ValidationMarker,
 } from "../api";
 import { readableError } from "../lib/errors";
+import { groupLoras } from "../lib/loras";
+import { validationFolderLabel } from "../lib/validation";
 
 export default function DatasetDetail({
   name,
@@ -20,10 +22,18 @@ export default function DatasetDetail({
   const [images, setImages] = useState<ImageEntry[] | null>(null);
   const [selected, setSelected] = useState<ImageEntry | null>(null);
   const [validating, setValidating] = useState(false);
-  const [validateMsg, setValidateMsg] = useState<string | null>(null);
+  const [validateMsg, setValidateMsg] = useState<{
+    text: string;
+    kind: "ok" | "warn" | "bad";
+  } | null>(null);
+  const [captionFilter, setCaptionFilter] = useState<"all" | "missing" | "captioned">("all");
+  const [folderFilter, setFolderFilter] = useState("");
 
   const refresh = useCallback(() => {
-    api.dataset(name).then(setDs).catch((e) => setValidateMsg(readableError(e)));
+    api
+      .dataset(name)
+      .then(setDs)
+      .catch((e) => setValidateMsg({ text: readableError(e), kind: "bad" }));
   }, [name]);
 
   // Poll status + image list: the grid must track prep stages landing and
@@ -34,16 +44,17 @@ export default function DatasetDetail({
       api
         .dataset(name)
         .then((d) => alive && setDs(d))
-        .catch((e) => alive && setValidateMsg(readableError(e)));
+        .catch((e) => alive && setValidateMsg({ text: readableError(e), kind: "bad" }));
       api
         .datasetImages(name)
         .then((r) => {
           if (!alive) return;
           setImages(r.images);
-          // Drop the lightbox if its image was deleted outside the app.
-          setSelected((sel) => (sel && r.images.some((i) => i.name === sel.name) ? sel : null));
+          // Drop the lightbox if its image was deleted outside the app
+          // (paths are unique; names can repeat across subset folders).
+          setSelected((sel) => (sel && r.images.some((i) => i.path === sel.path) ? sel : null));
         })
-        .catch((e) => alive && setValidateMsg(readableError(e)));
+        .catch((e) => alive && setValidateMsg({ text: readableError(e), kind: "bad" }));
     };
     load();
     const timer = setInterval(load, 3000);
@@ -62,13 +73,15 @@ export default function DatasetDetail({
         training_type: ds.training_type ?? "character",
       });
       setValidateMsg(
-        r.valid
-          ? `Validated - ${r.warnings.length} warning(s)`
-          : `Invalid: ${r.warnings.join("; ")}`,
+        !r.valid
+          ? { text: `Invalid: ${r.warnings.join("; ")}`, kind: "bad" }
+          : r.warnings.length === 0
+            ? { text: "Validated", kind: "ok" }
+            : { text: `Validated with ${r.warnings.length} warning(s)`, kind: "warn" },
       );
       refresh();
     } catch (e) {
-      setValidateMsg(readableError(e));
+      setValidateMsg({ text: readableError(e), kind: "bad" });
     } finally {
       setValidating(false);
     }
@@ -77,6 +90,23 @@ export default function DatasetDetail({
   if (!ds && !images) return <div className="text-muted">Loading…</div>;
 
   const validation = ds?.validation ?? null;
+
+  // Grid filters: captioning status and subset folder.
+  const missingCount = (images ?? []).filter((i) => !i.has_caption).length;
+  const filteredImages = (images ?? []).filter(
+    (i) =>
+      (captionFilter === "all" ||
+        (captionFilter === "missing" ? !i.has_caption : i.has_caption)) &&
+      (folderFilter === "" || i.subfolder === folderFilter),
+  );
+  const selectedIndex = selected
+    ? filteredImages.findIndex((i) => i.path === selected.path)
+    : -1;
+  const stepSelection = (delta: number) => {
+    if (selectedIndex < 0) return;
+    const next = filteredImages[selectedIndex + delta];
+    if (next) setSelected(next);
+  };
 
   return (
     <div>
@@ -91,8 +121,19 @@ export default function DatasetDetail({
         <span
           className="chip"
           style={{ color: ds?.validated ? "var(--color-ok)" : "var(--color-warn)" }}
+          title={
+            ds?.validation_stale
+              ? ds.validation && !ds.validation.fingerprint
+                ? "Validated before dataset fingerprinting - run Validate again"
+                : "Images or captions changed since validation - run Validate again"
+              : undefined
+          }
         >
-          {ds?.validated ? "validated" : "not validated"}
+          {ds?.validated
+            ? "validated"
+            : ds?.validation_stale
+              ? "changed - re-validate"
+              : "not validated"}
         </span>
         <button
           className="btn btn-sm btn-primary"
@@ -101,68 +142,129 @@ export default function DatasetDetail({
         >
           {validating ? "Validating…" : "Validate"}
         </button>
-        <button className="btn btn-sm" onClick={() => api.openFolder(name).catch((e) => setValidateMsg(readableError(e)))}>
+        <button
+          className="btn btn-sm"
+          onClick={() =>
+            api.openFolder(name).catch((e) => setValidateMsg({ text: readableError(e), kind: "bad" }))
+          }
+        >
           Open folder
         </button>
         {validateMsg && (
           <span
             className="text-xs"
             style={{
-              color: validateMsg.startsWith("Validated")
-                ? "var(--color-ok)"
-                : "var(--color-danger)",
+              color:
+                validateMsg.kind === "ok"
+                  ? "var(--color-ok)"
+                  : validateMsg.kind === "warn"
+                    ? "var(--color-warn)"
+                    : "var(--color-danger)",
             }}
           >
-            {validateMsg}
+            {validateMsg.text}
           </span>
         )}
       </div>
 
-      {validation && <ValidationReport marker={validation} />}
+      {validation && (
+        <ValidationReport marker={validation} stale={ds?.validation_stale ?? false} />
+      )}
       {ds && <LorasSection ds={ds} />}
       {ds && <PrepPanel ds={ds} onStarted={onStarted} />}
       {ds?.training_type && (
         <p className="mb-2 text-xs text-muted">last training type: {ds.training_type}</p>
       )}
 
-      {images && (
-        <ImageGrid images={images} name={name} onSelect={setSelected} />
+      {images && images.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          <select
+            className="input w-auto"
+            value={folderFilter}
+            onChange={(e) => setFolderFilter(e.target.value)}
+          >
+            <option value="">all folders</option>
+            {[...new Set(images.map((i) => i.subfolder).filter(Boolean))].map((f) => (
+              <option key={f} value={f}>
+                {f}/
+              </option>
+            ))}
+          </select>
+          {(
+            [
+              ["all", `all (${images.length})`],
+              ["missing", `no caption (${missingCount})`],
+              ["captioned", `captioned (${images.length - missingCount})`],
+            ] as const
+          ).map(([f, label]) => (
+            <button
+              key={f}
+              className={"btn btn-sm" + (captionFilter === f ? " btn-primary" : "")}
+              onClick={() => setCaptionFilter(f)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       )}
 
+      {images &&
+        (filteredImages.length > 0 ? (
+          <ImageGrid images={filteredImages} name={name} onSelect={setSelected} />
+        ) : (
+          <div className="text-sm text-muted">
+            {images.length === 0 ? "No images in img/" : "No images match the filter."}
+          </div>
+        ))}
+
       {selected && (
-        <Lightbox name={name} entry={selected} onClose={() => setSelected(null)} />
+        <Lightbox
+          name={name}
+          entry={selected}
+          onClose={() => setSelected(null)}
+          onStep={stepSelection}
+        />
       )}
     </div>
   );
 }
 
 function LorasSection({ ds }: { ds: Dataset }) {
-  const finals = ds.loras.filter((l) => !l.is_checkpoint);
-  const checks = ds.loras.filter((l) => l.is_checkpoint);
-  if (finals.length === 0 && checks.length === 0) return null;
+  // groupLoras attaches each checkpoint to its final run (by <run>-stepNNNN
+  // naming), so A/B/sweep outputs never duplicate or borrow a sibling's chart.
+  const groups = groupLoras(ds.loras);
+  if (groups.length === 0) return null;
 
   return (
     <div className="panel mb-3 p-3">
       <div className="label">Trained LoRAs</div>
-      {finals.map((l) => (
-        <div key={l.file} className="mt-2 flex items-start gap-3">
-          {ds.chart && (
+      {groups.map((g) => (
+        <div key={g.key} className="mt-2 flex items-start gap-3">
+          {g.final?.chart && (
             <img
-              src={api.fileUrl(ds.name, `out/${ds.chart}`)}
-              alt={`${l.name} training chart`}
+              src={api.fileUrl(ds.name, g.final.chart)}
+              alt={`${g.final.name} training chart`}
               className="h-24 shrink-0 rounded border border-border"
             />
           )}
           <div className="text-xs">
-            <div className="font-mono text-sm text-fg">{l.name}</div>
-            <div className="text-muted">
-              {l.size_mb} MB · {new Date(l.modified * 1000).toLocaleDateString()}
-            </div>
-            {checks.length > 0 && (
+            {g.final ? (
+              <>
+                <div className="font-mono text-sm text-fg">{g.final.name}</div>
+                <div className="text-muted">
+                  {g.final.size_mb} MB ·{" "}
+                  {new Date(g.final.modified * 1000).toLocaleDateString()}
+                  {g.final.training_type ? ` · ${g.final.training_type}` : ""}
+                </div>
+              </>
+            ) : (
+              <div className="text-muted">checkpoints only - no final model</div>
+            )}
+            {g.checkpoints.length > 0 && (
               <div className="mt-1.5 flex flex-wrap gap-1">
-                {checks.map((c) => (
-                  <span key={c.file} className="chip">
-                    {c.name.replace(/\.safetensors$/, "")}
+                {g.checkpoints.map((c) => (
+                  <span key={c.file} className="chip" title={c.path}>
+                    {c.name}
                   </span>
                 ))}
               </div>
@@ -179,7 +281,11 @@ const PREP_STAGES = [
   { id: "cluster", label: "cluster - drop duplicate and dark frames" },
   { id: "materialize", label: "materialize - full-res survivors → img/" },
   { id: "dedupe", label: "dedupe - drop duplicate variants" },
-  { id: "crop", label: "crop sweep - mix aspect-ratio buckets" },
+  {
+    id: "crop",
+    label:
+      "crop sweep - mix aspect-ratio buckets (originals move to .scratch/fullres; refuses to re-run on a cropped img/)",
+  },
   { id: "enhance", label: "enhance - resize oversized images → JPG" },
 ] as const;
 
@@ -196,7 +302,10 @@ function PrepPanel({
   const [dedupeTarget, setDedupeTarget] = useState<"downloads" | "img">(
     ds.has_downloads ? "downloads" : "img",
   );
-  const [dedupeApply, setDedupeApply] = useState(true);
+  // Destructive by default is wrong for a manual run: the dry run reports
+  // what would be deleted; applying is an explicit opt-in. (The automatic
+  // post-download chain keeps its own apply=True - that is its purpose.)
+  const [dedupeApply, setDedupeApply] = useState(false);
   const [clusterTarget, setClusterTarget] = useState("500");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -276,14 +385,18 @@ function PrepPanel({
         ))}
       </div>
       {selected.includes("cluster") && (
-        <div className="mt-2 w-40">
+        <div className="mt-2 w-48">
           <div className="label">cluster target count</div>
           <input
             className="input mt-1 w-full"
             type="number"
+            min={10}
             value={clusterTarget}
             onChange={(e) => setClusterTarget(e.target.value)}
           />
+          <p className="mt-1 text-xs text-muted">
+            how many unique frames to keep (e.g. 300-800)
+          </p>
         </div>
       )}
       {selected.includes("dedupe") && (
@@ -328,7 +441,13 @@ function PrepPanel({
   );
 }
 
-function ValidationReport({ marker }: { marker: ValidationMarker }) {
+function ValidationReport({
+  marker,
+  stale,
+}: {
+  marker: ValidationMarker;
+  stale: boolean;
+}) {
   return (
     <div className="panel mb-3 p-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -338,6 +457,13 @@ function ValidationReport({ marker }: { marker: ValidationMarker }) {
           {marker.tags_covered ? "clean metadata swap enabled" : "no clean .tags"}
         </span>
       </div>
+      {stale && (
+        <p className="mt-2 text-xs" style={{ color: "var(--color-warn)" }}>
+          {marker.fingerprint
+            ? "The dataset changed since this validation - run Validate again before training."
+            : "This validation predates dataset fingerprinting - run Validate again to enable training."}
+        </p>
+      )}
       <table className="mt-2 w-full max-w-lg text-xs">
         <thead>
           <tr className="text-left text-muted">
@@ -349,9 +475,7 @@ function ValidationReport({ marker }: { marker: ValidationMarker }) {
         <tbody className="font-mono">
           {marker.subsets.map((s) => (
             <tr key={s.folder}>
-              <td className="py-0.5 pr-3">
-                {s.folder === "" || s.folder === "." ? "img/" : `img/${s.folder}/`}
-              </td>
+              <td className="py-0.5 pr-3">{validationFolderLabel(s.folder)}</td>
               <td className="py-0.5 pr-3">{s.images}</td>
               <td className="py-0.5">{s.captions}</td>
             </tr>
@@ -378,8 +502,6 @@ function ImageGrid({
   name: string;
   onSelect: (e: ImageEntry) => void;
 }) {
-  if (images.length === 0)
-    return <div className="text-sm text-muted">No images in img/</div>;
   return (
     <div className="grid grid-cols-3 gap-2 md:grid-cols-5 xl:grid-cols-7">
       {images.map((img) => (
@@ -410,26 +532,66 @@ function Lightbox({
   name,
   entry,
   onClose,
+  onStep,
 }: {
   name: string;
   entry: ImageEntry;
   onClose: () => void;
+  onStep: (delta: number) => void;
 }) {
   const [caption, setCaption] = useState<string | null | undefined>(undefined);
+  const [draft, setDraft] = useState("");
+  const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     setCaption(undefined);
+    setSaveState("idle");
+    setSaveError(null);
     api
       .datasetCaption(name, entry.path)
-      .then((r) => setCaption(r.caption))
+      .then((r) => {
+        setCaption(r.caption);
+        setDraft(r.caption ?? "");
+      })
       .catch(() => setCaption(null));
   }, [name, entry.path]);
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        onClose();
+        return;
+      }
+      // Arrow keys page through images, but not while typing a caption.
+      if (
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLInputElement
+      )
+        return;
+      if (e.key === "ArrowRight") onStep(1);
+      else if (e.key === "ArrowLeft") onStep(-1);
+    };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, onStep]);
+
+  const dirty = caption !== undefined && draft !== (caption ?? "");
+  const save = async () => {
+    if (!dirty || saveState === "saving" || caption === undefined) return;
+    setSaveState("saving");
+    setSaveError(null);
+    try {
+      const trimmed = draft.trim();
+      await api.saveCaption(name, entry.path, trimmed);
+      // An empty caption deletes the .txt (backend contract).
+      setCaption(trimmed || null);
+      setSaveState("saved");
+    } catch (e) {
+      setSaveError(readableError(e));
+      setSaveState("idle");
+    }
+  };
 
   return (
     <div
@@ -440,12 +602,18 @@ function Lightbox({
         className="flex max-h-full w-full max-w-5xl gap-4"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex flex-1 items-start justify-center">
+        <div className="flex flex-1 items-center justify-center gap-2">
+          <button className="btn btn-sm" onClick={() => onStep(-1)} aria-label="Previous image">
+            ←
+          </button>
           <img
             src={api.fileUrl(name, entry.path)}
             alt={entry.name}
             className="max-h-[85vh] max-w-full rounded-md border border-border object-contain"
           />
+          <button className="btn btn-sm" onClick={() => onStep(1)} aria-label="Next image">
+            →
+          </button>
         </div>
         <div className="panel flex w-80 shrink-0 flex-col p-3">
           <div className="flex items-center justify-between gap-2">
@@ -464,11 +632,39 @@ function Lightbox({
             {entry.has_tags && <span className="chip">.tags</span>}
           </div>
           <div className="label mt-3">Caption</div>
-          <pre className="mt-1 flex-1 overflow-auto whitespace-pre-wrap font-mono text-xs leading-relaxed text-fg">
-            {caption === undefined
-              ? "loading…"
-              : caption ?? "(no caption)"}
-          </pre>
+          <textarea
+            className="input mt-1 min-h-32 flex-1 resize-none overflow-auto font-mono text-xs leading-relaxed text-fg"
+            value={draft}
+            disabled={caption === undefined}
+            placeholder={
+              caption === undefined
+                ? "loading…"
+                : "comma-separated tags - empty saves delete the .txt"
+            }
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (saveState === "saved") setSaveState("idle");
+            }}
+          />
+          <div className="mt-2 flex items-center gap-2">
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={save}
+              disabled={!dirty || saveState === "saving" || caption === undefined}
+            >
+              {saveState === "saving" ? "Saving…" : "Save caption"}
+            </button>
+            {saveState === "saved" && (
+              <span className="text-xs" style={{ color: "var(--color-ok)" }}>
+                saved
+              </span>
+            )}
+            {saveError && (
+              <span className="text-xs" style={{ color: "var(--color-danger)" }}>
+                {saveError}
+              </span>
+            )}
+          </div>
         </div>
       </div>
     </div>

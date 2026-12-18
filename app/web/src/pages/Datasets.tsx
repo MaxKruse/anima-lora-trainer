@@ -49,8 +49,19 @@ export default function Datasets({ onOpen }: { onOpen: (name: string) => void })
             <span
               className="chip shrink-0"
               style={{ color: d.validated ? "var(--color-ok)" : "var(--color-warn)" }}
+              title={
+                d.validation_stale
+                  ? d.validation && !d.validation.fingerprint
+                    ? "Validated before dataset fingerprinting - run Validate again"
+                    : "Images or captions changed since validation - run Validate again"
+                  : undefined
+              }
             >
-              {d.validated ? "validated" : "not validated"}
+              {d.validated
+                ? "validated"
+                : d.validation_stale
+                  ? "changed - re-validate"
+                  : "not validated"}
             </span>
           </div>
           <p className="mt-1 text-xs text-muted">
