@@ -149,8 +149,8 @@ Running from a repo checkout instead of the installer: the app uses the checkout
 
 1. **Download** tab - dataset name + query (usually the poster username), rate limit, max files → lands in `datasets/<name>/downloads/`
 2. **Datasets** → open a dataset → **prep pipeline** panel - check the stages you want (media download: extract → cluster → materialize; image download: dedupe; then crop sweep, quality enhance) → **Run stages**; they auto-advance and stop on the first failure
-3. **Validate** the dataset → **Train** tab - the form is pre-filled with the exact parameters the Python logic will use (they update live when you change type, dataset, or batch size)
-4. **Jobs** tab - live log tail and step/loss sparkline, cancel
+3. **Validate** the dataset → **Train** tab - the form is pre-filled with the exact parameters the Python logic will use (they update live when you change type, dataset, or batch size). **Test Automagic3** runs a short smoke run with the self-adapting optimizer
+4. **Jobs** tab - live log tail, step/loss/LR sparklines, cancel
 
 **Limitations**
 
@@ -278,6 +278,16 @@ uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/
 
 **Defaults:** dim=16, alpha=1, lr=0.0001, per-strategy step budget (see table). Sweep output lands in numbered run dirs, one LoRA each: `out/sweep-1/<Name>-Concept-Sweep1.safetensors`, `out/sweep-2/...-Sweep2`, `out/sweep-3/...-Sweep3` (strategy identity is recorded in each `training_config.json`). `--scheduler` is not supported for concept (each strategy owns its schedule); `--max-steps` only applies to a single `--strategy` run. Re-running a sweep skips strategies whose model already exists.
 
+### Automagic3 (`--optimizer Automagic3`)
+
+A self-adapting optimizer (vendored from [ostris/ai-toolkit](https://github.com/ostris/ai-toolkit), MIT) that adjusts its own learning rate every step by "polarity voting": the LR rises while update directions stay consistent, falls when signs start alternating (the overshoot signature), and holds on noise. Because the optimizer owns the schedule, character/style runs become a **single-phase constant plan** over the whole budget (no 75/25 or 50/50 split) and the LR scheduler is disabled. Not available for concept runs (their strategies own the schedule).
+
+```bash
+uv run python scripts/train.py --type character --dataset datasets/emiru/ --optimizer Automagic3
+```
+
+`--lr` is the launch point (the controller adapts away from it), and the adapted LR is logged every step. In the Studio app, the Train page has a **"Test Automagic3"** button that runs a 150-step smoke test, and the Jobs page shows a live LR sparkline next to the loss curve - that curve is the thing to watch.
+
 ### Custom Parameters
 
 Override any default:
@@ -326,7 +336,7 @@ echo > jobs/<lora-name>.cancel
 | `--batch-size`, `--bs` | 4 | Training batch size |
 | `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; split into two phases: character 75/25, style 50/50; concept: per-strategy budget) |
 | `--strategy` | all (concept sweep) | Concept strategy: `constant`, `cosine-floor` or `cosine-restarts` (concept only; default sweeps all three, see Concept Training) |
-| `--optimizer` | AdamW8Bit | Optimizer type |
+| `--optimizer` | AdamW8Bit | Optimizer type; `Automagic3` = self-adapting LR (character/style only, single-phase plan - see above) |
 | `--scheduler`, `-s` | cosine | LR scheduler, applied to all phases (with the default, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2) |
 | `--resolution` | 768 | Image resolution (768-1024) |
 | `--repeats`, `-r` | auto | Override num_repeats (auto: single epoch covering the full step budget) |
