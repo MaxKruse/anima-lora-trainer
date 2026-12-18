@@ -942,8 +942,8 @@ def _check_plan_args(args: Any) -> None:
         conflicts.append("--strategy")
     if args.max_steps is not None:
         conflicts.append("--max-steps")
-    if args.lr is not None:
-        conflicts.append("--lr")
+    if args.learning_rate is not None:
+        conflicts.append("--lr/--learning-rate")
     if (args.optimizer or "") != SHARED_DEFAULTS["optimizer"]:
         conflicts.append("--optimizer")
     if (args.scheduler or "") != SHARED_DEFAULTS["scheduler"]:

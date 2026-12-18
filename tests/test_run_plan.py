@@ -9,9 +9,8 @@ comparisons; the concept sweep itself stays the CLI default path.
 These exercise the pure plan helpers without a GPU.
 """
 
-import argparse
-import json
 
+import json
 import pytest
 
 from scripts.constants import SHARED_DEFAULTS
@@ -23,20 +22,13 @@ from scripts.train import (
 )
 
 
-def _args(**overrides):
-    """Minimal args namespace for the plan checks (defaults = CLI defaults)."""
-    ns = argparse.Namespace(
-        run_plan=None,
-        strategy=None,
-        scheduler=SHARED_DEFAULTS["scheduler"],
-        optimizer=SHARED_DEFAULTS["optimizer"],
-        max_steps=None,
-        lr=None,
-        type="character",
-    )
-    for k, v in overrides.items():
-        setattr(ns, k, v)
-    return ns
+def _args(*flags):
+    """Args namespace from the REAL CLI parser - a hand-rolled namespace
+    would mirror the code's own attribute-name bugs instead of catching
+    them (the --lr flag lands on args.learning_rate, not args.lr)."""
+    from scripts.cli_args import build_parser
+
+    return build_parser().parse_args(["--type", "character", *flags])
 
 
 def _plan(*runs) -> str:
@@ -150,35 +142,36 @@ class TestCheckPlanArgs:
     """CLI conflicts: a plan owns the per-run fields."""
 
     def test_clean_plan_passes(self):
-        _check_plan_args(_args(run_plan=_plan({"optimizer": "Automagic3"})))
+        _check_plan_args(_args("--run-plan", _plan({"optimizer": "Automagic3"})))
 
     def test_default_flags_allowed(self):
         # Flags equal to their CLI defaults count as unspecified.
         _check_plan_args(
             _args(
-                run_plan=_plan({}),
-                optimizer=SHARED_DEFAULTS["optimizer"],
-                scheduler=SHARED_DEFAULTS["scheduler"],
+                "--run-plan", _plan({}),
+                "--optimizer", SHARED_DEFAULTS["optimizer"],
+                "--scheduler", SHARED_DEFAULTS["scheduler"],
             )
         )
 
     @pytest.mark.parametrize(
-        "kwargs",
+        "flags",
         [
-            {"strategy": "constant"},
-            {"max_steps": 400},
-            {"lr": 0.0001},
-            {"optimizer": "AdamW"},
-            {"scheduler": "constant"},
+            ["--strategy", "constant"],
+            ["--max-steps", "400"],
+            ["--lr", "0.0001"],
+            ["--learning-rate", "0.0001"],
+            ["--optimizer", "AdamW"],
+            ["--scheduler", "constant"],
         ],
     )
-    def test_conflicts_rejected(self, kwargs):
+    def test_conflicts_rejected(self, flags):
         with pytest.raises(SystemExit):
-            _check_plan_args(_args(run_plan=_plan({}), **kwargs))
+            _check_plan_args(_args("--run-plan", _plan({}), *flags))
 
     def test_invalid_plan_json_rejected_early(self):
         with pytest.raises(SystemExit):
-            _check_plan_args(_args(run_plan="{oops"))
+            _check_plan_args(_args("--run-plan", "{oops"))
 
 
 class TestApplyRunOverrides:
