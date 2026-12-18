@@ -5,6 +5,7 @@ import {
   type ImageEntry,
   type ValidationMarker,
 } from "../api";
+import { readableError } from "../lib/errors";
 
 export default function DatasetDetail({
   name,
@@ -22,7 +23,7 @@ export default function DatasetDetail({
   const [validateMsg, setValidateMsg] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
-    api.dataset(name).then(setDs).catch((e) => setValidateMsg(String(e)));
+    api.dataset(name).then(setDs).catch((e) => setValidateMsg(readableError(e)));
   }, [name]);
 
   // Poll status + image list: the grid must track prep stages landing and
@@ -33,7 +34,7 @@ export default function DatasetDetail({
       api
         .dataset(name)
         .then((d) => alive && setDs(d))
-        .catch((e) => alive && setValidateMsg(String(e)));
+        .catch((e) => alive && setValidateMsg(readableError(e)));
       api
         .datasetImages(name)
         .then((r) => {
@@ -42,7 +43,7 @@ export default function DatasetDetail({
           // Drop the lightbox if its image was deleted outside the app.
           setSelected((sel) => (sel && r.images.some((i) => i.name === sel.name) ? sel : null));
         })
-        .catch((e) => alive && setValidateMsg(String(e)));
+        .catch((e) => alive && setValidateMsg(readableError(e)));
     };
     load();
     const timer = setInterval(load, 3000);
@@ -67,7 +68,7 @@ export default function DatasetDetail({
       );
       refresh();
     } catch (e) {
-      setValidateMsg(String(e));
+      setValidateMsg(readableError(e));
     } finally {
       setValidating(false);
     }
@@ -100,16 +101,16 @@ export default function DatasetDetail({
         >
           {validating ? "Validating…" : "Validate"}
         </button>
-        <button className="btn btn-sm" onClick={() => api.openFolder(name).catch((e) => setValidateMsg(String(e)))}>
+        <button className="btn btn-sm" onClick={() => api.openFolder(name).catch((e) => setValidateMsg(readableError(e)))}>
           Open folder
         </button>
         {validateMsg && (
           <span
             className="text-xs"
             style={{
-              color: validateMsg.startsWith("Invalid") || validateMsg.startsWith("Error")
-                ? "var(--color-danger)"
-                : "var(--color-ok)",
+              color: validateMsg.startsWith("Validated")
+                ? "var(--color-ok)"
+                : "var(--color-danger)",
             }}
           >
             {validateMsg}
@@ -240,7 +241,7 @@ function PrepPanel({
       });
       onStarted(r.job_id);
     } catch (e) {
-      setError(String(e));
+      setError(readableError(e));
       setRunning(false);
     }
   };

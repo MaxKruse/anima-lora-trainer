@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, NumField } from "../components/fields";
 import { api, type DownloadRequest } from "../api";
+import { readableError } from "../lib/errors";
 
 export default function Download({ onStarted }: { onStarted: (jobId: string) => void }) {
   const [dataset, setDataset] = useState("");
@@ -40,7 +41,7 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
       const r = await api.startDownload(body);
       onStarted(r.job_id);
     } catch (e) {
-      setError(String(e));
+      setError(readableError(e));
       setStarting(false);
     }
   };

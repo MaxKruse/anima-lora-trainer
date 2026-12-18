@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type JobView } from "../api";
 import Sparkline from "../components/Sparkline";
+import { readableError } from "../lib/errors";
 
 export default function Jobs({
   openJob,
@@ -149,7 +150,7 @@ function JobDetail({ job }: { job: JobView }) {
       await api.cancelJob(job.id);
       setCancelMsg("cancel requested");
     } catch (e) {
-      setCancelMsg(String(e));
+      setCancelMsg(readableError(e));
     }
   };
 

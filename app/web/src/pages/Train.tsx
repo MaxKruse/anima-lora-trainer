@@ -7,6 +7,7 @@ import {
   type TrainDefaults,
   type TrainRequest,
 } from "../api";
+import { readableError } from "../lib/errors";
 
 const TYPES: TrainRequest["type"][] = ["character", "style", "concept"];
 const STRATEGY_IDS: StrategyId[] = ["constant", "cosine-floor", "cosine-restarts"];
@@ -145,7 +146,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
           refreshDefaults(t0, d0, "4");
         }
       })
-      .catch((e) => setError(String(e)));
+      .catch((e) => setError(readableError(e)));
   }, [refreshDefaults]);
 
   // Per-run plan preview: one /api/defaults call per run with that run's
@@ -280,7 +281,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
       const r = await api.startTrain(body);
       onStarted(r.job_id);
     } catch (e) {
-      setError(String(e));
+      setError(readableError(e));
       setStarting(false);
     }
   };

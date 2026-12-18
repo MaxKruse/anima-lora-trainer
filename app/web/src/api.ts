@@ -1,6 +1,12 @@
+import { ApiError } from "./lib/errors";
+
 export interface Lora {
   name: string;
   file: string;
+  path: string;
+  chart: string | null;
+  config: string | null;
+  training_type: string | null;
   is_checkpoint: boolean;
   size_mb: number;
   modified: number;
@@ -37,6 +43,7 @@ export interface Dataset {
   captions: number;
   tags: number;
   validated: boolean;
+  validation_stale: boolean;
   validation: ValidationMarker | null;
   training_type: string | null;
   loras: Lora[];
@@ -50,7 +57,7 @@ export interface Dataset {
 // proxies /api to the backend, so no base prefix is needed in either mode.
 async function get<T>(path: string): Promise<T> {
   const res = await fetch(`/api${path}`);
-  if (!res.ok) throw new Error(`GET ${path} -> ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new ApiError(res.status, await res.text());
   return res.json() as Promise<T>;
 }
 
@@ -60,7 +67,7 @@ async function post<T>(path: string, body: unknown): Promise<T> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`POST ${path} -> ${res.status} ${await res.text()}`);
+  if (!res.ok) throw new ApiError(res.status, await res.text());
   return res.json() as Promise<T>;
 }
 
@@ -74,6 +81,13 @@ export interface JobRun {
   avg_loss: number | null;
   updated: number;
   work_dir: string;
+}
+
+export interface JobChain {
+  id: string;
+  stages: string[];
+  index: number;
+  error: string | null;
 }
 
 export interface JobView {
@@ -93,6 +107,7 @@ export interface JobView {
   disk_job: boolean;
   log_tail: string[];
   event_count: number;
+  chain?: JobChain | null;
 }
 
 export interface TrainDefaults {
@@ -180,6 +195,11 @@ export const api = {
     get<{ caption: string | null }>(
       `/datasets/${encodeURIComponent(name)}/caption?p=${encodeURIComponent(p)}`,
     ),
+  saveCaption: (name: string, p: string, caption: string) =>
+    post<{ caption: string | null }>(
+      `/datasets/${encodeURIComponent(name)}/caption?p=${encodeURIComponent(p)}`,
+      { caption },
+    ),
   validate: (
     name: string,
     body: { training_type: string; batch_size?: number; strategy?: string | null },
@@ -203,11 +223,14 @@ export const api = {
     const qs = new URLSearchParams();
     qs.set("type", params.type);
     if (params.dataset) qs.set("dataset", params.dataset);
-    if (params.batch_size) qs.set("batch_size", String(params.batch_size));
+    if (params.batch_size !== undefined && params.batch_size !== null)
+      qs.set("batch_size", String(params.batch_size));
     if (params.strategy) qs.set("strategy", params.strategy);
     if (params.optimizer) qs.set("optimizer", params.optimizer);
-    if (params.max_steps) qs.set("max_steps", String(params.max_steps));
-    if (params.learning_rate) qs.set("learning_rate", String(params.learning_rate));
+    if (params.max_steps !== undefined && params.max_steps !== null)
+      qs.set("max_steps", String(params.max_steps));
+    if (params.learning_rate !== undefined && params.learning_rate !== null)
+      qs.set("learning_rate", String(params.learning_rate));
     if (params.scheduler) qs.set("scheduler", params.scheduler);
     if (params.single_phase) qs.set("single_phase", "true");
     return get<TrainDefaults>(`/defaults?${qs.toString()}`);

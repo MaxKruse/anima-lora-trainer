@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type Dataset } from "../api";
+import { readableError } from "../lib/errors";
 
 export default function Datasets({ onOpen }: { onOpen: (name: string) => void }) {
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
@@ -17,7 +18,7 @@ export default function Datasets({ onOpen }: { onOpen: (name: string) => void })
           setDatasets(d);
           setError(null); // a later successful poll clears an earlier failure
         })
-        .catch((e) => alive && setError(String(e)));
+        .catch((e) => alive && setError(readableError(e)));
     load();
     const timer = setInterval(load, 3000);
     return () => {
