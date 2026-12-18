@@ -149,7 +149,7 @@ Running from a repo checkout instead of the installer: the app uses the checkout
 
 1. **Download** tab - dataset name + query (usually the poster username), rate limit, max files → lands in `datasets/<name>/downloads/`
 2. **Datasets** → open a dataset → **prep pipeline** panel - check the stages you want (media download: extract → cluster → materialize; image download: dedupe; then crop sweep, quality enhance) → **Run stages**; they auto-advance and stop on the first failure
-3. **Validate** the dataset → **Train** tab - the form is pre-filled with the exact parameters the Python logic will use (they update live when you change type, dataset, or batch size). **Test Automagic3** runs a short smoke run with the self-adapting optimizer
+3. **Validate** the dataset → **Train** tab - build the run list (A/B/C...: optimizer, scheduler, steps, lr per run), preview each run's plan live, and save setups as named presets
 4. **Jobs** tab - live log tail, step/loss/LR sparklines, cancel
 
 **Limitations**
@@ -286,7 +286,23 @@ A self-adapting optimizer (vendored from [ostris/ai-toolkit](https://github.com/
 uv run python scripts/train.py --type character --dataset datasets/emiru/ --optimizer Automagic3
 ```
 
-`--lr` is the launch point (the controller adapts away from it), and the adapted LR is logged every step. In the Studio app, the Train page has a **"Test Automagic3"** button that runs a 150-step smoke test, and the Jobs page shows a live LR sparkline next to the loss curve - that curve is the thing to watch.
+`--lr` is the launch point (the controller adapts away from it), and the adapted LR is logged every step. In the Studio app the Jobs page shows a live LR sparkline next to the loss curve - that curve is the thing to watch.
+
+### Run plans (A/B/C... comparisons)
+
+`--run-plan` trains a list of per-run configurations sequentially in one job - one LoRA per run, so you can compare optimizers, schedulers and step budgets on the same dataset:
+
+```bash
+uv run python scripts/train.py --type character --dataset datasets/emiru/ \
+  --run-plan '{"runs": [
+    {"label": "A", "optimizer": "Automagic3", "max_steps": 400},
+    {"label": "B", "optimizer": "AdamW8Bit", "max_steps": 400}
+  ]}'
+```
+
+Every field is optional (type defaults apply); labels default to A, B, C.... With more than one run the outputs land in `out/run-N/<Name>-<Label>.safetensors`, and re-running the plan skips runs whose LoRA already exists. A single run stays flat, like any single run. The CLI concept sweep (`--type concept` without flags) is unchanged - a plan generalizes it to any parameter comparison.
+
+In the Studio app the Train page is this editor: add/remove runs, set optimizer / scheduler / max steps / lr per run (concept: strategy), see each run's phase plan previewed live, and save the whole setup as a named preset.
 
 ### Custom Parameters
 
@@ -336,6 +352,7 @@ echo > jobs/<lora-name>.cancel
 | `--batch-size`, `--bs` | 4 | Training batch size |
 | `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; split into two phases: character 75/25, style 50/50; concept: per-strategy budget) |
 | `--strategy` | all (concept sweep) | Concept strategy: `constant`, `cosine-floor` or `cosine-restarts` (concept only; default sweeps all three, see Concept Training) |
+| `--run-plan` | - | JSON A/B/C... run plan (see Run plans); conflicts with `--strategy`/`--scheduler`/`--optimizer`/`--lr`/`--max-steps` |
 | `--optimizer` | AdamW8Bit | Optimizer type; `Automagic3` = self-adapting LR (character/style only, single-phase plan - see above) |
 | `--scheduler`, `-s` | cosine | LR scheduler, applied to all phases (with the default, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2) |
 | `--resolution` | 768 | Image resolution (768-1024) |

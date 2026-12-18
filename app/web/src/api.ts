@@ -112,24 +112,39 @@ export interface TrainDefaults {
   concept_budgets?: Record<string, number>;
 }
 
+export type StrategyId = "constant" | "cosine-floor" | "cosine-restarts";
+
+/** One A/B/C... run of a training plan: per-run overrides. */
+export interface RunSpec {
+  label?: string | null;
+  optimizer?: string | null;
+  scheduler?: string | null;
+  max_steps?: number | null;
+  learning_rate?: number | null;
+  strategy?: StrategyId | null;
+}
+
 export interface TrainRequest {
   dataset: string;
   type: "character" | "style" | "concept";
   name?: string | null;
   network_dim?: number | null;
   alpha?: number | null;
-  lr?: number | null;
   batch_size?: number | null;
-  max_steps?: number | null;
-  optimizer?: string | null;
-  scheduler?: string | null;
   repeats?: number | null;
-  strategy?: "constant" | "cosine-floor" | "cosine-restarts" | null;
   rebalance?: boolean | null;
   vae_2d?: boolean | null;
   compile?: boolean | null;
   no_gradient_checkpointing?: boolean;
   no_cache_latents?: boolean;
+  /** A/B/C... comparison runs (the UI always sends at least one). */
+  runs: RunSpec[];
+  // Legacy flat single-run fields (absent when `runs` is set).
+  lr?: number | null;
+  max_steps?: number | null;
+  optimizer?: string | null;
+  scheduler?: string | null;
+  strategy?: StrategyId | null;
 }
 
 export interface DownloadRequest {
@@ -177,6 +192,9 @@ export const api = {
     batch_size?: number;
     strategy?: string | null;
     optimizer?: string | null;
+    max_steps?: number | null;
+    learning_rate?: number | null;
+    scheduler?: string | null;
   }) => {
     const qs = new URLSearchParams();
     qs.set("type", params.type);
@@ -184,6 +202,9 @@ export const api = {
     if (params.batch_size) qs.set("batch_size", String(params.batch_size));
     if (params.strategy) qs.set("strategy", params.strategy);
     if (params.optimizer) qs.set("optimizer", params.optimizer);
+    if (params.max_steps) qs.set("max_steps", String(params.max_steps));
+    if (params.learning_rate) qs.set("learning_rate", String(params.learning_rate));
+    if (params.scheduler) qs.set("scheduler", params.scheduler);
     return get<TrainDefaults>(`/defaults?${qs.toString()}`);
   },
   startDownload: (body: DownloadRequest) => post<{ job_id: string }>("/download", body),

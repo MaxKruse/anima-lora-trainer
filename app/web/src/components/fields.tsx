@@ -2,10 +2,12 @@ export function NumField({
   label,
   value,
   onChange,
+  placeholder,
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
+  placeholder?: string;
 }) {
   return (
     <div>
@@ -14,6 +16,7 @@ export function NumField({
         className="input mt-1 w-full"
         type="number"
         value={value}
+        placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
       />
     </div>
