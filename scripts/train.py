@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import os
+import re
 import sys
 import time
 import traceback
@@ -239,6 +240,21 @@ def _count_images_in_dir(image_dir: str) -> int:
         for entry in path.iterdir()
         if entry.is_file() and entry.suffix.lower() in IMAGE_EXTENSIONS
     )
+
+
+def _clear_cancel_file(cancel_path: Path) -> None:
+    """Remove a stale cancel file before a run starts.
+
+    The trainer's finally-block is the only other removal path and never
+    runs under a force kill (taskkill after the 20s cancel grace), so a
+    cancel file left by an interrupted run would insta-cancel the next run
+    with the same LoRA name at its first step. A cancel for THIS run can
+    only arrive after start, so clearing at start is race-free.
+    """
+    try:
+        cancel_path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _get_resume_info(perm_dir: Path) -> dict[str, Any]:
@@ -658,6 +674,7 @@ def run_single_training(
     error_message: str | None = None
     exit_code = 0
     cancel_path = _project_root / "jobs" / f"{job_id}.cancel"
+    _clear_cancel_file(cancel_path)
     tb_logs_dir = output_dir / ".tb_logs"
     # (phase TB dir, overall step offset) of each phase actually trained,
     # for merging the per-phase events into one chart series.
@@ -886,6 +903,12 @@ def _parse_run_plan(raw: str, training_type: str) -> list[dict[str, Any]]:
             )
         if label in labels:
             raise SystemExit(f"ERROR: duplicate run label {label!r} in --run-plan.")
+        # Labels flow into LoRA names and file paths; keep them path-safe.
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", label):
+            raise SystemExit(
+                f"ERROR: run label {label!r} must match [A-Za-z0-9_-]{{1,16}} "
+                "(no path separators or dots)."
+            )
         labels.add(label)
         clean: dict[str, Any] = {"label": label}
         for key in ("optimizer", "scheduler", "strategy"):
@@ -904,9 +927,14 @@ def _parse_run_plan(raw: str, training_type: str) -> list[dict[str, Any]]:
             clean["max_steps"] = steps
         lr = run.get("learning_rate")
         if lr is not None:
-            if isinstance(lr, bool) or not isinstance(lr, (int, float)) or lr <= 0:
+            if (
+                isinstance(lr, bool)
+                or not isinstance(lr, (int, float))
+                or lr <= 0
+                or not math.isfinite(lr)
+            ):
                 raise SystemExit(
-                    f"ERROR: run {label!r}: learning_rate must be a positive number."
+                    f"ERROR: run {label!r}: learning_rate must be a finite positive number."
                 )
             clean["learning_rate"] = float(lr)
         strategy = clean.get("strategy")

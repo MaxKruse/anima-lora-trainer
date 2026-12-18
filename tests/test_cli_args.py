@@ -74,6 +74,12 @@ def test_explicit_optimizer_wins_over_default():
     assert _parse(["--optimizer", "AdamW8Bit"])["optimizer"] == "AdamW8Bit"
 
 
+def test_nan_lr_rejected():
+    # NaN passes a <= 0 check; reject non-finite at the boundary.
+    with pytest.raises(SystemExit):
+        _parse(["--lr", "nan"])
+
+
 def test_concept_keeps_adamw8bit_default():
     # Concept strategies own the LR schedule; Automagic3 is rejected there.
     parser = build_parser()

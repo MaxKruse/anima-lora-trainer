@@ -55,6 +55,21 @@ class TestParseRunPlan:
         runs = _parse_run_plan(_plan({}, {}, {}), "character")
         assert [r["label"] for r in runs] == ["A", "B", "C"]
 
+    @pytest.mark.parametrize("label", ["../x", "a/b", "a b", "x" * 17, "a.b"])
+    def test_label_charset_rejected(self, label):
+        # Labels flow into LoRA names and file paths; keep them safe.
+        with pytest.raises(SystemExit):
+            _parse_run_plan(_plan({"label": label}), "character")
+
+    def test_label_charset_accepts_safe_labels(self):
+        runs = _parse_run_plan(_plan({"label": "run-1_v2"}), "character")
+        assert runs[0]["label"] == "run-1_v2"
+
+    @pytest.mark.parametrize("value", [float("nan"), float("inf")])
+    def test_non_finite_learning_rate_rejected(self, value):
+        with pytest.raises(SystemExit):
+            _parse_run_plan(_plan({"learning_rate": value}), "character")
+
     def test_duplicate_labels_rejected(self):
         with pytest.raises(SystemExit):
             _parse_run_plan(_plan({"label": "A"}, {"label": "A"}), "character")

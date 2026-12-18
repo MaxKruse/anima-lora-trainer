@@ -11,6 +11,7 @@ from safetensors.torch import load_file, save_file
 
 from scripts.train import (
     _build_config_from_params,
+    _clear_cancel_file,
     _cleanup_extra_checkpoints,
     _plan_phases,
     _rename_checkpoints_to_total,
@@ -18,6 +19,21 @@ from scripts.train import (
     _stamp_output_names,
 )
 from scripts.validation import build_training_phases
+
+
+class TestCancelFileClearing:
+    """A stale cancel file from a force-killed run must not insta-cancel
+    the next run with the same LoRA name (the trainer's finally-unlink is
+    the only other removal path and never runs under taskkill)."""
+
+    def test_clear_removes_existing_file(self, tmp_path):
+        path = tmp_path / "My-LoRA.cancel"
+        path.write_text("")
+        _clear_cancel_file(path)
+        assert not path.exists()
+
+    def test_clear_tolerates_missing_file(self, tmp_path):
+        _clear_cancel_file(tmp_path / "never.cancel")  # must not raise
 
 
 class TestOutputNameStamping:

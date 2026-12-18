@@ -4,6 +4,7 @@ Handles argument definition, parsing, and conversion to training params.
 """
 
 import argparse
+import math
 import re
 import sys
 from pathlib import Path
@@ -169,7 +170,12 @@ Examples:
         "--max-steps", "--ss",
         type=str,
         default=None,
-        help=f"Total training steps [default: auto from batch_size and type (char bs4=1000 as 750+250, style bs4=1200 as 600+600), manual override]",
+        help=(
+            "Total training steps [default: auto from batch_size and type "
+            "(char bs4=1000, style bs4=1200); one phase with the default "
+            "Automagic3 optimizer, split 75/25 (char) or 50/50 (style) with "
+            "--optimizer AdamW8Bit; manual override]"
+        ),
     )
     parser.add_argument(
         "--optimizer",
@@ -281,6 +287,19 @@ Examples:
     return parser
 
 
+def _parse_learning_rate(args: argparse.Namespace, td: dict[str, Any]) -> float:
+    """LR with a finite guard: NaN/inf pass a <= 0 check and would flow
+    into the phase plan and training."""
+    lr = (
+        float(args.learning_rate)
+        if args.learning_rate is not None
+        else td["learning_rate"]
+    )
+    if not math.isfinite(lr):
+        raise SystemExit("ERROR: --lr must be a finite number.")
+    return lr
+
+
 def parse_params(
     args: argparse.Namespace,
     training_type: str = "character",
@@ -296,7 +315,7 @@ def parse_params(
     return {
         "network_dim": int(args.network_dim) if args.network_dim is not None else td["network_dim"],
         "network_alpha": float(args.alpha),
-        "learning_rate": float(args.learning_rate) if args.learning_rate is not None else td["learning_rate"],
+        "learning_rate": _parse_learning_rate(args, td),
         "batch_size": int(args.batch_size),
         "max_steps": int(args.max_steps) if args.max_steps is not None else None,
         "strategy": args.strategy,
