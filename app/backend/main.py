@@ -198,6 +198,18 @@ class TrainRequest(BaseModel):
             raise ValueError("lr must be a finite number")
         return v
 
+    @field_validator("name")
+    @classmethod
+    def _safe_lora_name(cls, v: str | None) -> str | None:
+        # The name becomes the output file stem and the cancel-file name:
+        # path separators and Windows-illegal chars must fail here, not
+        # after hours of GPU time.
+        if v is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v):
+            raise ValueError(
+                "name: letters, digits, _ and - only, 1-64 characters"
+            )
+        return v
+
 
 _PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 

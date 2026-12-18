@@ -505,6 +505,22 @@ class TestTrainRunPlan:
             )
             assert r.status_code == 422, (bad, r.text)
 
+    def test_bad_names_rejected(self, studio):
+        """The LoRA name becomes the output file stem and the cancel-file
+        name, so path separators and Windows-illegal chars must fail at the
+        API (422) - not after hours of GPU time."""
+        make_dataset(studio, "e2e-plan-badname")
+        for bad in ["../evil", "a/b", "na:me", "x" * 65, "bad name!"]:
+            r = studio.client.post(
+                "/api/train",
+                json={
+                    "dataset": "e2e-plan-badname",
+                    "type": "character",
+                    "name": bad,
+                },
+            )
+            assert r.status_code == 422, (bad, r.text)
+
     def test_non_finite_lr_rejected(self, studio):
         """NaN/inf would poison the LR schedule (and reach the CLI as
         'nan'): both the flat lr and per-run learning_rate are rejected."""
