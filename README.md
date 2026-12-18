@@ -280,7 +280,7 @@ uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/
 
 ### Automagic3 (`--optimizer Automagic3`)
 
-A self-adapting optimizer (vendored from [ostris/ai-toolkit](https://github.com/ostris/ai-toolkit), MIT), the **default for character and style runs**. It adjusts its own learning rate every step by "polarity voting": the LR rises while update directions stay consistent, falls when signs start alternating (the overshoot signature), and holds on noise. Because the optimizer owns the schedule, character/style runs become a **single-phase constant plan** over the whole budget (no 75/25 or 50/50 split) and the LR scheduler is disabled. Not available for concept runs (their strategies own the schedule).
+A self-adapting optimizer (vendored from [ostris/ai-toolkit](https://github.com/ostris/ai-toolkit), MIT), the **default for character and style runs**. It adjusts its own learning rate every step by "polarity voting": the LR rises while update directions stay consistent, falls when signs start alternating (the overshoot signature), and holds on noise. Character/style runs keep the type's **two-phase plan** (75/25, 50/50): the split and the phase-2 init-from-previous stay, and the optimizer adapts the LR within each phase while kohya's LR scheduler is disabled for it. Not available for concept runs (their strategies own the schedule).
 
 ```bash
 uv run python scripts/train.py --type character --dataset datasets/emiru/ --optimizer Automagic3
@@ -290,17 +290,19 @@ uv run python scripts/train.py --type character --dataset datasets/emiru/ --opti
 
 ### Run plans (A/B/C... comparisons)
 
-`--run-plan` trains a list of per-run configurations sequentially in one job - one LoRA per run, so you can compare optimizers, schedulers and step budgets on the same dataset:
+`--run-plan` trains a list of per-run configurations sequentially in one job - one LoRA per run, so you can compare optimizers, schedulers and step budgets on the same dataset. Each run is an explicit **phase list**: an A/B comparison run is a one-element list (single-phase, one kohya run per entry), and a custom run can chain several phases:
 
 ```bash
 uv run python scripts/train.py --type character --dataset datasets/emiru/ \
   --run-plan '{"runs": [
-    {"label": "A", "optimizer": "Automagic3", "max_steps": 400},
-    {"label": "B", "optimizer": "AdamW8Bit", "max_steps": 400}
+    {"label": "A", "optimizer": "Automagic3",
+     "phases": [{"steps": 400, "learning_rate": 0.0002, "scheduler": "cosine"}]},
+    {"label": "B", "optimizer": "AdamW8Bit",
+     "phases": [{"steps": 400, "learning_rate": 0.0002, "scheduler": "cosine"}]}
   ]}'
 ```
 
-Every field is optional (type defaults apply); labels default to A, B, C.... With more than one run the outputs land in `out/run-N/<Name>-<Label>.safetensors`, and re-running the plan skips runs whose LoRA already exists. A single run stays flat, like any single run. The CLI concept sweep (`--type concept` without flags) is unchanged - a plan generalizes it to any parameter comparison.
+Character/style runs must give `phases` (each phase: `steps`, `learning_rate`, `scheduler`, plus optional `min_lr_ratio` / `num_cycles`); concept runs instead give a `strategy` and may omit `phases` to take the strategy's built-in schedule. `optimizer` and `label` are optional; labels default to A, B, C.... With more than one run the outputs land flat in `out/<Name>-<Label>.safetensors`, and re-running the plan skips runs whose LoRA already exists. A single run stays flat, like any single run. The CLI concept sweep (`--type concept` without flags) is unchanged - a plan generalizes it to any parameter comparison.
 
 In the Studio app the Train page is this editor: add/remove runs, set optimizer / scheduler / max steps / lr per run (concept: strategy), see each run's phase plan previewed live, and save the whole setup as a named preset.
 
@@ -353,7 +355,7 @@ echo > jobs/<lora-name>.cancel
 | `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; split into two phases: character 75/25, style 50/50; concept: per-strategy budget) |
 | `--strategy` | all (concept sweep) | Concept strategy: `constant`, `cosine-floor` or `cosine-restarts` (concept only; default sweeps all three, see Concept Training) |
 | `--run-plan` | - | JSON A/B/C... run plan (see Run plans); conflicts with `--strategy`/`--scheduler`/`--optimizer`/`--lr`/`--max-steps` |
-| `--optimizer` | Automagic3 (char/style), AdamW8Bit (concept) | Optimizer type; `Automagic3` = self-adapting LR, single-phase plan (default for character/style - see above); `AdamW8Bit` = the classic two-phase plan |
+| `--optimizer` | Automagic3 (char/style), AdamW8Bit (concept) | Optimizer type; both keep the two-phase plan for character/style - `Automagic3` (default) adapts the LR within each phase, `AdamW8Bit` uses the phase schedulers |
 | `--scheduler`, `-s` | cosine | LR scheduler for AdamW8Bit runs (Automagic3 owns its own LR); with AdamW8Bit, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2 |
 | `--resolution` | 768 | Image resolution (768-1024) |
 | `--repeats`, `-r` | auto | Override num_repeats (auto: single epoch covering the full step budget) |
@@ -381,9 +383,9 @@ echo > jobs/<lora-name>.cancel
 | `network_alpha` | 1 | Effective scale 0.125 - lets you prompt detail in/out |
 | `learning_rate` | 0.0002 | Aggressive but stable with cosine decay; the phase 2 detail pass runs constant at 1/5 of this LR |
 | `batch_size` | 4 | Balanced gradient signal vs VRAM (~17GB), sweet spot for default params |
-| `max_steps` | 1000 total (bs=4) | Auto-scaled from batch_size. Default optimizer (Automagic3) trains it as one constant-LR phase; with `--optimizer AdamW8Bit` it splits 75% cosine at full LR (identity) + 25% constant at LR/5 (shading/detail) |
-| `optimizer` | Automagic3 | Self-adapting LR: rises while update directions stay consistent, falls when they alternate; the optimizer owns the schedule (single-phase plan) |
-| `scheduler` | owned by the optimizer | Automagic3 adapts its own LR every step; with AdamW8Bit: phase 1 cosine decay from peak LR, phase 2 constant at LR/5 |
+| `max_steps` | 1000 total (bs=4) | Auto-scaled from batch_size, split into two phases for either optimizer: 75% at full LR (identity) + 25% at LR/5 (shading/detail) |
+| `optimizer` | Automagic3 | Self-adapting LR: rises while update directions stay consistent, falls when they alternate; adapts the LR within each phase (the two-phase split stays) |
+| `scheduler` | per-phase | AdamW8Bit: phase 1 cosine decay from peak LR, phase 2 constant at LR/5; Automagic3 adapts its own LR and disables the scheduler |
 | `mixed_precision` | bf16 | Required for Anima/Qwen3 |
 | `timestep_sampling` | sigmoid | Focuses on mid-to-high noise levels |
 | `caption_tag_dropout` | 0.1 | 10% random tag drops - better generalization |

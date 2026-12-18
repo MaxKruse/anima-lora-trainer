@@ -163,6 +163,9 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
             max_steps: r.max_steps === "" ? null : Number(r.max_steps),
             learning_rate: r.learning_rate === "" ? null : Number(r.learning_rate),
             scheduler: r.scheduler || null,
+            // A/B mode (2+ runs): each entry is a single-phase run, so the
+            // preview shows one phase; a lone run uses the type's plan.
+            single_phase: runs.length > 1,
           })
           .then((d) => setRunPlans((p) => ({ ...p, [r.id]: d })))
           .catch(() => setRunPlans((p) => ({ ...p, [r.id]: null })));
@@ -235,7 +238,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
     setStarting(true);
     setError(null);
     const num = (v: string) => (v === "" ? null : Number(v));
-    const body: TrainRequest = {
+    const shared = {
       dataset,
       type,
       name: name || null,
@@ -248,15 +251,31 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
       compile: advanced.compile,
       no_gradient_checkpointing: advanced.no_gradient_checkpointing,
       no_cache_latents: advanced.no_cache_latents,
-      runs: runs.map((r) => ({
-        label: r.label || null,
-        optimizer: r.optimizer || null,
-        scheduler: r.scheduler || null,
-        max_steps: num(r.max_steps),
-        learning_rate: num(r.learning_rate),
-        strategy: (r.strategy || null) as StrategyId | null,
-      })),
     };
+    // One run trains through the flat legacy path (the type's standard
+    // plan); an A/B/C run plan is only sent for 2+ runs.
+    const body: TrainRequest =
+      runs.length === 1
+        ? {
+            ...shared,
+            lr: num(runs[0].learning_rate),
+            max_steps: num(runs[0].max_steps),
+            optimizer: runs[0].optimizer || null,
+            scheduler: runs[0].scheduler || null,
+            strategy: (runs[0].strategy || null) as StrategyId | null,
+            runs: [],
+          }
+        : {
+            ...shared,
+            runs: runs.map((r) => ({
+              label: r.label || null,
+              optimizer: r.optimizer || null,
+              scheduler: r.scheduler || null,
+              max_steps: num(r.max_steps),
+              learning_rate: num(r.learning_rate),
+              strategy: (r.strategy || null) as StrategyId | null,
+            })),
+          };
     try {
       const r = await api.startTrain(body);
       onStarted(r.job_id);
@@ -486,8 +505,8 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
           </button>
           {runs.length > 1 && (
             <p className="mt-1 text-[11px] text-muted">
-              Runs train one after another into out/run-N/ - re-running the plan
-              skips runs whose LoRA already exists.
+              Runs train one after another into out/&lt;Name&gt;-&lt;Label&gt;.safetensors -
+              re-running the plan skips runs whose LoRA already exists.
             </p>
           )}
         </div>

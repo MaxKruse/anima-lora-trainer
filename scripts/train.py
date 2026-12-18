@@ -464,9 +464,10 @@ def _plan_phases(
 ) -> list[dict[str, Any]]:
     """Phase plan for one run - the single path both run entries use.
 
-    Automagic3 (self-adapting LR) collapses the plan to a single
-    constant-LR phase (build_training_phases); every other optimizer keeps
-    the type's two-phase plan.
+    build_training_phases returns the type's plan (two-phase for
+    character/style, single-phase strategy run for concept); the optimizer
+    does not change the structure - Automagic3 adapts the LR within each
+    phase instead of collapsing the plan.
     """
     return build_training_phases(
         training_type,
@@ -566,8 +567,13 @@ def run_single_training(
     params: dict[str, Any],
     output_dir: Path,
     job_id: str,
+    phase_plan: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run a training job in-process (one kohya run per phase)."""
+    """Run a training job in-process (one kohya run per phase).
+
+    ``phase_plan`` is an explicit phase list from a run plan; when None the
+    plan is derived from the training type/strategy.
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = output_dir / "job_manifest.json"
 
@@ -580,18 +586,21 @@ def run_single_training(
     total_images = sum(s["num_images"] for s in subsets)
     batch_size = params.get("batch_size", 4)
 
-    # Auto-calculate max_steps (total budget) from batch_size and type
-    training_type = params.get("training_type", "character")
-    strategy = params.get("strategy")
-    auto_max = calculate_max_steps(batch_size, training_type, strategy)
-    if params.get("max_steps") is None:
-        params["max_steps"] = auto_max
-
-    # Phase plan:
+    # Phase plan: explicit (run plan) or derived from type/strategy.
     #   character = 75% cosine at LR + 25% constant at LR/5
     #   style     = 50% cosine floored at LR/10 + 50% constant at LR/10
     #   concept   = single phase, schedule owned by the strategy
-    phases = _plan_phases(params, training_type, strategy, params["max_steps"])
+    training_type = params.get("training_type", "character")
+    strategy = params.get("strategy")
+    if phase_plan is not None:
+        phases = phase_plan
+        if params.get("max_steps") is None:
+            params["max_steps"] = sum(p["steps"] for p in phases)
+    else:
+        auto_max = calculate_max_steps(batch_size, training_type, strategy)
+        if params.get("max_steps") is None:
+            params["max_steps"] = auto_max
+        phases = _plan_phases(params, training_type, strategy, params["max_steps"])
     total_steps = sum(p["steps"] for p in phases)
 
     manifest: dict[str, Any] = {
@@ -866,14 +875,77 @@ def _concept_run_specs(lora_name: str, strategies: list[str]) -> list[tuple[str,
     return [(f"sweep-{i}", f"{lora_name}-Sweep{i}") for i in range(1, len(strategies) + 1)]
 
 
-def _parse_run_plan(raw: str, training_type: str) -> list[dict[str, Any]]:
-    """Parse + validate a --run-plan JSON string into per-run overrides.
+def _parse_plan_phases(raw: Any, label: str) -> list[dict[str, Any]] | None:
+    """Validate one run-plan run's optional explicit phase list.
 
-    Each run is {"label"?, "optimizer"?, "scheduler"?, "max_steps"?,
-    "learning_rate"?, "strategy"?}; missing fields fall through to the
-    type/CLI defaults downstream. Labels default to A, B, C.... Exits with
-    an ERROR message on any invalid input (concept runs require a strategy,
-    Automagic3 is concept-rejected, labels must be unique).
+    A phase is {"steps", "learning_rate", "scheduler", "min_lr_ratio"?,
+    "num_cycles"?}. Returns None when the run omits ``phases`` (character/
+    style runs must supply them; concept runs fall back to the strategy's
+    built-in schedule).
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw:
+        raise SystemExit(f"ERROR: run {label!r}: phases must be a non-empty list.")
+    phases: list[dict[str, Any]] = []
+    for j, ph in enumerate(raw):
+        where = f"run {label!r} phase {j + 1}"
+        if not isinstance(ph, dict):
+            raise SystemExit(f"ERROR: {where}: must be an object.")
+        phase: dict[str, Any] = {}
+        steps = ph.get("steps")
+        if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
+            raise SystemExit(f"ERROR: {where}: steps must be a positive integer.")
+        phase["steps"] = steps
+        lr = ph.get("learning_rate")
+        if (
+            isinstance(lr, bool)
+            or not isinstance(lr, (int, float))
+            or lr <= 0
+            or not math.isfinite(lr)
+        ):
+            raise SystemExit(
+                f"ERROR: {where}: learning_rate must be a finite positive number."
+            )
+        phase["learning_rate"] = float(lr)
+        sched = ph.get("scheduler")
+        if sched is None or not str(sched).strip():
+            raise SystemExit(f"ERROR: {where}: scheduler is required.")
+        phase["scheduler"] = str(sched).strip()
+        min_lr = ph.get("min_lr_ratio")
+        if min_lr is not None:
+            if (
+                isinstance(min_lr, bool)
+                or not isinstance(min_lr, (int, float))
+                or min_lr <= 0
+                or not math.isfinite(min_lr)
+            ):
+                raise SystemExit(
+                    f"ERROR: {where}: min_lr_ratio must be a finite positive number."
+                )
+            phase["min_lr_ratio"] = float(min_lr)
+        cycles = ph.get("num_cycles")
+        if cycles is not None:
+            if isinstance(cycles, bool) or not isinstance(cycles, int) or cycles < 1:
+                raise SystemExit(
+                    f"ERROR: {where}: num_cycles must be a positive integer."
+                )
+            phase["num_cycles"] = cycles
+        phases.append(phase)
+    return phases
+
+
+def _parse_run_plan(raw: str, training_type: str) -> list[dict[str, Any]]:
+    """Parse + validate a --run-plan JSON string into per-run phase plans.
+
+    Each run is {"label"?, "optimizer"?, "strategy"?, "phases"?: [...]}.
+    Labels default to A, B, C.... A run's ``phases`` is the explicit
+    schedule it trains: an A/B comparison run is a one-element list
+    (single-phase), a custom run can be two-phase. Character/style runs
+    must give ``phases``; concept runs may omit it to take the strategy's
+    built-in schedule. Exits with an ERROR message on any invalid input
+    (concept runs require a strategy, Automagic3 is concept-rejected,
+    labels must be unique).
     """
     try:
         plan = json.loads(raw)
@@ -911,32 +983,14 @@ def _parse_run_plan(raw: str, training_type: str) -> list[dict[str, Any]]:
             )
         labels.add(label)
         clean: dict[str, Any] = {"label": label}
-        for key in ("optimizer", "scheduler", "strategy"):
+        for key in ("optimizer", "strategy"):
             value = run.get(key)
             if value is not None:
                 value = str(value).strip()
                 if not value:
                     raise SystemExit(f"ERROR: run {label!r} has an empty {key}.")
                 clean[key] = value
-        steps = run.get("max_steps")
-        if steps is not None:
-            if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
-                raise SystemExit(
-                    f"ERROR: run {label!r}: max_steps must be a positive integer."
-                )
-            clean["max_steps"] = steps
-        lr = run.get("learning_rate")
-        if lr is not None:
-            if (
-                isinstance(lr, bool)
-                or not isinstance(lr, (int, float))
-                or lr <= 0
-                or not math.isfinite(lr)
-            ):
-                raise SystemExit(
-                    f"ERROR: run {label!r}: learning_rate must be a finite positive number."
-                )
-            clean["learning_rate"] = float(lr)
+        clean["phases"] = _parse_plan_phases(run.get("phases"), label)
         strategy = clean.get("strategy")
         if training_type == "concept":
             if strategy is None:
@@ -954,38 +1008,54 @@ def _parse_run_plan(raw: str, training_type: str) -> list[dict[str, Any]]:
                     f"ERROR: concept run {label!r}: Automagic3 is not supported "
                     "for concept training (concept strategies own the LR schedule)."
                 )
-        elif strategy is not None:
-            raise SystemExit(
-                f"ERROR: run {label!r}: strategy is concept-only, but the plan "
-                f"type is {training_type}."
-            )
+        else:
+            if strategy is not None:
+                raise SystemExit(
+                    f"ERROR: run {label!r}: strategy is concept-only, but the plan "
+                    f"type is {training_type}."
+                )
+            if clean["phases"] is None:
+                raise SystemExit(
+                    f"ERROR: run {label!r}: {training_type} runs need an explicit "
+                    '"phases" list (an A/B run is a one-element list).'
+                )
         runs.append(clean)
     return runs
 
 
 def _plan_run_specs(
     lora_name: str, runs: list[dict[str, Any]]
-) -> list[tuple[str, str, dict[str, Any]]]:
-    """(output dir, run lora name, param overrides) for a run plan.
+) -> list[dict[str, Any]]:
+    """Spec dict per run-plan run: {dir, name, overrides, phases}.
 
-    A single run trains flat (out/<Name>.safetensors), like any single run.
-    N>1 runs get numbered dirs and label-suffixed names:
-    out/run-1/<Name>-A.safetensors, out/run-2/<Name>-B.safetensors, ...
+    Output is flat - no run dirs. A single run trains as out/<Name>.safetensors,
+    like any single run; N>1 runs all land in the output root under label
+    names: out/<Name>-A.safetensors, out/<Name>-B.safetensors, ...
     """
-    if len(runs) == 1:
-        run = runs[0]
-        overrides = {k: v for k, v in run.items() if k != "label"}
-        return [(".", lora_name, overrides)]
+    names = (
+        [lora_name]
+        if len(runs) == 1
+        else [f"{lora_name}-{run['label']}" for run in runs]
+    )
     return [
-        (f"run-{i}", f"{lora_name}-{run['label']}",
-         {k: v for k, v in run.items() if k != "label"})
-        for i, run in enumerate(runs, start=1)
+        {
+            "dir": ".",
+            "name": name,
+            "overrides": {k: run[k] for k in ("optimizer", "strategy") if k in run},
+            "phases": run.get("phases"),
+        }
+        for name, run in zip(names, runs)
     ]
 
 
-def _describe_run(overrides: dict[str, Any]) -> str:
-    """Short identity line for a run in the log (its overrides)."""
-    return " ".join(f"{k}={v}" for k, v in overrides.items()) or "defaults"
+def _describe_run(spec: dict[str, Any]) -> str:
+    """Short identity line for a run in the log (overrides + phase budget)."""
+    parts = [f"{k}={v}" for k, v in spec["overrides"].items()]
+    phases = spec.get("phases")
+    if phases:
+        budget = "+".join(f"{p['steps']}@{p['learning_rate']:g}" for p in phases)
+        parts.append(f"phases=[{budget}]")
+    return " ".join(parts) or "defaults"
 
 
 def _check_plan_args(args: Any) -> None:
@@ -1051,8 +1121,9 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
     """Execute training: one run, a run plan, or a concept sweep.
 
     Every entry is one independent run with its own output dir, LoRA name,
-    work dir and per-run overrides. A --run-plan runs the user's A/B/C...
-    comparison; a concept run without a plan sweeps all strategies.
+    work dir, explicit phase plan and per-run overrides. A --run-plan runs
+    the user's A/B/C... comparison (flat output, no run dirs); a concept run
+    without a plan sweeps all strategies.
     """
     output_base = build_output_dir(str(dataset_path), args.output)
     output_base.mkdir(parents=True, exist_ok=True)
@@ -1065,20 +1136,32 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
     elif training_type == "concept":
         strategies = [args.strategy] if args.strategy else list(CONCEPT_STRATEGIES)
         specs = [
-            (dir_name, run_name, {"strategy": strategy})
+            {"dir": dir_name, "name": run_name,
+             "overrides": {"strategy": strategy}, "phases": None}
             for (dir_name, run_name), strategy in zip(
                 _concept_run_specs(lora_name, strategies), strategies
             )
         ]
     else:
-        specs = [(".", lora_name, {})]
+        specs = [{"dir": ".", "name": lora_name, "overrides": {}, "phases": None}]
 
-    for i, (dir_name, run_name, overrides) in enumerate(specs, start=1):
+    for i, spec in enumerate(specs, start=1):
         if len(specs) > 1:
             logger.info("Run %d/%d: %s -> out/%s/%s",
-                        i, len(specs), _describe_run(overrides), dir_name, run_name)
-        _run_single(args, img_dir, output_base / dir_name, run_name,
-                    training_type, overrides, sweep=len(specs) > 1)
+                        i, len(specs), _describe_run(spec), spec["dir"], spec["name"])
+        _run_single(args, img_dir, output_base / spec["dir"], spec["name"],
+                    training_type, spec["overrides"], phases=spec["phases"],
+                    sweep=len(specs) > 1)
+
+
+def _chain_run_phases(phases: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Set init_from_previous on a run-plan phase list for execution.
+
+    The first phase trains from scratch; later phases initialize from the
+    previous phase's model - the same chaining build_training_phases encodes
+    in the derived plans.
+    """
+    return [{**ph, "init_from_previous": i > 0} for i, ph in enumerate(phases)]
 
 
 def _run_single(
@@ -1088,9 +1171,15 @@ def _run_single(
     lora_name: str,
     training_type: str,
     overrides: dict[str, Any],
-    sweep: bool,
+    phases: list[dict[str, Any]] | None = None,
+    sweep: bool = False,
 ) -> None:
-    """Execute one training run (one entry of a plan or concept sweep)."""
+    """Execute one training run (one entry of a plan or concept sweep).
+
+    ``phases`` is an explicit phase list from a run plan; when None the
+    type/strategy default plan is derived (flat character/style runs and
+    concept sweeps).
+    """
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # Abort if the final model already exists at the output path (in a multi-run
@@ -1129,12 +1218,17 @@ def _run_single(
             resume_info["current_step"], resume_info["total_steps"],
         )
 
-    # Print effective params (including the phase plan)
+    # Phase plan: explicit (run plan) or derived (type/strategy default)
     batch_size = params.get("batch_size", 4)
-    effective_steps = params.get("max_steps") or calculate_max_steps(
-        batch_size, training_type, strategy
-    )
-    phase_plan = _plan_phases(params, training_type, strategy, effective_steps)
+    if phases is not None:
+        phase_plan = _chain_run_phases(phases)
+        params["max_steps"] = sum(p["steps"] for p in phase_plan)
+    else:
+        effective_steps = params.get("max_steps") or calculate_max_steps(
+            batch_size, training_type, strategy
+        )
+        phase_plan = _plan_phases(params, training_type, strategy, effective_steps)
+        params["max_steps"] = effective_steps
     type_label = {
         "style": "style",
         "concept": f"concept ({strategy})",
@@ -1144,13 +1238,13 @@ def _run_single(
         type_label, lora_name,
         params.get("network_dim", 8),
         params.get("learning_rate", 0.0002),
-        effective_steps,
+        params["max_steps"],
         batch_size,
     )
     if is_automagic3_optimizer(params.get("optimizer")):
         logger.info(
-            "  Automagic3: the optimizer adapts the LR itself - single-phase "
-            "constant plan, kohya's LR scheduler disabled for it"
+            "  Automagic3: the optimizer adapts the LR itself within each "
+            "phase; kohya's LR scheduler is disabled for it"
         )
     for i, ph in enumerate(phase_plan, start=1):
         extra = " (initializes from previous phase)" if ph["init_from_previous"] else ""
@@ -1161,7 +1255,7 @@ def _run_single(
                     i, len(phase_plan), ph["steps"], ph["learning_rate"],
                     sched, min_lr, restarts, extra)
 
-    result = run_single_training(params, work_dir, lora_name)
+    result = run_single_training(params, work_dir, lora_name, phase_plan=phase_plan)
     if result["status"] == "completed":
         # Swap tag-frequency metadata with clean .tags data (all .safetensors files)
         swap_metadata_on_all(str(work_dir), str(img_dir))

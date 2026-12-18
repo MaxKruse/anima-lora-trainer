@@ -292,10 +292,10 @@ def build_training_phases(
     is applied to every phase verbatim. (Concept runs ignore ``scheduler``:
     the strategy defines the schedule.)
 
-    ``optimizer="Automagic3"`` overrides all of the above for
-    character/style: the optimizer's polarity-voting controller adapts the
-    LR itself, so the whole budget runs as a single constant-LR phase.
-    It is rejected for concept training (the strategies own the schedule).
+    ``optimizer="Automagic3"`` does not change the character/style plan
+    above: the two-phase split stays, the optimizer adapts the LR within
+    each phase and kohya's LR scheduler is disabled for it. It is rejected
+    for concept training (the strategies own the schedule).
 
     ``max_steps=None`` resolves to the auto budget for (batch_size, type).
     Each phase dict: {"steps": int, "learning_rate": float,
@@ -330,19 +330,6 @@ def build_training_phases(
             if key in spec:
                 phase[key] = spec[key]
         return [phase]
-
-    if is_automagic3_optimizer(optimizer):
-        # Automagic3 adapts the LR itself (group-polarity voting): the
-        # two-phase annealing plans do not apply. One constant-LR phase
-        # over the whole budget; kohya disables its LR scheduler for it.
-        return [
-            {
-                "steps": max(1, total),
-                "learning_rate": learning_rate,
-                "init_from_previous": False,
-                "scheduler": "constant",
-            }
-        ]
 
     if total < 2:
         return [

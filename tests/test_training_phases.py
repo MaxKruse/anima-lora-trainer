@@ -166,36 +166,35 @@ class TestStylePhases:
 
 
 class TestAutomagic3Phases:
-    """Automagic3 adapts the LR itself: single-phase constant plan.
+    """Automagic3 keeps the type's two-phase plan.
 
-    The optimizer's group-polarity controller owns the schedule, so the
-    two-phase annealing plans do not apply; the whole budget runs as one
-    constant-LR phase (kohya's LR scheduler is disabled for it upstream).
+    The optimizer adapts the LR within each phase (kohya's LR scheduler is
+    disabled for it upstream), but the phase split and the reduced phase-2
+    LR still apply - it no longer collapses the budget into one phase.
     """
 
-    def test_character_automagic3_single_phase_constant(self):
+    def test_character_automagic3_two_phase(self):
         phases = build_training_phases(
             "character", 4, None, 0.0002, optimizer="Automagic3"
         )
-        assert len(phases) == 1
-        assert phases[0]["steps"] == 1000
-        assert phases[0]["scheduler"] == "constant"
-        assert phases[0]["init_from_previous"] is False
+        assert [p["steps"] for p in phases] == [750, 250]
         assert phases[0]["learning_rate"] == 0.0002
+        assert phases[1]["learning_rate"] == 0.0002 / 5
+        assert phases[1]["init_from_previous"] is True
 
-    def test_style_automagic3_ignores_annealing_scheduler(self):
+    def test_style_automagic3_two_phase(self):
         phases = build_training_phases(
-            "style", 4, 500, 0.0001, "cosine_with_min_lr", optimizer="automagic3"
+            "style", 4, 500, 0.0001, optimizer="automagic3"
         )
-        assert len(phases) == 1
-        assert phases[0]["steps"] == 500
-        assert phases[0]["scheduler"] == "constant"
+        assert [p["steps"] for p in phases] == [250, 250]
+        assert phases[1]["learning_rate"] == 0.0001 / 10
 
     def test_automagic3_respects_explicit_max_steps(self):
         phases = build_training_phases(
             "character", 4, 150, 0.0002, optimizer="Automagic3"
         )
-        assert [p["steps"] for p in phases] == [150]
+        assert len(phases) == 2
+        assert sum(p["steps"] for p in phases) == 150
 
     def test_concept_automagic3_rejected(self):
         # Concept strategies own the LR schedule; combining them with a

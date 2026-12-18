@@ -263,9 +263,8 @@ class TestKohyaArgsScheduler:
 class TestPlanPhases:
     """_plan_phases: the single phase-plan path shared by both run entries.
 
-    Automagic3 adapts the learning rate itself, so its runs collapse to a
-    single constant-LR phase; every other optimizer keeps the type's
-    two-phase plan.
+    Automagic3 keeps the type's two-phase plan (it adapts the LR within
+    each phase); every optimizer shares the same plan structure.
     """
 
     def _params(self, **overrides):
@@ -282,18 +281,17 @@ class TestPlanPhases:
         phases = _plan_phases(self._params(), "character", None, 1000)
         assert [p["steps"] for p in phases] == [750, 250]
 
-    def test_character_single_phase_with_automagic3(self):
+    def test_character_two_phases_with_automagic3(self):
         phases = _plan_phases(
             self._params(optimizer="Automagic3"), "character", None, 1000
         )
-        assert [p["steps"] for p in phases] == [1000]
-        assert phases[0]["scheduler"] == "constant"
+        assert [p["steps"] for p in phases] == [750, 250]
 
-    def test_optimizer_match_is_case_insensitive(self):
+    def test_optimizer_name_case_does_not_change_plan(self):
         phases = _plan_phases(
             self._params(optimizer="automagic3"), "character", None, 1000
         )
-        assert [p["steps"] for p in phases] == [1000]
+        assert [p["steps"] for p in phases] == [750, 250]
 
 
 class TestCheckpointBookkeeping:
