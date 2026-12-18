@@ -1,6 +1,7 @@
 [submodule "sd-scripts"]
 	path = sd-scripts
-	url = https://github.com/kohya-ss/sd-scripts.git
+	url = git@github.com:MaxKruse/sd-scripts.git
+	branch = automagic3
 [submodule "tools/rust34-downloader"]
 	path = tools/rust34-downloader
 	url = git@github.com:MaxKruse/rust34-downloader.git
