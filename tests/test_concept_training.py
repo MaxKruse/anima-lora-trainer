@@ -201,6 +201,12 @@ class TestConceptArgChecks:
         with pytest.raises(SystemExit):
             _check_concept_args(self._args("--scheduler", "linear"))
 
+    def test_automagic3_optimizer_rejected_for_concept(self):
+        # Automagic3 owns the LR schedule; concept strategies define their
+        # own, so the combination is refused at CLI parse time.
+        with pytest.raises(SystemExit):
+            _check_concept_args(self._args("--optimizer", "Automagic3"))
+
     def test_max_steps_rejected_for_sweep(self):
         with pytest.raises(SystemExit):
             _check_concept_args(self._args("--max-steps", "500"))

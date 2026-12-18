@@ -10,6 +10,7 @@ import json
 from scripts.train import (
     _build_config_from_params,
     _cleanup_extra_checkpoints,
+    _plan_phases,
     _rename_checkpoints_to_total,
     _roll_phase_final,
 )
@@ -190,6 +191,42 @@ class TestKohyaArgsScheduler:
         phase = {"steps": 100, "learning_rate": 0.0001, "init_from_previous": False}
         args = self._build(self._params(scheduler="linear"), tmp_path, phase)
         assert args.lr_scheduler == "linear"
+
+
+class TestPlanPhases:
+    """_plan_phases: the single phase-plan path shared by both run entries.
+
+    Automagic3 adapts the learning rate itself, so its runs collapse to a
+    single constant-LR phase; every other optimizer keeps the type's
+    two-phase plan.
+    """
+
+    def _params(self, **overrides):
+        p = {
+            "batch_size": 4,
+            "learning_rate": 0.0002,
+            "scheduler": "cosine",
+            "optimizer": "AdamW8Bit",
+        }
+        p.update(overrides)
+        return p
+
+    def test_character_two_phases_with_default_optimizer(self):
+        phases = _plan_phases(self._params(), "character", None, 1000)
+        assert [p["steps"] for p in phases] == [750, 250]
+
+    def test_character_single_phase_with_automagic3(self):
+        phases = _plan_phases(
+            self._params(optimizer="Automagic3"), "character", None, 1000
+        )
+        assert [p["steps"] for p in phases] == [1000]
+        assert phases[0]["scheduler"] == "constant"
+
+    def test_optimizer_match_is_case_insensitive(self):
+        phases = _plan_phases(
+            self._params(optimizer="automagic3"), "character", None, 1000
+        )
+        assert [p["steps"] for p in phases] == [1000]
 
 
 class TestCheckpointBookkeeping:

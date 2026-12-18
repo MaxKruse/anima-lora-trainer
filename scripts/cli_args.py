@@ -160,7 +160,10 @@ Examples:
         "--optimizer",
         type=str,
         default=SHARED_DEFAULTS["optimizer"],
-        help=f"Optimizer [default: {SHARED_DEFAULTS['optimizer']}]",
+        help=(
+            f"Optimizer [default: {SHARED_DEFAULTS['optimizer']}; "
+            "'Automagic3' = self-adapting LR, character/style only]"
+        ),
     )
     parser.add_argument(
         "--scheduler", "-s",

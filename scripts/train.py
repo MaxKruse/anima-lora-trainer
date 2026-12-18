@@ -64,6 +64,7 @@ from scripts.validation import (
     compute_save_interval,
     get_dataset_img_dir,
     get_dataset_out_dir,
+    is_automagic3_optimizer,
     relative_keep_points,
     validate_dataset,
 )
@@ -408,6 +409,29 @@ def _roll_phase_final(src: Path, dst: Path) -> Path | None:
     return dst
 
 
+def _plan_phases(
+    params: dict[str, Any],
+    training_type: str,
+    strategy: str | None,
+    total_steps: int,
+) -> list[dict[str, Any]]:
+    """Phase plan for one run - the single path both run entries use.
+
+    Automagic3 (self-adapting LR) collapses the plan to a single
+    constant-LR phase (build_training_phases); every other optimizer keeps
+    the type's two-phase plan.
+    """
+    return build_training_phases(
+        training_type,
+        params.get("batch_size", 4),
+        total_steps,
+        params.get("learning_rate", 0.0002),
+        params.get("scheduler") or "cosine",
+        strategy,
+        params.get("optimizer"),
+    )
+
+
 def _build_kohya_args(
     params: dict[str, Any],
     phase: dict[str, Any],
@@ -520,10 +544,7 @@ def run_single_training(
     #   character = 75% cosine at LR + 25% constant at LR/5
     #   style     = 50% cosine floored at LR/10 + 50% constant at LR/10
     #   concept   = single phase, schedule owned by the strategy
-    phases = build_training_phases(
-        training_type, batch_size, params["max_steps"], params["learning_rate"],
-        params.get("scheduler") or "cosine", strategy,
-    )
+    phases = _plan_phases(params, training_type, strategy, params["max_steps"])
     total_steps = sum(p["steps"] for p in phases)
 
     manifest: dict[str, Any] = {
@@ -811,6 +832,11 @@ def _check_concept_args(args: Any) -> None:
             "ERROR: --max-steps is not supported for a concept sweep: each strategy "
             "has its own step budget. Use --strategy to train a single strategy."
         )
+    if is_automagic3_optimizer(args.optimizer):
+        raise SystemExit(
+            "ERROR: --optimizer Automagic3 is not supported for concept training: "
+            "concept strategies own the LR schedule. Use character/style instead."
+        )
 
 
 def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: str) -> None:
@@ -890,14 +916,7 @@ def _run_single(
     effective_steps = params.get("max_steps") or calculate_max_steps(
         batch_size, training_type, strategy
     )
-    phase_plan = build_training_phases(
-        training_type,
-        batch_size,
-        effective_steps,
-        params.get("learning_rate", 0.0002),
-        params.get("scheduler") or "cosine",
-        strategy,
-    )
+    phase_plan = _plan_phases(params, training_type, strategy, effective_steps)
     type_label = {
         "style": "style",
         "concept": f"concept ({strategy})",
@@ -910,6 +929,11 @@ def _run_single(
         effective_steps,
         batch_size,
     )
+    if is_automagic3_optimizer(params.get("optimizer")):
+        logger.info(
+            "  Automagic3: the optimizer adapts the LR itself - single-phase "
+            "constant plan, kohya's LR scheduler disabled for it"
+        )
     for i, ph in enumerate(phase_plan, start=1):
         extra = " (initializes from previous phase)" if ph["init_from_previous"] else ""
         sched = ph.get("scheduler", params.get("scheduler", "cosine"))
