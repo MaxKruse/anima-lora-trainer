@@ -167,3 +167,53 @@ def test_disk_scan_failed_and_cancelled_pass_through(job_env):
     assert jobs["ds0"].status == "failed"
     assert jobs["ds0"].error is None  # real failure, not an interruption guess
     assert jobs["ds1"].status == "cancelled"
+
+
+# ===========================================================================
+# Live LR curve
+# ===========================================================================
+
+class TestLiveLrSeries:
+    """_refresh_loss also collects the per-step LR curve.
+
+    The Jobs page shows it next to the loss curve - for self-adapting
+    optimizers (Automagic3) the LR trace is the primary feedback.
+    """
+
+    def _job_with_events(self, tmp_path):
+        from test_training_chart import _write_events
+
+        job = jm.Job(
+            id="j-lr", kind="train", label="Stub-Anima", dataset="stub",
+            training_type="character", lora_names=["Stub-Anima"],
+            command=["stub"],
+        )
+        work = tmp_path / "work"
+        _write_events(
+            work / ".tb_logs" / "phase1" / "20260101-000000",
+            loss_points=[(1, 0.9), (2, 0.8)],
+            lr_points=[(1, 1e-4), (2, 2e-4)],
+        )
+        job.runs = [{
+            "name": "Stub-Anima", "status": "running", "phase": 0,
+            "phase_count": 1, "step": 2, "total": 10, "avg_loss": None,
+            "updated": time.time(), "work_dir": str(work),
+        }]
+        return job
+
+    def test_refresh_loss_collects_lr(self, job_env, tmp_path):
+        job = self._job_with_events(tmp_path)
+        jm._refresh_loss(job)
+        assert job.loss == [(1, pytest.approx(0.9)), (2, pytest.approx(0.8))]
+        assert job.lr == [(1, pytest.approx(1e-4)), (2, pytest.approx(2e-4))]
+
+    def test_view_includes_lr(self, job_env):
+        job = jm.Job(
+            id="j-view", kind="train", label="Stub-Anima", dataset="stub",
+            training_type="character", lora_names=["Stub-Anima"],
+            command=["stub"],
+        )
+        job.lr = [(1, 1e-4), (2, 2e-4)]
+        assert job.view()["lr"] == [(1, 1e-4), (2, 2e-4)]
+        # Same convention as the loss curve: key present, empty when excluded.
+        assert job.view(include_loss=False)["lr"] == []

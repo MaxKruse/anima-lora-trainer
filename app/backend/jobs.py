@@ -45,6 +45,7 @@ class Job:
     finished_at: float | None = None
     runs: list[dict] = field(default_factory=list)
     loss: list[tuple[int, float]] = field(default_factory=list)
+    lr: list[tuple[int, float]] = field(default_factory=list)
     exit_code: int | None = None
     error: str | None = None
     disk_job: bool = False  # read-only, rebuilt from a manifest on disk
@@ -82,13 +83,12 @@ class Job:
             return self._event_seq
 
     def view(self, include_logs: bool = True, include_loss: bool = True) -> dict:
-        """JSON-serializable job snapshot (loss decimated for transport)."""
+        """JSON-serializable job snapshot (curves decimated for transport)."""
         loss: list[tuple[int, float]] = []
+        lr: list[tuple[int, float]] = []
         if include_loss:
-            loss = self.loss
-            if len(loss) > 400:
-                every = len(loss) / 400
-                loss = [loss[int(i * every)] for i in range(400)] + [loss[-1]]
+            loss = _decimate(self.loss)
+            lr = _decimate(self.lr)
         return {
             "id": self.id,
             "kind": self.kind,
@@ -100,6 +100,7 @@ class Job:
             "finished_at": self.finished_at,
             "runs": self.runs,
             "loss": loss,
+            "lr": lr,
             "exit_code": self.exit_code,
             "error": self.error,
             "disk_job": self.disk_job,
@@ -205,8 +206,16 @@ def _collect_runs(job: Job) -> None:
     job.runs = runs
 
 
+def _decimate(points: list[tuple[int, float]], cap: int = 400) -> list[tuple[int, float]]:
+    """Evenly decimate a (step, value) curve to at most cap points."""
+    if len(points) <= cap:
+        return points
+    every = len(points) / cap
+    return [points[int(i * every)] for i in range(cap)] + [points[-1]]
+
+
 def _refresh_loss(job: Job) -> None:
-    """Live loss curve from the current run's TB events (current phase).
+    """Live loss + lr curves from the current run's TB events (current phase).
 
     The work dir's .tb_logs tree also holds timestamp dirs from earlier
     runs in the same dataset (resumes, re-runs); only the dir created for
@@ -234,12 +243,13 @@ def _refresh_loss(job: Job) -> None:
     try:
         from scripts.training_chart import parse_tensorboard_events
 
-        steps, losses, _lr = parse_tensorboard_events(
+        steps, losses, lrs = parse_tensorboard_events(
             max(fresh, key=lambda d: d.stat().st_mtime)
         )
     except Exception:
         return
     job.loss = list(zip(steps, losses))
+    job.lr = list(zip(steps, lrs))
 
 
 def _poll_manifests(job: Job, stop: threading.Event) -> None:

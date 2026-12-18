@@ -190,3 +190,31 @@ def test_interrupted_run_does_not_block_close(studio):
     # The desktop shell's close gate reads exactly this: no job may report
     # starting/running, or the window can never be closed.
     assert not any(j["status"] in ("starting", "running") for j in jobs)
+
+
+# ===========================================================================
+# /api/defaults with an optimizer override
+# ===========================================================================
+
+class TestDefaultsOptimizer:
+    """/api/defaults reflects the optimizer's phase plan.
+
+    Automagic3 adapts the LR itself: the plan preview collapses to a single
+    constant-LR phase, exactly like a run with --optimizer Automagic3.
+    """
+
+    def test_default_optimizer_keeps_two_phases(self, studio):
+        r = studio.client.get("/api/defaults", params={"type": "character"})
+        assert r.status_code == 200
+        assert len(r.json()["phases"]) == 2
+
+    def test_automagic3_defaults_single_constant_phase(self, studio):
+        r = studio.client.get(
+            "/api/defaults",
+            params={"type": "character", "optimizer": "Automagic3"},
+        )
+        assert r.status_code == 200
+        phases = r.json()["phases"]
+        assert len(phases) == 1
+        assert phases[0]["scheduler"] == "constant"
+        assert phases[0]["steps"] == 1000  # full character budget at bs=4

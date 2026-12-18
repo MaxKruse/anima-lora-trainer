@@ -168,11 +168,14 @@ def train_defaults(
     dataset: str | None = None,
     batch_size: int = 4,
     strategy: str | None = None,
+    optimizer: str | None = None,
 ) -> dict:
     """Effective training defaults for (type, dataset, batch size).
 
     Computed with the same functions the training run uses, so the UI shows
-    exactly what an empty-override run would do.
+    exactly what an empty-override run would do. ``optimizer`` collapses the
+    phase plan the same way the run does (Automagic3 -> single constant
+    phase); an invalid combination answers 400 instead of 500.
     """
     if type not in ("character", "style", "concept"):
         raise HTTPException(400, "type must be character, style or concept")
@@ -208,14 +211,15 @@ def train_defaults(
         max_steps = calculate_max_steps(batch_size, type)
         scheduler = defaults["scheduler"]
 
-    phases = (
-        build_training_phases(
-            type, batch_size, max_steps, defaults["learning_rate"],
-            "cosine", strategy,
-        )
-        if max_steps is not None
-        else []
-    )
+    phases: list[dict] = []
+    if max_steps is not None:
+        try:
+            phases = build_training_phases(
+                type, batch_size, max_steps, defaults["learning_rate"],
+                "cosine", strategy, optimizer,
+            )
+        except ValueError as e:
+            raise HTTPException(400, str(e))
 
     repeats: int | None = None
     if dataset and max_steps is not None:
