@@ -231,7 +231,7 @@ def train_defaults(
         "network_dim": defaults["network_dim"],
         "alpha": defaults["network_alpha"],
         "learning_rate": defaults["learning_rate"],
-        "optimizer": defaults["optimizer"],
+        "optimizer": optimizer or defaults["optimizer"],
         "scheduler": scheduler,
         "max_steps": max_steps,
         "repeats": repeats,

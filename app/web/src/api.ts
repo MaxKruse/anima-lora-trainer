@@ -86,6 +86,7 @@ export interface JobView {
   finished_at: number | null;
   runs: JobRun[];
   loss: [number, number][];
+  lr: [number, number][];
   exit_code: number | null;
   error: string | null;
   disk_job: boolean;
@@ -175,12 +176,14 @@ export const api = {
     dataset?: string;
     batch_size?: number;
     strategy?: string | null;
+    optimizer?: string | null;
   }) => {
     const qs = new URLSearchParams();
     qs.set("type", params.type);
     if (params.dataset) qs.set("dataset", params.dataset);
     if (params.batch_size) qs.set("batch_size", String(params.batch_size));
     if (params.strategy) qs.set("strategy", params.strategy);
+    if (params.optimizer) qs.set("optimizer", params.optimizer);
     return get<TrainDefaults>(`/defaults?${qs.toString()}`);
   },
   startDownload: (body: DownloadRequest) => post<{ job_id: string }>("/download", body),

@@ -9,6 +9,8 @@ import {
 
 const TYPES: TrainRequest["type"][] = ["character", "style", "concept"];
 const CONCEPT_STRATEGY_IDS = ["constant", "cosine-floor", "cosine-restarts"];
+// Short smoke-run budget for the Automagic3 test button.
+const TEST_STEPS = 150;
 
 export default function Train({ onStarted }: { onStarted: (jobId: string) => void }) {
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
@@ -40,7 +42,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
   // Re-populate the advanced fields with the effective values the Python
   // training logic would use for (type, dataset, batch size, strategy).
   const refreshDefaults = useCallback(
-    (t: string, d: string, bs: string, strat: string) => {
+    (t: string, d: string, bs: string, strat: string, opt?: string) => {
       const bsNum = bs === "" ? undefined : Number(bs);
       api
         .trainDefaults({
@@ -48,6 +50,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
           dataset: d || undefined,
           batch_size: bsNum,
           strategy: strat || null,
+          optimizer: opt || null,
         })
         .then((r) => {
           setDefaults(r);
@@ -125,6 +128,31 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
     }
   };
 
+  // Automagic3 smoke test: the optimizer adapts the LR itself (single-phase
+  // constant plan), so a short run is enough to see the controller work.
+  const testAutomagic = async () => {
+    if (!dataset || starting) return;
+    setStarting(true);
+    setError(null);
+    // Unique name per click: the CLI refuses to overwrite an existing
+    // output model, so each test run gets its own artifact.
+    const suffix = Date.now().toString(36).slice(-5);
+    try {
+      const r = await api.startTrain({
+        dataset,
+        type,
+        name: `${dataset}-automagic-${suffix}`,
+        max_steps: TEST_STEPS,
+        optimizer: "Automagic3",
+        scheduler: "constant",
+      });
+      onStarted(r.job_id);
+    } catch (e) {
+      setError(String(e));
+      setStarting(false);
+    }
+  };
+
   const sel = datasets?.find((d) => d.name === dataset);
 
   return (
@@ -145,7 +173,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
                   : type;
               setDataset(d0);
               setType(t0);
-              refreshDefaults(t0, d0, advanced.batch_size, type === "concept" ? advanced.strategy : "");
+              refreshDefaults(t0, d0, advanced.batch_size, type === "concept" ? advanced.strategy : "", advanced.optimizer);
             }}
           >
             {(datasets ?? []).map((d) => (
@@ -174,7 +202,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
                   setType(t);
                   const strat = t === "concept" ? advanced.strategy : "";
                   if (t !== "concept") setAdvanced((a) => ({ ...a, strategy: "" }));
-                  refreshDefaults(t, dataset, advanced.batch_size, strat);
+                  refreshDefaults(t, dataset, advanced.batch_size, strat, advanced.optimizer);
                 }}
               >
                 {t}
@@ -210,12 +238,19 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
               value={advanced.batch_size}
               onChange={(v) => {
                 setAdvanced((a) => ({ ...a, batch_size: v }));
-                refreshDefaults(type, dataset, v, type === "concept" ? advanced.strategy : "");
+                refreshDefaults(type, dataset, v, type === "concept" ? advanced.strategy : "", advanced.optimizer);
               }}
             />
             <NumField label="max steps (auto)" value={advanced.max_steps} onChange={(v) => setAdvanced((a) => ({ ...a, max_steps: v }))} />
             <NumField label="repeats (auto)" value={advanced.repeats} onChange={(v) => setAdvanced((a) => ({ ...a, repeats: v }))} />
-            <TextField label="optimizer" value={advanced.optimizer} onChange={(v) => setAdvanced((a) => ({ ...a, optimizer: v }))} />
+            <TextField
+              label="optimizer"
+              value={advanced.optimizer}
+              onChange={(v) => {
+                setAdvanced((a) => ({ ...a, optimizer: v }));
+                refreshDefaults(type, dataset, advanced.batch_size, type === "concept" ? advanced.strategy : "", v);
+              }}
+            />
             <TextField label="scheduler" value={advanced.scheduler} onChange={(v) => setAdvanced((a) => ({ ...a, scheduler: v }))} />
             {type === "concept" && (
               <div className="col-span-2">
@@ -225,7 +260,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
                   value={advanced.strategy}
                   onChange={(e) => {
                     setAdvanced((a) => ({ ...a, strategy: e.target.value }));
-                    refreshDefaults(type, dataset, advanced.batch_size, e.target.value);
+                    refreshDefaults(type, dataset, advanced.batch_size, e.target.value, advanced.optimizer);
                   }}
                 >
                   <option value="">sweep all</option>
@@ -264,6 +299,25 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
         <button className="btn btn-primary w-full" onClick={start} disabled={starting || !dataset}>
           {starting ? "Starting…" : "Start training"}
         </button>
+
+        <div className="border-t border-border pt-3">
+          <button
+            className="btn w-full"
+            onClick={testAutomagic}
+            disabled={starting || !dataset || type === "concept"}
+            title={
+              type === "concept"
+                ? "Automagic3 is not available for concept runs"
+                : "Short smoke run with the self-adapting Automagic3 optimizer"
+            }
+          >
+            ▶ Test Automagic3 ({TEST_STEPS} steps)
+          </button>
+          <p className="mt-1 text-[11px] text-muted">
+            Single-phase smoke run: the optimizer adapts the LR itself - watch
+            the LR curve live in Jobs. Each run writes its own test LoRA.
+          </p>
+        </div>
       </div>
     </div>
   );

@@ -1,12 +1,18 @@
 export default function Sparkline({
   points,
   height = 72,
+  stroke = "var(--color-accent)",
+  format = (v: number) => v.toFixed(5),
+  emptyText = "loss curve appears after the first steps",
 }: {
   points: [number, number][];
   height?: number;
+  stroke?: string;
+  format?: (v: number) => string;
+  emptyText?: string;
 }) {
   if (points.length < 2)
-    return <div className="text-xs text-muted">loss curve appears after the first steps</div>;
+    return <div className="text-xs text-muted">{emptyText}</div>;
 
   const w = 320;
   const xs = points.map((p) => p[0]);
@@ -26,10 +32,10 @@ export default function Sparkline({
 
   return (
     <svg viewBox={`0 0 ${w} ${height}`} className="w-full" style={{ height }}>
-      <path d={path} fill="none" stroke="var(--color-accent)" strokeWidth="1.5" />
-      <circle cx={px(last[0])} cy={py(last[1])} r="2.5" fill="var(--color-accent)" />
+      <path d={path} fill="none" stroke={stroke} strokeWidth="1.5" />
+      <circle cx={px(last[0])} cy={py(last[1])} r="2.5" fill={stroke} />
       <text x={w - 4} y={12} textAnchor="end" fontSize="10" fill="var(--color-muted)">
-        {last[1].toFixed(5)}
+        {format(last[1])}
       </text>
       <text x={4} y={height - 2} fontSize="10" fill="var(--color-muted)">
         step {xmin}

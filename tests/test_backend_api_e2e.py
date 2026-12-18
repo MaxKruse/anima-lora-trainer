@@ -218,3 +218,6 @@ class TestDefaultsOptimizer:
         assert len(phases) == 1
         assert phases[0]["scheduler"] == "constant"
         assert phases[0]["steps"] == 1000  # full character budget at bs=4
+        # The requested optimizer is echoed back (the UI re-fills its field
+        # from the response; a stale default would clobber what was typed).
+        assert r.json()["optimizer"] == "Automagic3"
