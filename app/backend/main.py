@@ -6,6 +6,7 @@ Run from the project root:
 """
 
 import json
+import math
 import os
 import re
 import subprocess
@@ -14,11 +15,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, FastAPI, HTTPException
+from fastapi import APIRouter, FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 from app.backend import datasets as ds
 from app.backend import jobs as jm
@@ -57,8 +60,29 @@ def datasets_list() -> list[dict]:
     return ds.list_datasets()
 
 
+_DATASET_NAME_DRIVE = re.compile(r"^[A-Za-z]:")
+
+
+def _check_dataset_name(name: str) -> None:
+    """Reject dataset names that could escape DATASETS_DIR (400).
+
+    '.'/'..' climb out of the datasets root; separators and drive-letter
+    prefixes point somewhere else entirely. Every /api/datasets/<name>
+    route runs this first - the routes are where a browser can steer the
+    name (ds.safe_dataset_path roots at DATASETS_DIR / name unchecked).
+    """
+    if (
+        name in (".", "..")
+        or "/" in name
+        or "\\" in name
+        or _DATASET_NAME_DRIVE.match(name)
+    ):
+        raise HTTPException(400, "invalid dataset name")
+
+
 @router.get("/datasets/{name}")
 def dataset_detail(name: str) -> dict:
+    _check_dataset_name(name)
     if not (DATASETS_DIR / name).is_dir():
         raise HTTPException(status_code=404, detail="dataset not found")
     return ds.scan_dataset(name)
@@ -66,6 +90,7 @@ def dataset_detail(name: str) -> dict:
 
 @router.get("/datasets/{name}/images")
 def dataset_images(name: str) -> dict:
+    _check_dataset_name(name)
     if not (DATASETS_DIR / name).is_dir():
         raise HTTPException(status_code=404, detail="dataset not found")
     return {"images": ds.list_images(name)}
@@ -73,21 +98,24 @@ def dataset_images(name: str) -> dict:
 
 @router.get("/datasets/{name}/file")
 def dataset_file(name: str, p: str) -> FileResponse:
+    _check_dataset_name(name)
     path = ds.safe_dataset_path(name, p)
     if path is None:
         raise HTTPException(status_code=400, detail="bad or missing path")
     # FileResponse stats the file: etag + last-modified, so in-place
     # replacements (crop sweeps, validation conversions) revalidate.
-    return FileResponse(path, headers={"cache-control": "public, max-age=86400"})
+    return FileResponse(path, headers={"cache-control": "no-cache"})
 
 
 @router.get("/datasets/{name}/caption")
 def dataset_caption(name: str, p: str) -> dict:
+    _check_dataset_name(name)
     return {"caption": ds.read_caption(name, p)}
 
 
 @router.post("/datasets/{name}/validate")
 def dataset_validate(name: str, req: ValidateRequest) -> dict:
+    _check_dataset_name(name)
     if not (DATASETS_DIR / name).is_dir():
         raise HTTPException(status_code=404, detail="dataset not found")
     # Lazy import: pulls PIL and the validation helpers only when needed.
@@ -109,12 +137,22 @@ def dataset_validate(name: str, req: ValidateRequest) -> dict:
 class RunSpec(BaseModel):
     """One A/B/C... run of a plan: per-run overrides on top of the plan."""
 
-    label: str | None = None
+    # The label becomes <Name>-<Label> (cancel files, output dirs), so it
+    # must stay file-name-safe; the trainer's _parse_run_plan enforces the
+    # same charset.
+    label: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,16}$")
     optimizer: str | None = None
     scheduler: str | None = None
     max_steps: int | None = None
     learning_rate: float | None = None
     strategy: Literal["constant", "cosine-floor", "cosine-restarts"] | None = None
+
+    @field_validator("learning_rate")
+    @classmethod
+    def _finite_learning_rate(cls, v: float | None) -> float | None:
+        if v is not None and not math.isfinite(v):
+            raise ValueError("learning_rate must be a finite number")
+        return v
 
 
 class TrainRequest(BaseModel):
@@ -139,6 +177,13 @@ class TrainRequest(BaseModel):
     # sequentially (one LoRA per run) and the flat per-run fields
     # (lr/optimizer/scheduler/max_steps/strategy) must be absent.
     runs: list[RunSpec] = []
+
+    @field_validator("lr")
+    @classmethod
+    def _finite_lr(cls, v: float | None) -> float | None:
+        if v is not None and not math.isfinite(v):
+            raise ValueError("lr must be a finite number")
+        return v
 
 
 _PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -345,12 +390,21 @@ def train_start(req: TrainRequest) -> dict:
             status_code=400,
             detail="dataset not validated - run Validate on the dataset first",
         )
-    if jm.running_train_job() is not None:
+    lora_name = req.name or derive_lora_name(req.dataset, req.type)
+    args = _build_train_args(req)  # 400s on invalid plans before the slot is touched
+    # Atomic one-GPU gate: check+reserve under one lock, so two concurrent
+    # POSTs cannot both pass. The slot is held only across the spawn; from
+    # then on the live job itself answers 409.
+    if not jm.reserve_train_slot():
         raise HTTPException(
             status_code=409, detail="a training job is already running (one GPU)"
         )
-    lora_name = req.name or derive_lora_name(req.dataset, req.type)
-    job = jm.start_training(req.dataset, req.type, lora_name, _build_train_args(req))
+    try:
+        job = jm.start_training(req.dataset, req.type, lora_name, args)
+    finally:
+        # The slot is held only across the spawn (also on failure): from
+        # here the live job itself answers 409 via reserve's liveness check.
+        jm.release_train_slot()
     return {"job_id": job.id}
 
 
@@ -572,6 +626,7 @@ def download_start(req: DownloadRequest) -> dict:
 @router.post("/datasets/{name}/open")
 def dataset_open(name: str, p: str = "") -> dict:
     """Open the dataset root (or a subfolder under it) in the file manager."""
+    _check_dataset_name(name)
     ds_dir = DATASETS_DIR / name
     if not ds_dir.is_dir():
         raise HTTPException(404, "dataset not found")
@@ -591,14 +646,6 @@ def dataset_open(name: str, p: str = "") -> dict:
 @router.get("/jobs")
 def jobs_list() -> list[dict]:
     return [j.view() for j in jm.list_jobs()]
-
-
-@router.get("/jobs/{job_id}")
-def job_get(job_id: str) -> dict:
-    job = jm.get_job(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="job not found")
-    return job.view()
 
 
 @router.post("/jobs/{job_id}/cancel")
@@ -635,12 +682,39 @@ def job_stream(job_id: str, after: int = 0) -> StreamingResponse:
 
 
 app = FastAPI(title="Anima Studio")
+
+
+@app.exception_handler(RequestValidationError)
+def _validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 in the standard detail shape, but non-finite floats echoed as
+    strings: NaN/inf are not JSON-serializable and Starlette renders
+    responses with allow_nan=False, so the default handler would crash the
+    response (500) instead of answering 422 for e.g. lr=NaN."""
+    detail = jsonable_encoder(exc.errors())
+    for err in detail:
+        if isinstance(err.get("input"), float) and not math.isfinite(err["input"]):
+            err["input"] = repr(err["input"])
+    return JSONResponse(status_code=422, content={"detail": detail})
+
+
 # Surface runs interrupted by a previous backend restart (read-only entries).
 jm.scan_disk_jobs()
-# Tauri's webview can load the backend from a non-http origin; keep dev
-# flexible. Same-origin in normal operation.
+# Clear dead job-*.json artifacts of the old manifest scheme; .cancel files
+# and everything else in the jobs dir survive.
+jm.sweep_stale_artifacts()
+# Only the app's own origins may call the API: Tauri's WebView2 serves the
+# frontend from http://tauri.localhost, plus the backend's own port for dev.
+# Any other origin gets no CORS headers, so state-changing endpoints are
+# same-origin only now (the browser blocks cross-site requests outright).
 app.add_middleware(
-    CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"]
+    CORSMiddleware,
+    allow_origins=[
+        "http://tauri.localhost",
+        "http://localhost:10200",
+        "http://127.0.0.1:10200",
+    ],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 app.include_router(router)
 

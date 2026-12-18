@@ -104,6 +104,9 @@ class Job:
             "exit_code": self.exit_code,
             "error": self.error,
             "disk_job": self.disk_job,
+            # Monotonic SSE sequence number: clients resume a dropped stream
+            # with ?after=<event_count> instead of replaying everything.
+            "event_count": self.event_count(),
             "log_tail": self.tail_lines() if include_logs else [],
         }
 
@@ -137,6 +140,29 @@ def running_train_job() -> Job | None:
         if j.kind == "train" and j.status in ("starting", "running") and not j.disk_job:
             return j
     return None
+
+
+# One-GPU gate. train_start reserves the slot atomically (check+set under
+# _JOBS_LOCK) before spawning, so two concurrent POSTs cannot both pass the
+# old check-then-spawn. Released once the job is on its way; from then on the
+# live job itself answers 409 (running_train_job).
+_TRAIN_RESERVED = False
+
+
+def reserve_train_slot() -> bool:
+    """Claim the single training slot; False if it is already taken."""
+    global _TRAIN_RESERVED
+    with _JOBS_LOCK:
+        if _TRAIN_RESERVED or running_train_job() is not None:
+            return False
+        _TRAIN_RESERVED = True
+        return True
+
+
+def release_train_slot() -> None:
+    global _TRAIN_RESERVED
+    with _JOBS_LOCK:
+        _TRAIN_RESERVED = False
 
 
 # ── Stream reading ───────────────────────────────────────────────────────
@@ -414,13 +440,49 @@ def start_sidecar(
     return job
 
 
-def start_training(dataset: str, training_type: str, name: str, args: list[str]) -> Job:
-    """Spawn scripts/train.py and track it. `args` are the CLI flags."""
-    lora_names = [name]
+def _plan_lora_labels(args: list[str]) -> list[str]:
+    """Run-plan labels resolved from the --run-plan arg, using the trainer's
+    rule: the explicit label, else A..Z then numbers (PLAN_RUN_LABELS)."""
+    from scripts.constants import PLAN_RUN_LABELS
+
+    if "--run-plan" not in args:
+        return []
+    try:
+        runs = json.loads(args[args.index("--run-plan") + 1])["runs"]
+    except (ValueError, TypeError, KeyError, IndexError):
+        return []  # unparseable plan: the trainer answers with its own error
+    labels = []
+    for i, run in enumerate(runs):
+        label = str(run.get("label") or "").strip() if isinstance(run, dict) else ""
+        labels.append(label or (PLAN_RUN_LABELS[i] if i < len(PLAN_RUN_LABELS) else str(i + 1)))
+    return labels
+
+
+def _train_lora_names(training_type: str, name: str, args: list[str]) -> list[str]:
+    """Every LoRA name one train job will run: the base, the concept sweep
+    names (concept without an explicit --strategy), and one <Name>-<Label>
+    per run-plan entry. Cancel files are written per name, so this list must
+    match what scripts/train.py will actually start."""
+    base_name = name
+    if "--name" in args:
+        base_name = args[args.index("--name") + 1]
+    names = [base_name]
     if training_type == "concept" and "--strategy" not in args:
         from scripts.constants import CONCEPT_STRATEGIES
 
-        lora_names += [f"{name}-Sweep{i}" for i in range(1, len(CONCEPT_STRATEGIES) + 1)]
+        names += [f"{base_name}-Sweep{i}" for i in range(1, len(CONCEPT_STRATEGIES) + 1)]
+    names += [f"{base_name}-{label}" for label in _plan_lora_labels(args)]
+    return names
+
+
+def start_training(dataset: str, training_type: str, name: str, args: list[str]) -> Job:
+    """Spawn scripts/train.py and track it. `args` are the CLI flags."""
+    lora_names = _train_lora_names(training_type, name, args)
+    # Clear stale cancel requests first: a cancel file left by an earlier run
+    # of the same name would otherwise kill this one (the trainer only
+    # unlinks its own cancel files at run start).
+    for lora_name in lora_names:
+        (JOBS_DIR / f"{lora_name}.cancel").unlink(missing_ok=True)
 
     cmd = [sys.executable, str(PROJECT_ROOT / "scripts" / "train.py"), *args]
     job = Job(
@@ -458,6 +520,23 @@ def cancel_job(job_id: str) -> bool:
     if getattr(job, "_cancelled_evt", None) is not None:
         job._cancelled_evt.set()
     return True
+
+
+# ── Startup: dead artifacts and interrupted runs ────────────────────────
+
+def sweep_stale_artifacts() -> None:
+    """Delete dead job-*.json files from JOBS_DIR.
+
+    An old per-job manifest scheme wrote state there; nothing writes that
+    format anymore (the jobs dir now holds <lora-name>.cancel files only).
+    Only job-*.json goes: .cancel files and anything else there belong to
+    the training side and must survive a backend restart.
+    """
+    for stale in JOBS_DIR.glob("job-*.json"):
+        try:
+            stale.unlink()
+        except OSError as e:
+            print(f"[studio] could not remove stale artifact {stale}: {e}", file=sys.stderr)
 
 
 # ── Disk scan: surface runs from manifests across restarts ──────────────

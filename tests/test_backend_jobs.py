@@ -169,6 +169,75 @@ def test_disk_scan_failed_and_cancelled_pass_through(job_env):
     assert jobs["ds1"].status == "cancelled"
 
 
+def test_view_exposes_event_count(job_env):
+    """SSE clients resume dropped streams with ?after=<event_count>, so the
+    job snapshot must carry the counter the stream keys on."""
+    job = jm.Job(
+        id="j-view2", kind="train", label="Stub-Anima", dataset="stub",
+        training_type="character", lora_names=["Stub-Anima"],
+        command=["stub"],
+    )
+    assert job.view()["event_count"] == 0
+    job.emit("log", line="hello")
+    job.emit("status", view=job.view())
+    assert job.view()["event_count"] == job.event_count() == 2
+
+
+def test_train_lora_names_cover_plan_labels_and_sweeps(job_env):
+    """Cancel files are written per LoRA name, so the derived list must
+    match every run the trainer will start."""
+    # Run plan: explicit labels, one auto-assigned (B), charset-safe custom.
+    plan = json.dumps({"runs": [{"label": "A"}, {}, {"label": "C_1"}]})
+    names = jm._train_lora_names("character", "X-Anima", ["--run-plan", plan])
+    assert names == ["X-Anima", "X-Anima-A", "X-Anima-B", "X-Anima-C_1"]
+    # The base name comes from the spawned args (--name), not the parameter.
+    assert jm._train_lora_names("character", "Param", ["--name", "Arg"]) == ["Arg"]
+    # Concept without --strategy still sweeps every strategy.
+    names = jm._train_lora_names("concept", "X-Anima", [])
+    assert names == [
+        "X-Anima", "X-Anima-Sweep1", "X-Anima-Sweep2", "X-Anima-Sweep3",
+    ]
+    # An explicit --strategy is a single run: no sweep names.
+    assert jm._train_lora_names(
+        "concept", "X-Anima", ["--strategy", "constant"]
+    ) == ["X-Anima"]
+
+
+def test_reserve_release_pair(job_env):
+    """The one-GPU gate must be check-and-claim in one step: a second
+    reservation before release is exactly the concurrent-POST race."""
+    assert jm.reserve_train_slot() is True
+    assert jm.reserve_train_slot() is False
+    jm.release_train_slot()
+    assert jm.reserve_train_slot() is True
+    jm.release_train_slot()
+
+
+def test_reserve_blocked_by_live_train_job(job_env, monkeypatch):
+    """A train job started outside the reservation still holds the GPU:
+    reserve must answer False while one is in flight (the sequential 409)."""
+    job = _start(job_env, monkeypatch, STUB_SLEEP=2)
+    assert jm.reserve_train_slot() is False
+    _wait_terminal(job)
+    assert jm.reserve_train_slot() is True
+    jm.release_train_slot()
+
+
+def test_startup_sweep_removes_dead_artifacts_only(job_env):
+    """job-*.json was an old per-job manifest scheme nothing writes anymore;
+    the startup sweep removes it but never touches cancel files or other
+    names in the jobs dir."""
+    jobs_dir = job_env["jobs_dir"]
+    (jobs_dir / "job-old1.json").write_text("{}", encoding="utf-8")
+    (jobs_dir / "job-old2.json").write_text("{}", encoding="utf-8")
+    (jobs_dir / "Stub-Anima.cancel").touch()
+    (jobs_dir / "notes.txt").write_text("keep me", encoding="utf-8")
+    jm.sweep_stale_artifacts()
+    assert not list(jobs_dir.glob("job-*.json"))
+    assert (jobs_dir / "Stub-Anima.cancel").exists()
+    assert (jobs_dir / "notes.txt").exists()
+
+
 # ===========================================================================
 # Live LR curve
 # ===========================================================================
