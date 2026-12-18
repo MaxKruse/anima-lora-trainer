@@ -1,7 +1,7 @@
 [submodule "sd-scripts"]
 	path = sd-scripts
 	url = git@github.com:MaxKruse/sd-scripts.git
-	branch = automagic3
+	branch = main
 [submodule "tools/rust34-downloader"]
 	path = tools/rust34-downloader
 	url = git@github.com:MaxKruse/rust34-downloader.git
