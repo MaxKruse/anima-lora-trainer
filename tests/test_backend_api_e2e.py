@@ -20,6 +20,8 @@ import pytest
 from conftest import STUB_TRAIN, TERMINAL, wait_for
 from fastapi.testclient import TestClient
 
+from scripts.dataset_fingerprint import dataset_fingerprint
+
 
 @pytest.fixture(scope="module")
 def studio(tmp_path_factory):
@@ -72,7 +74,11 @@ def make_dataset(studio, name: str) -> Path:
     ds = studio.datasets / name
     (ds / "img").mkdir(parents=True)
     (ds / "out").mkdir()
-    marker = {"dataset": (ds / "img").resolve().as_posix(), "validated_at": "e2e-test"}
+    marker = {
+        "dataset": (ds / "img").resolve().as_posix(),
+        "validated_at": "e2e-test",
+        "fingerprint": dataset_fingerprint(ds / "img"),
+    }
     (ds / "out" / ".validation.json").write_text(json.dumps(marker), encoding="utf-8")
     return ds
 
@@ -261,6 +267,45 @@ class TestDatasetNameGuard:
     def test_separator_and_drive_names_rejected(self, studio):
         for url in ("/api/datasets/a%5Cb", "/api/datasets/C%3A", "/api/datasets/c%3Ax"):
             assert studio.client.get(url).status_code == 400, url
+
+
+def test_caption_save_and_delete(studio):
+    dataset = studio.datasets / "captioned"
+    img = dataset / "img"
+    img.mkdir(parents=True)
+    image = img / "one.jpg"
+    image.write_bytes(b"image")
+
+    response = studio.client.post(
+        "/api/datasets/captioned/caption",
+        params={"p": "img/one.jpg"},
+        json={"caption": "1girl, solo"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["caption"] == "1girl, solo"
+    assert (img / "one.txt").read_text() == "1girl, solo"
+
+    response = studio.client.post(
+        "/api/datasets/captioned/caption",
+        params={"p": "img/one.jpg"},
+        json={"caption": ""},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["caption"] is None
+    assert not (img / "one.txt").exists()
+
+
+def test_non_eager_prep_preflight_failure_is_visible(studio):
+    dataset = studio.datasets / "broken-prep"
+    dataset.mkdir()
+    request = studio.main.PrepRequest(dataset="broken-prep", stages=["cluster"])
+
+    job = studio.main._start_prep_chain(request, dataset, eager=False)
+
+    assert job is not None
+    assert job.status == "failed"
+    assert "extract stage first" in job.error
+    assert job.view()["chain"]["stages"] == ["cluster"]
 
 
 def test_dataset_status_exposes_scratch_index(studio):

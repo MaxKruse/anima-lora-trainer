@@ -23,6 +23,7 @@ from scripts.constants import (
     VALIDATION_MARKER,
 )
 from scripts.coverage_model import plan_for_repeats
+from scripts.dataset_fingerprint import dataset_fingerprint
 from scripts.dataset_toml import discover_subsets
 from scripts.swap_metadata import check_tags_coverage
 from scripts.util import write_json
@@ -129,9 +130,17 @@ def check_validation(dataset_dir: str) -> bool:
         # Compare case-insensitively (Windows) and normalize separators
         if stored.lower() != expected_img.lower():
             return False
+        current = dataset_fingerprint(get_dataset_img_dir(dataset_dir))
+        if data.get("fingerprint") != current:
+            return False
         return True
     except (json.JSONDecodeError, KeyError, OSError):
         return False
+
+
+def _subset_folder(dataset_dir: str, image_dir: str) -> str:
+    root = get_dataset_img_dir(dataset_dir).resolve()
+    return Path(image_dir).resolve().relative_to(root).as_posix()
 
 
 def write_validation_marker(
@@ -154,6 +163,7 @@ def write_validation_marker(
 
     marker_data: dict[str, Any] = {
         "dataset": get_dataset_img_dir(dataset_dir).resolve().as_posix(),
+        "fingerprint": dataset_fingerprint(get_dataset_img_dir(dataset_dir)),
         "validated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "total_images": total_images,
         "total_captions": total_captions,
@@ -162,7 +172,7 @@ def write_validation_marker(
         "num_subsets": len(subsets),
         "subsets": [
             {
-                "folder": Path(s["image_dir"]).name,
+                "folder": _subset_folder(dataset_dir, s["image_dir"]),
                 "images": s["num_images"],
                 "captions": s.get("num_captions", 0),
             }
@@ -478,6 +488,7 @@ def validate_dataset(
     """
     path = Path(dataset_dir).resolve()
     warnings: list[str] = []
+    get_validation_marker_path(dataset_dir).unlink(missing_ok=True)
 
     if not path.exists():
         return False, [f"Directory does not exist: {path}"]

@@ -225,8 +225,11 @@ def _write_training_config(
         "training_completed_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
 
-    config_path = output_dir / "training_config.json"
+    config_path = output_dir / f"{lora_name}_training_config.json"
     write_json(config_path, config)
+    legacy_path = output_dir / "training_config.json"
+    if legacy_path != config_path:
+        write_json(legacy_path, config)
     logger.info("Wrote training config: %s", config_path)
 
 
@@ -563,6 +566,11 @@ def _reset_kohya_global_state() -> None:
         pass
 
 
+def _phase_index(phase_no: int) -> int:
+    """Manifest phases are zero-based; TensorBoard phase dirs are one-based."""
+    return phase_no - 1
+
+
 def run_single_training(
     params: dict[str, Any],
     output_dir: Path,
@@ -605,6 +613,7 @@ def run_single_training(
 
     manifest: dict[str, Any] = {
         "jobId": job_id,
+        "studio_job_id": os.environ.get("ANIMA_STUDIO_JOB_ID"),
         "status": "running",
         "params": {k: v for k, v in params.items() if k != "output_dir"},
         "output_dir": str(output_dir),
@@ -728,7 +737,7 @@ def run_single_training(
             phase_output_name = (
                 lora_name if len(phases) == 1 else f"{lora_name}-phase{phase_no}"
             )
-            phase_ctx["no"] = phase_no
+            phase_ctx["no"] = _phase_index(phase_no)
             phase_ctx["offset"] = offset
 
             # A phase is complete once its model file exists (the final
@@ -1043,6 +1052,7 @@ def _plan_run_specs(
             "name": name,
             "overrides": {k: run[k] for k in ("optimizer", "strategy") if k in run},
             "phases": run.get("phases"),
+            "work_dir": ".work" if len(runs) == 1 else f".work/{run['label']}",
         }
         for name, run in zip(names, runs)
     ]
@@ -1150,8 +1160,9 @@ def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: 
             logger.info("Run %d/%d: %s -> out/%s/%s",
                         i, len(specs), _describe_run(spec), spec["dir"], spec["name"])
         _run_single(args, img_dir, output_base / spec["dir"], spec["name"],
-                    training_type, spec["overrides"], phases=spec["phases"],
-                    sweep=len(specs) > 1)
+                     training_type, spec["overrides"], phases=spec["phases"],
+                     sweep=len(specs) > 1,
+                     work_dir_name=spec.get("work_dir"))
 
 
 def _chain_run_phases(phases: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1173,6 +1184,7 @@ def _run_single(
     overrides: dict[str, Any],
     phases: list[dict[str, Any]] | None = None,
     sweep: bool = False,
+    work_dir_name: str | None = None,
 ) -> None:
     """Execute one training run (one entry of a plan or concept sweep).
 
@@ -1194,8 +1206,8 @@ def _run_single(
         print(f"  Remove it or use --name / --output to choose a different path.", file=sys.stderr)
         sys.exit(1)
 
-    # Use a .work subdirectory for intermediate files
-    work_dir = out_dir / ".work"
+    # Run-plan entries need separate manifests even though outputs stay flat.
+    work_dir = out_dir / (work_dir_name or ".work")
 
     params = _apply_run_overrides(parse_params(args, training_type), overrides)
     params.update({

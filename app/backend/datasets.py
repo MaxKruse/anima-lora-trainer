@@ -10,6 +10,7 @@ from pathlib import Path
 import imagesize
 
 from app.backend.config import DATASETS_DIR
+from scripts.dataset_fingerprint import dataset_fingerprint
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".gif", ".jfif", ".tiff"}
 
@@ -31,34 +32,56 @@ def _read_json(path: Path):
         return None
 
 
+def _scan_loras(out: Path, dataset: Path) -> list[dict]:
+    loras = []
+    legacy_config = out / "training_config.json"
+    for model in sorted(out.rglob("*.safetensors")):
+        # train.py copies the final model out of the run's .work dir; the
+        # copy left there is an intermediate, not a second result.
+        if ".work" in model.relative_to(out).parts:
+            continue
+        chart = model.parent / f"{model.stem}_training_chart.png"
+        run_config = model.parent / f"{model.stem}_training_config.json"
+        config = run_config if run_config.is_file() else legacy_config
+        config_data = _read_json(config) if config.is_file() else None
+        loras.append(
+            {
+                "name": model.stem,
+                "file": model.name,
+                "path": model.relative_to(dataset).as_posix(),
+                "is_checkpoint": "-step" in model.name,
+                "size_mb": round(model.stat().st_size / 1e6, 1),
+                "modified": model.stat().st_mtime,
+                "chart": chart.relative_to(dataset).as_posix() if chart.is_file() else None,
+                "config": config.relative_to(dataset).as_posix() if config.is_file() else None,
+                "training_type": (config_data or {}).get("training_type"),
+            }
+        )
+    return loras
+
+
 def scan_dataset(name: str) -> dict:
     """Build the status record for one dataset folder."""
     d = DATASETS_DIR / name
     img = d / "img"
     out = d / "out"
-
     validation = _read_json(out / ".validation.json")
+    validation_current = bool(validation) and (
+        validation.get("fingerprint") == dataset_fingerprint(img)
+    )
+    loras = _scan_loras(out, d) if out.is_dir() else []
+    latest_result = max(
+        (lora for lora in loras if lora["training_type"]),
+        key=lambda lora: lora["modified"],
+        default=None,
+    )
     config = _read_json(out / "training_config.json")
-
-    loras = []
-    if out.is_dir():
-        for f in sorted(out.glob("*.safetensors")):
-            loras.append(
-                {
-                    "name": f.stem,
-                    "file": f.name,
-                    "is_checkpoint": "-step" in f.name,
-                    "size_mb": round(f.stat().st_size / 1e6, 1),
-                    "modified": f.stat().st_mtime,
-                }
-            )
-
-    chart = None
-    if out.is_dir():
-        charts = sorted(out.glob("*_training_chart.png"))
-        if charts:
-            chart = charts[0].name
-
+    training_type = (
+        latest_result["training_type"]
+        if latest_result
+        else (config or {}).get("training_type")
+    )
+    charts = sorted(out.rglob("*_training_chart.png")) if out.is_dir() else []
     scratch = d / ".scratch"
     return {
         "name": name,
@@ -66,18 +89,17 @@ def scan_dataset(name: str) -> dict:
         "images": _count_files(img, IMAGE_EXTS),
         "captions": _count_files(img, {".txt"}),
         "tags": _count_files(img, {".tags"}),
-        "validated": bool(validation),
+        "validated": validation_current,
+        "validation_stale": bool(validation) and not validation_current,
         "validation": validation,
-        "training_type": (config or {}).get("training_type"),
+        "training_type": training_type,
         "loras": loras,
-        "chart": chart,
+        "chart": charts[0].name if charts else None,
         "has_downloads": (d / "downloads").is_dir(),
         "scratch": {
             "frames": (scratch / "frames").is_dir(),
             "clustered": (scratch / "survivors.csv").is_file(),
         },
-        # The extract stage's index: the backend preflight gates the cluster
-        # stage on it, so the UI can gate the same way.
         "scratch_index": (scratch / "index.csv").is_file(),
     }
 
@@ -157,3 +179,18 @@ def read_caption(name: str, rel_image: str) -> str | None:
     if not cap.is_file():
         return None
     return cap.read_text(encoding="utf-8", errors="replace")
+
+
+def write_caption(name: str, rel_image: str, caption: str) -> str | None:
+    """Write or delete the caption beside an existing training image."""
+    image = safe_dataset_path(name, rel_image)
+    if image is None:
+        return None
+    cap = image.with_suffix(".txt")
+    if not caption:
+        cap.unlink(missing_ok=True)
+        return None
+    tmp = cap.with_name(cap.name + ".tmp")
+    tmp.write_text(caption, encoding="utf-8")
+    tmp.replace(cap)
+    return caption

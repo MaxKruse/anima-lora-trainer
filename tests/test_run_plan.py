@@ -236,6 +236,17 @@ class TestPlanRunSpecs:
         assert "label" not in specs[0]["overrides"]
         assert "phases" not in specs[0]["overrides"]
 
+    def test_multi_run_work_dirs_are_unique(self):
+        runs = _parse_run_plan(
+            _plan({"phases": [_phase()]}, {"phases": [_phase()]}),
+            "character",
+        )
+        specs = _plan_run_specs("My-LoRA", runs)
+        assert [spec.get("work_dir") for spec in specs] == [
+            ".work/A",
+            ".work/B",
+        ]
+
 
 class TestCheckPlanArgs:
     """CLI conflicts: a plan owns the per-run fields."""

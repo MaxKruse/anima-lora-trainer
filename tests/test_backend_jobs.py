@@ -169,6 +169,26 @@ def test_disk_scan_failed_and_cancelled_pass_through(job_env):
     assert jobs["ds1"].status == "cancelled"
 
 
+def test_collect_runs_only_includes_current_studio_job(job_env):
+    dataset = job_env["stub_ds"]
+    job = jm.Job(
+        id="current", kind="train", label="Current", dataset="stub",
+        training_type="character", lora_names=["X-Anima"], command=[],
+    )
+    for name, studio_job_id in (("X-Anima", "current"), ("Old-Anima", "old")):
+        work = dataset / "out" / ".work" / name
+        work.mkdir(parents=True, exist_ok=True)
+        (work / "job_manifest.json").write_text(json.dumps({
+            "jobId": name, "studio_job_id": studio_job_id, "status": "running",
+            "phase": 0, "phase_count": 1, "current_step": 5,
+            "total_steps": 20, "avg_loss": None,
+        }))
+
+    jm._collect_runs(job)
+
+    assert [run["name"] for run in job.runs] == ["X-Anima"]
+
+
 def test_view_exposes_event_count(job_env):
     """SSE clients resume dropped streams with ?after=<event_count>, so the
     job snapshot must carry the counter the stream keys on."""

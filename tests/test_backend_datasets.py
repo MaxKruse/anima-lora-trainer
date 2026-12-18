@@ -1,0 +1,98 @@
+"""Dataset status and result discovery regressions for Studio."""
+
+import json
+from pathlib import Path
+
+import pytest
+
+from app.backend import datasets as ds
+from scripts.validation import validate_dataset
+
+
+@pytest.fixture()
+def dataset_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    root = tmp_path / "datasets"
+    root.mkdir()
+    monkeypatch.setattr(ds, "DATASETS_DIR", root)
+    return root
+
+
+def _make_valid_dataset(root: Path) -> Path:
+    dataset = root / "sample"
+    img = dataset / "img"
+    img.mkdir(parents=True)
+    (img / "one.jpg").write_bytes(b"image")
+    (img / "one.txt").write_text("1girl")
+    valid, _ = validate_dataset(str(dataset))
+    assert valid
+    return dataset
+
+
+def test_scan_marks_changed_validation_stale(dataset_root: Path):
+    dataset = _make_valid_dataset(dataset_root)
+
+    status = ds.scan_dataset("sample")
+    assert status["validated"] is True
+    assert status["validation_stale"] is False
+
+    (dataset / "img" / "one.txt").write_text("edited")
+    status = ds.scan_dataset("sample")
+    assert status["validated"] is False
+    assert status["validation_stale"] is True
+
+
+def test_scan_discovers_nested_results_with_own_artifacts(dataset_root: Path):
+    dataset = dataset_root / "sample"
+    sweep = dataset / "out" / "sweep-1"
+    sweep.mkdir(parents=True)
+    model = sweep / "Sample-Concept-Sweep1.safetensors"
+    model.write_bytes(b"model")
+    chart = sweep / "Sample-Concept-Sweep1_training_chart.png"
+    chart.write_bytes(b"chart")
+    config = sweep / "Sample-Concept-Sweep1_training_config.json"
+    config.write_text(json.dumps({"training_type": "concept"}))
+
+    status = ds.scan_dataset("sample")
+
+    assert status["training_type"] == "concept"
+    assert len(status["loras"]) == 1
+    lora = status["loras"][0]
+    assert lora["path"] == "out/sweep-1/Sample-Concept-Sweep1.safetensors"
+    assert lora["chart"] == "out/sweep-1/Sample-Concept-Sweep1_training_chart.png"
+    assert lora["config"] == "out/sweep-1/Sample-Concept-Sweep1_training_config.json"
+    assert lora["training_type"] == "concept"
+
+
+def test_scan_maps_flat_runs_to_their_own_charts(dataset_root: Path):
+    dataset = dataset_root / "sample"
+    out = dataset / "out"
+    out.mkdir(parents=True)
+    for label in ("A", "B"):
+        (out / f"Sample-{label}.safetensors").write_bytes(b"model")
+        (out / f"Sample-{label}_training_chart.png").write_bytes(b"chart")
+        (out / f"Sample-{label}_training_config.json").write_text(
+            json.dumps({"training_type": "character"})
+        )
+
+    status = ds.scan_dataset("sample")
+
+    charts = {lora["name"]: lora["chart"] for lora in status["loras"]}
+    assert charts == {
+        "Sample-A": "out/Sample-A_training_chart.png",
+        "Sample-B": "out/Sample-B_training_chart.png",
+    }
+
+
+def test_scan_ignores_work_dir_leftovers(dataset_root: Path):
+    # train.py copies (not moves) the final model into out/<run>/.work/<label>/;
+    # the copy there must not surface as a second LoRA with a colliding name.
+    dataset = dataset_root / "sample"
+    work = dataset / "out" / ".work" / "A"
+    work.mkdir(parents=True)
+    (dataset / "out" / "Sample-A.safetensors").write_bytes(b"model")
+    (work / "Sample-A.safetensors").write_bytes(b"model")
+
+    status = ds.scan_dataset("sample")
+
+    assert len(status["loras"]) == 1
+    assert status["loras"][0]["path"] == "out/Sample-A.safetensors"

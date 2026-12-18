@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -48,6 +49,10 @@ class ValidateRequest(BaseModel):
     training_type: str = "character"
     batch_size: int = 4
     strategy: str | None = None
+
+
+class CaptionRequest(BaseModel):
+    caption: str
 
 
 @router.get("/health")
@@ -111,6 +116,14 @@ def dataset_file(name: str, p: str) -> FileResponse:
 def dataset_caption(name: str, p: str) -> dict:
     _check_dataset_name(name)
     return {"caption": ds.read_caption(name, p)}
+
+
+@router.post("/datasets/{name}/caption")
+def dataset_caption_write(name: str, req: CaptionRequest, p: str) -> dict:
+    _check_dataset_name(name)
+    if ds.safe_dataset_path(name, p) is None:
+        raise HTTPException(status_code=404, detail="image not found")
+    return {"caption": ds.write_caption(name, p, req.caption)}
 
 
 @router.post("/datasets/{name}/validate")
@@ -554,19 +567,27 @@ def _start_prep_chain(
     on_final: "Callable[[], None] | None" = None,
     eager: bool = True,
 ) -> "jm.Job":
-    """Start a prep stage pipeline; stages auto-advance on success.
-
-    eager (the /api/prep contract): preflight every stage up front, 400 on
-    invalid setup. Non-eager (the post-download chain): preflight each stage
-    when it starts, by which time the previous stage's output exists; a
-    failed preflight or stage stops the chain. `on_final` runs after the
-    last stage completes (or the chain ends with nothing left).
-    """
+    """Start a prep chain with visible per-stage and chain-level failures."""
+    chain_id = f"prep-{uuid.uuid4().hex[:8]}"
+    stages = list(req.stages)
     commands: list[tuple[str, list[str]]] = []
     for i, stage in enumerate(req.stages):
-        cmd = _stage_command(req, ds_dir, stage)
+        try:
+            cmd = _stage_command(req, ds_dir, stage)
+        except HTTPException as e:
+            if eager:
+                raise
+            return jm.start_failed_sidecar(
+                "prep", f"prep chain ({req.dataset})", req.dataset,
+                str(e.detail), chain_id, stages, i,
+            )
         if cmd is None:
-            raise HTTPException(400, f"unknown stage: {stage}")
+            if eager:
+                raise HTTPException(400, f"unknown stage: {stage}")
+            return jm.start_failed_sidecar(
+                "prep", f"prep chain ({req.dataset})", req.dataset,
+                f"unknown stage: {stage}", chain_id, stages, i,
+            )
         if eager:
             err = _stage_preflight_error(req, ds_dir, stage, set(req.stages[:i]))
             if err:
@@ -575,34 +596,56 @@ def _start_prep_chain(
     if not commands:
         raise HTTPException(400, "no stages selected")
 
-    def chain(idx: int) -> None:
+    def fail(message: str) -> None:
+        for job in jm.chain_jobs(chain_id):
+            job.chain_error = message
+            job.emit("status", view=job.view(include_logs=False))
+
+    def failed_stage(idx: int, message: str) -> "jm.Job":
+        stage = stages[idx]
+        job = jm.start_failed_sidecar(
+            "prep", f"prep {stage} ({req.dataset})", req.dataset,
+            message, chain_id, stages, idx,
+        )
+        fail(message)
+        return job
+
+    def start_stage(idx: int) -> "jm.Job | None":
         if idx >= len(commands):
             if on_final is not None:
                 try:
                     on_final()
-                except OSError as e:
-                    print(f"[studio] prep on_final failed: {e}", file=sys.stderr)
-            return
+                except Exception as e:
+                    fail(f"prep finalization failed: {e}")
+            return None
         stage, cmd = commands[idx]
         if not eager:
             err = _stage_preflight_error(
                 req, ds_dir, stage, {s for s, _ in commands[:idx]}
             )
             if err:
-                print(f"[studio] prep chain stopped: {err}", file=sys.stderr)
-                return
-        j = jm.start_sidecar(
-            "prep", f"prep {stage} ({req.dataset})", cmd, dataset=req.dataset
+                return failed_stage(idx, f"prep chain stopped: {err}")
+        job = jm.start_sidecar(
+            "prep", f"prep {stage} ({req.dataset})", cmd, dataset=req.dataset,
+            chain_id=chain_id, chain_stages=stages, chain_index=idx,
         )
-        j.on_finish = lambda jj: chain(idx + 1) if jj.status == "completed" else None
 
-    first_name, first_cmd = commands[0]
-    first = jm.start_sidecar(
-        "prep", f"prep {first_name} ({req.dataset})", first_cmd, dataset=req.dataset
-    )
-    if len(commands) > 1:
-        first.on_finish = lambda j: chain(1) if j.status == "completed" else None
-    return first
+        def finished(finished_job: "jm.Job") -> None:
+            if finished_job.status == "completed":
+                try:
+                    start_stage(idx + 1)
+                except Exception as e:
+                    fail(f"prep chain failed: {e}")
+            else:
+                fail(f"prep {stage} failed: {finished_job.error or 'unknown error'}")
+
+        job.on_finish = finished
+        return job
+
+    try:
+        return start_stage(0)  # type: ignore[return-value]
+    except Exception as e:
+        return failed_stage(0, f"prep chain failed: {e}")
 
 
 def _open_path(path: Path) -> None:

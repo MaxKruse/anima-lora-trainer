@@ -260,6 +260,25 @@ class TestKohyaArgsScheduler:
         assert args.lr_scheduler == "linear"
 
 
+class TestPhaseIndex:
+    def test_manifest_phase_is_zero_based(self):
+        from scripts import train
+
+        phase_index = getattr(train, "_phase_index", None)
+        assert callable(phase_index)
+        assert [phase_index(1), phase_index(2)] == [0, 1]
+
+    def test_run_config_has_per_run_artifact(self, tmp_path):
+        from scripts.train import _write_training_config
+
+        _write_training_config(
+            tmp_path, "Name-A", {"learning_rate": 0.0002}, "character"
+        )
+
+        assert (tmp_path / "Name-A_training_config.json").exists()
+        assert (tmp_path / "training_config.json").exists()
+
+
 class TestPlanPhases:
     """_plan_phases: the single phase-plan path shared by both run entries.
 

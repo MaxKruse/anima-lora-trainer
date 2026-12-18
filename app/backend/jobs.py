@@ -49,6 +49,10 @@ class Job:
     exit_code: int | None = None
     error: str | None = None
     disk_job: bool = False  # read-only, rebuilt from a manifest on disk
+    chain_id: str | None = None
+    chain_stages: list[str] = field(default_factory=list)
+    chain_index: int = 0
+    chain_error: str | None = None
 
     _process: "subprocess.Popen | None" = None
     _lines: deque = field(default_factory=lambda: deque(maxlen=_LOG_CAP))
@@ -104,6 +108,16 @@ class Job:
             "exit_code": self.exit_code,
             "error": self.error,
             "disk_job": self.disk_job,
+            "chain": (
+                {
+                    "id": self.chain_id,
+                    "stages": self.chain_stages,
+                    "index": self.chain_index,
+                    "error": self.chain_error,
+                }
+                if self.chain_id
+                else None
+            ),
             # Monotonic SSE sequence number: clients resume a dropped stream
             # with ?after=<event_count> instead of replaying everything.
             "event_count": self.event_count(),
@@ -204,12 +218,14 @@ def _read_json(path: Path):
 
 
 def _collect_runs(job: Job) -> None:
-    """Refresh per-run progress from all job manifests under out/."""
+    """Refresh only manifests written for this Studio job."""
     out_root = DATASETS_DIR / job.dataset / "out"
     runs = []
-    for manifest in sorted(out_root.rglob(".work/job_manifest.json")):
+    for manifest in sorted(out_root.rglob("job_manifest.json")):
+        if ".work" not in manifest.parts:
+            continue
         data = _read_json(manifest)
-        if data is None:
+        if data is None or data.get("studio_job_id") != job.id:
             continue
         try:
             mtime = manifest.stat().st_mtime
@@ -397,6 +413,7 @@ def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
         bufsize=0,
         creationflags=creationflags,
         start_new_session=os.name != "nt",
+        env={**os.environ, "ANIMA_STUDIO_JOB_ID": job.id},
     )
     stop = threading.Event()
     cancelled = threading.Event()
@@ -420,7 +437,13 @@ def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
 
 
 def start_sidecar(
-    kind: str, label: str, cmd: list[str], dataset: str = ""
+    kind: str,
+    label: str,
+    cmd: list[str],
+    dataset: str = "",
+    chain_id: str | None = None,
+    chain_stages: list[str] | None = None,
+    chain_index: int = 0,
 ) -> Job:
     """Track an external process (Rust tools, python prep scripts) by its
     stdout only - no manifest, no GPU. One stage of a chained pipeline
@@ -433,11 +456,51 @@ def start_sidecar(
         training_type="",
         lora_names=[],
         command=cmd,
+        chain_id=chain_id,
+        chain_stages=chain_stages or [],
+        chain_index=chain_index,
     )
     with _JOBS_LOCK:
         _JOBS[job.id] = job
     _spawn(job, cmd, PROJECT_ROOT)
     return job
+
+
+def start_failed_sidecar(
+    kind: str,
+    label: str,
+    dataset: str,
+    error: str,
+    chain_id: str,
+    chain_stages: list[str],
+    chain_index: int = 0,
+) -> Job:
+    """Create a terminal job for a chain failure before a process starts."""
+    job = Job(
+        id=f"{kind}-{uuid.uuid4().hex[:8]}",
+        kind=kind,
+        label=label,
+        dataset=dataset,
+        training_type="",
+        lora_names=[],
+        command=[],
+        status="failed",
+        finished_at=time.time(),
+        error=error,
+        chain_id=chain_id,
+        chain_stages=chain_stages,
+        chain_index=chain_index,
+        chain_error=error,
+    )
+    with _JOBS_LOCK:
+        _JOBS[job.id] = job
+    job.emit("status", view=job.view(include_logs=False))
+    return job
+
+
+def chain_jobs(chain_id: str) -> list[Job]:
+    with _JOBS_LOCK:
+        return [job for job in _JOBS.values() if job.chain_id == chain_id]
 
 
 def _plan_lora_labels(args: list[str]) -> list[str]:
@@ -574,7 +637,9 @@ def scan_disk_jobs() -> None:
         with _JOBS_LOCK:
             _JOBS[job.id] = job
         job.emit("status", view=job.view(include_logs=False))
-    for manifest in sorted(DATASETS_DIR.rglob(".work/job_manifest.json")):
+    for manifest in sorted(DATASETS_DIR.rglob("job_manifest.json")):
+        if ".work" not in manifest.parts:
+            continue
         data = _read_json(manifest)
         if data is None or data.get("status") not in ("running", "failed", "cancelled"):
             continue

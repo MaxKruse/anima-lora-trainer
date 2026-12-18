@@ -28,6 +28,7 @@ manifest = work / "job_manifest.json"
 def write(status, step, total=20):
     manifest.write_text(json.dumps({
         "jobId": name, "status": status,
+        "studio_job_id": os.environ.get("ANIMA_STUDIO_JOB_ID"),
         "params": {"training_type": "character"},
         "phase": 0, "phase_count": 1,
         "current_step": step, "total_steps": total, "avg_loss": None,
