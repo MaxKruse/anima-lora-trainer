@@ -280,7 +280,7 @@ uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/
 
 ### Automagic3 (`--optimizer Automagic3`)
 
-A self-adapting optimizer (vendored from [ostris/ai-toolkit](https://github.com/ostris/ai-toolkit), MIT) that adjusts its own learning rate every step by "polarity voting": the LR rises while update directions stay consistent, falls when signs start alternating (the overshoot signature), and holds on noise. Because the optimizer owns the schedule, character/style runs become a **single-phase constant plan** over the whole budget (no 75/25 or 50/50 split) and the LR scheduler is disabled. Not available for concept runs (their strategies own the schedule).
+A self-adapting optimizer (vendored from [ostris/ai-toolkit](https://github.com/ostris/ai-toolkit), MIT), the **default for character and style runs**. It adjusts its own learning rate every step by "polarity voting": the LR rises while update directions stay consistent, falls when signs start alternating (the overshoot signature), and holds on noise. Because the optimizer owns the schedule, character/style runs become a **single-phase constant plan** over the whole budget (no 75/25 or 50/50 split) and the LR scheduler is disabled. Not available for concept runs (their strategies own the schedule).
 
 ```bash
 uv run python scripts/train.py --type character --dataset datasets/emiru/ --optimizer Automagic3
@@ -353,8 +353,8 @@ echo > jobs/<lora-name>.cancel
 | `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; split into two phases: character 75/25, style 50/50; concept: per-strategy budget) |
 | `--strategy` | all (concept sweep) | Concept strategy: `constant`, `cosine-floor` or `cosine-restarts` (concept only; default sweeps all three, see Concept Training) |
 | `--run-plan` | - | JSON A/B/C... run plan (see Run plans); conflicts with `--strategy`/`--scheduler`/`--optimizer`/`--lr`/`--max-steps` |
-| `--optimizer` | AdamW8Bit | Optimizer type; `Automagic3` = self-adapting LR (character/style only, single-phase plan - see above) |
-| `--scheduler`, `-s` | cosine | LR scheduler, applied to all phases (with the default, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2) |
+| `--optimizer` | Automagic3 (char/style), AdamW8Bit (concept) | Optimizer type; `Automagic3` = self-adapting LR, single-phase plan (default for character/style - see above); `AdamW8Bit` = the classic two-phase plan |
+| `--scheduler`, `-s` | cosine | LR scheduler for AdamW8Bit runs (Automagic3 owns its own LR); with AdamW8Bit, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2 |
 | `--resolution` | 768 | Image resolution (768-1024) |
 | `--repeats`, `-r` | auto | Override num_repeats (auto: single epoch covering the full step budget) |
 | `--mixed-precision` | bf16 | fp16 / bf16 / no |
@@ -381,9 +381,9 @@ echo > jobs/<lora-name>.cancel
 | `network_alpha` | 1 | Effective scale 0.125 - lets you prompt detail in/out |
 | `learning_rate` | 0.0002 | Aggressive but stable with cosine decay; the phase 2 detail pass runs constant at 1/5 of this LR |
 | `batch_size` | 4 | Balanced gradient signal vs VRAM (~17GB), sweet spot for default params |
-| `max_steps` | 1000 total (bs=4) | Two phases: 75% cosine at full LR (identity) + 25% constant at LR/5 (shading/detail), auto-scaled from batch_size (see below) |
-| `optimizer` | AdamW8Bit | Memory-efficient, no convergence sacrifice |
-| `scheduler` | cosine (phase 1) / constant (phase 2) | Phase 1: smooth cosine decay from peak LR to near-zero; phase 2: the reduced LR/5 held constant |
+| `max_steps` | 1000 total (bs=4) | Auto-scaled from batch_size. Default optimizer (Automagic3) trains it as one constant-LR phase; with `--optimizer AdamW8Bit` it splits 75% cosine at full LR (identity) + 25% constant at LR/5 (shading/detail) |
+| `optimizer` | Automagic3 | Self-adapting LR: rises while update directions stay consistent, falls when they alternate; the optimizer owns the schedule (single-phase plan) |
+| `scheduler` | owned by the optimizer | Automagic3 adapts its own LR every step; with AdamW8Bit: phase 1 cosine decay from peak LR, phase 2 constant at LR/5 |
 | `mixed_precision` | bf16 | Required for Anima/Qwen3 |
 | `timestep_sampling` | sigmoid | Focuses on mid-to-high noise levels |
 | `caption_tag_dropout` | 0.1 | 10% random tag drops - better generalization |

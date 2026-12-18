@@ -174,10 +174,10 @@ Examples:
     parser.add_argument(
         "--optimizer",
         type=str,
-        default=SHARED_DEFAULTS["optimizer"],
+        default=None,
         help=(
-            f"Optimizer [default: {SHARED_DEFAULTS['optimizer']}; "
-            "'Automagic3' = self-adapting LR, character/style only]"
+            "Optimizer [default: Automagic3 (self-adapting LR) for character/style, "
+            "AdamW8Bit for concept]"
         ),
     )
     parser.add_argument(
@@ -300,7 +300,7 @@ def parse_params(
         "batch_size": int(args.batch_size),
         "max_steps": int(args.max_steps) if args.max_steps is not None else None,
         "strategy": args.strategy,
-        "optimizer": args.optimizer,
+        "optimizer": args.optimizer if args.optimizer is not None else td["optimizer"],
         "scheduler": args.scheduler,
         "resolution": int(args.resolution),
         "mixed_precision": args.mixed_precision,

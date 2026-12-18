@@ -145,7 +145,13 @@ class TestConceptConstants:
     def test_concept_defaults_match_style_except_max_steps(self):
         from scripts.constants import STYLE_DEFAULTS
 
-        assert CONCEPT_DEFAULTS == {**STYLE_DEFAULTS, "max_steps": None}
+        # Concept keeps AdamW8Bit: the strategies own the LR schedule and
+        # reject the self-adapting default.
+        assert CONCEPT_DEFAULTS == {
+            **STYLE_DEFAULTS,
+            "max_steps": None,
+            "optimizer": "AdamW8Bit",
+        }
         assert CONCEPT_DEFAULTS["network_dim"] == 16
         assert CONCEPT_DEFAULTS["learning_rate"] == 0.0001
 

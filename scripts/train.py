@@ -385,6 +385,36 @@ def _rename_checkpoints_to_total(output_dir: Path, lora_name: str, phase_name: s
         entry.rename(target)
 
 
+def _stamp_output_names(output_dir: Path, clean_name: str) -> None:
+    """Rewrite ss_output_name in saved model metadata to the clean LoRA name.
+
+    Phase runs train under {name}-phaseN so phase-local step files cannot
+    collide with overall-numbered checkpoints; the models that end up in
+    the output dir after bookkeeping therefore carry a phase suffix inside
+    their safetensors metadata. Patch it back so every file says what it
+    is. Rewrites via a temp file + replace so a crash cannot corrupt a
+    model; unreadable files are logged and skipped.
+    """
+    from safetensors import safe_open
+    from safetensors.torch import load_file, save_file
+
+    for path in sorted(output_dir.glob("*.safetensors")):
+        try:
+            with safe_open(str(path), framework="pt") as f:
+                metadata = dict(f.metadata() or {})
+            old = metadata.get("ss_output_name")
+            if old in (None, clean_name):
+                continue
+            metadata["ss_output_name"] = clean_name
+            tensors = load_file(str(path), device="cpu")
+            tmp = path.with_name(path.name + ".stamping")
+            save_file(tensors, str(tmp), metadata=metadata)
+            tmp.replace(path)
+            logger.info("Stamped output name: %s -> %s", path.name, clean_name)
+        except Exception:  # noqa: BLE001 - best effort; never fail a run over metadata
+            logger.warning("Could not restamp output name in %s", path.name)
+
+
 def _roll_phase_final(src: Path, dst: Path) -> Path | None:
     """Roll a phase's final model into the overall checkpoint sequence.
 
@@ -733,6 +763,7 @@ def run_single_training(
                     else output_dir / f"{lora_name}-step{offset + phase['steps']:08d}.safetensors"
                 )
                 rolled = _roll_phase_final(src, dst)
+                _stamp_output_names(output_dir, lora_name)
                 if rolled is not None:
                     logger.info(
                         "%s: %s",
@@ -763,6 +794,7 @@ def run_single_training(
                 pname, keep_points, offset = active_phase
                 _cleanup_extra_checkpoints(output_dir, pname, set(keep_points))
                 _rename_checkpoints_to_total(output_dir, lora_name, pname, offset)
+                _stamp_output_names(output_dir, lora_name)
             except Exception:
                 pass
 
@@ -944,7 +976,7 @@ def _check_plan_args(args: Any) -> None:
         conflicts.append("--max-steps")
     if args.learning_rate is not None:
         conflicts.append("--lr/--learning-rate")
-    if (args.optimizer or "") != SHARED_DEFAULTS["optimizer"]:
+    if args.optimizer is not None:
         conflicts.append("--optimizer")
     if (args.scheduler or "") != SHARED_DEFAULTS["scheduler"]:
         conflicts.append("--scheduler")

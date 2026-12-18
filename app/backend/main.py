@@ -297,13 +297,14 @@ def train_defaults(
         )
         eff_scheduler = scheduler or defaults["scheduler"]
     eff_lr = learning_rate if learning_rate is not None else defaults["learning_rate"]
+    eff_optimizer = optimizer or defaults["optimizer"]
 
     phases: list[dict] = []
     if eff_steps is not None:
         try:
             phases = build_training_phases(
                 type, batch_size, eff_steps, eff_lr,
-                eff_scheduler or "cosine", strategy, optimizer,
+                eff_scheduler or "cosine", strategy, eff_optimizer,
             )
         except ValueError as e:
             raise HTTPException(400, str(e))
@@ -318,7 +319,7 @@ def train_defaults(
         "network_dim": defaults["network_dim"],
         "alpha": defaults["network_alpha"],
         "learning_rate": eff_lr,
-        "optimizer": optimizer or defaults["optimizer"],
+        "optimizer": eff_optimizer,
         "scheduler": eff_scheduler,
         "max_steps": eff_steps,
         "repeats": repeats,

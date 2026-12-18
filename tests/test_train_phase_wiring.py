@@ -5,7 +5,9 @@ step renumbering).
 These exercise the pure helpers without a GPU.
 """
 
-import json
+import torch
+from safetensors import safe_open
+from safetensors.torch import load_file, save_file
 
 from scripts.train import (
     _build_config_from_params,
@@ -13,8 +15,57 @@ from scripts.train import (
     _plan_phases,
     _rename_checkpoints_to_total,
     _roll_phase_final,
+    _stamp_output_names,
 )
 from scripts.validation import build_training_phases
+
+
+class TestOutputNameStamping:
+    """Rolled models carry the phase-suffixed output name in their metadata.
+
+    Phase runs train under {name}-phaseN so phase-local step files cannot
+    collide with overall-numbered checkpoints; the bookkeeping rolls the
+    files back to clean names, and the stamp rewrites the ss_output_name
+    metadata inside so it matches.
+    """
+
+    def _write(self, path, output_name):
+        save_file(
+            {"w": torch.zeros(4)},
+            str(path),
+            metadata={"ss_output_name": output_name, "ss_v2": "SDXL"},
+        )
+
+    def _meta(self, path):
+        with safe_open(str(path), framework="pt") as f:
+            return dict(f.metadata() or {})
+
+    def test_phase_suffix_rewritten_to_clean_name(self, tmp_path):
+        path = tmp_path / "My-LoRA.safetensors"
+        self._write(path, "My-LoRA-phase2")
+        _stamp_output_names(tmp_path, "My-LoRA")
+        meta = self._meta(path)
+        assert meta["ss_output_name"] == "My-LoRA"
+        assert meta["ss_v2"] == "SDXL"  # other keys untouched
+        assert load_file(str(path), device="cpu")["w"].shape == (4,)  # weights intact
+
+    def test_clean_name_is_no_op(self, tmp_path):
+        path = tmp_path / "My-LoRA.safetensors"
+        self._write(path, "My-LoRA")
+        _stamp_output_names(tmp_path, "My-LoRA")
+        assert self._meta(path)["ss_output_name"] == "My-LoRA"
+
+    def test_missing_metadata_is_skipped(self, tmp_path):
+        path = tmp_path / "My-LoRA.safetensors"
+        save_file({"w": torch.zeros(4)}, str(path))
+        _stamp_output_names(tmp_path, "My-LoRA")
+        assert self._meta(path) == {}
+
+    def test_step_checkpoints_stamped_too(self, tmp_path):
+        ckpt = tmp_path / "My-LoRA-step00000500.safetensors"
+        self._write(ckpt, "My-LoRA-phase1")
+        _stamp_output_names(tmp_path, "My-LoRA")
+        assert self._meta(ckpt)["ss_output_name"] == "My-LoRA"
 
 
 class TestConfigPhases:

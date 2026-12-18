@@ -11,9 +11,9 @@ These exercise the pure plan helpers without a GPU.
 
 
 import json
+
 import pytest
 
-from scripts.constants import SHARED_DEFAULTS
 from scripts.train import (
     _apply_run_overrides,
     _check_plan_args,
@@ -143,16 +143,6 @@ class TestCheckPlanArgs:
 
     def test_clean_plan_passes(self):
         _check_plan_args(_args("--run-plan", _plan({"optimizer": "Automagic3"})))
-
-    def test_default_flags_allowed(self):
-        # Flags equal to their CLI defaults count as unspecified.
-        _check_plan_args(
-            _args(
-                "--run-plan", _plan({}),
-                "--optimizer", SHARED_DEFAULTS["optimizer"],
-                "--scheduler", SHARED_DEFAULTS["scheduler"],
-            )
-        )
 
     @pytest.mark.parametrize(
         "flags",

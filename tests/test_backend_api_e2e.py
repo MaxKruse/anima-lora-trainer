@@ -203,8 +203,18 @@ class TestDefaultsOptimizer:
     constant-LR phase, exactly like a run with --optimizer Automagic3.
     """
 
-    def test_default_optimizer_keeps_two_phases(self, studio):
+    def test_default_optimizer_is_single_phase(self, studio):
+        # Automagic3 is the default optimizer: single constant-LR phase.
         r = studio.client.get("/api/defaults", params={"type": "character"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["optimizer"] == "Automagic3"
+        assert len(body["phases"]) == 1
+
+    def test_adamw8bit_keeps_two_phases(self, studio):
+        r = studio.client.get(
+            "/api/defaults", params={"type": "character", "optimizer": "AdamW8Bit"}
+        )
         assert r.status_code == 200
         assert len(r.json()["phases"]) == 2
 

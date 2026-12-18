@@ -51,7 +51,7 @@ let nextRunId = 1;
 const makeRun = (patch: Partial<RunDraft> = {}): RunDraft => ({
   id: nextRunId++,
   label: "",
-  optimizer: "AdamW8Bit",
+  optimizer: "", // "" = type default (Automagic3 for character/style)
   scheduler: "",
   max_steps: "",
   learning_rate: "",
