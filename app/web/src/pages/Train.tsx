@@ -3,13 +3,11 @@ import { Check, NumField, TextField } from "../components/fields";
 import { api, type Dataset, type TrainDefaults } from "../api";
 import { readableError } from "../lib/errors";
 import {
-  STRATEGY_IDS,
   buildTrainRequest,
   cloneRun,
   defaultAdvanced,
   freeLabel,
   makeRun,
-  transitionRunsForType,
   validateTrainDrafts,
   type AdvancedDraft,
   type RunDraft,
@@ -17,8 +15,6 @@ import {
 } from "../lib/train";
 
 const TYPES: TrainType[] = ["character", "style", "concept"];
-const OPTIMIZERS = ["AdamW8Bit", "Automagic3"];
-const SCHEDULERS = ["cosine", "constant", "cosine_with_min_lr", "cosine_with_restarts"];
 
 /** A saved A/B/C... setup: type + runs + plan-level advanced params. */
 interface TrainPreset {
@@ -100,24 +96,14 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
   // overrides, debounced so typing doesn't storm the backend.
   useEffect(() => {
     const timer = setTimeout(() => {
-      // A multi-run concept plan lets each strategy own its budget; the
-      // backend drops per-run steps/LR for those entries, so the preview
-      // must not send them either (or it would promise a different plan).
-      const conceptPlan = type === "concept" && runs.length > 1;
       for (const r of runs) {
         api
           .trainDefaults({
             type,
             dataset: dataset || undefined,
             batch_size: Number(advanced.batch_size) || 4,
-            strategy: r.strategy || null,
-            optimizer: r.optimizer || null,
-            max_steps: conceptPlan || r.max_steps === "" ? null : Number(r.max_steps),
-            learning_rate: conceptPlan || r.learning_rate === "" ? null : Number(r.learning_rate),
-            scheduler: r.scheduler || null,
-            // A/B mode (2+ runs): each entry is a single-phase run, so the
-            // preview shows one phase; a lone run uses the type's plan.
-            single_phase: runs.length > 1,
+            max_steps: r.max_steps === "" ? null : Number(r.max_steps),
+            learning_rate: r.learning_rate === "" ? null : Number(r.learning_rate),
           })
           .then((d) => setRunPlans((p) => ({ ...p, [r.id]: d })))
           .catch(() => setRunPlans((p) => ({ ...p, [r.id]: null })));
@@ -130,20 +116,10 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
     setRuns((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
 
   const addRun = () =>
-    setRuns((rs) => [
-      ...rs,
-      makeRun({
-        label: freeLabel(rs),
-        ...(type === "concept" ? { strategy: STRATEGY_IDS[0], optimizer: "" } : {}),
-      }),
-    ]);
+    setRuns((rs) => [...rs, makeRun({ label: freeLabel(rs) })]);
 
   const switchType = (t: TrainType) => {
     setType(t);
-    // Seeds the three strategy runs for concept, clears strategies when
-    // leaving it, and clears the scheduler / Automagic3 that concept
-    // rejects (hidden fields would otherwise ride along and fail the run).
-    setRuns((rs) => transitionRunsForType(rs, t));
     refreshDefaults(t, dataset, advanced.batch_size);
   };
 
@@ -185,18 +161,16 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
 
   const start = async () => {
     if (!dataset || starting) return;
-    // Client-side gate: bad numerics, duplicate/missing labels, concept
-    // runs without a strategy, and illegal names fail here with a readable
-    // message instead of mid-run or as an opaque API rejection.
-    const errors = validateTrainDrafts(runs, type, advanced, name);
+    // Client-side gate: bad numerics, duplicate/missing labels, and illegal
+    // names fail here with a readable message instead of an opaque API rejection.
+    const errors = validateTrainDrafts(runs, advanced, name);
     if (errors.length > 0) {
       setError(errors.join(" "));
       return;
     }
     setStarting(true);
     setError(null);
-    // One run trains through the flat legacy path (the type's standard
-    // plan); an A/B/C run plan is only sent for 2+ runs.
+    // One run uses the flat path; an A/B/C plan is sent for 2+ runs.
     try {
       const r = await api.startTrain(
         buildTrainRequest({ dataset, type, name, advanced, runs }),
@@ -218,23 +192,7 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
       : d.repeats != null
         ? ` · repeats ${d.repeats}`
         : "";
-    if (d.optimizer === "Automagic3") {
-      // Automagic3 adapts the LR itself and kohya's scheduler is disabled
-      // for it: printing the phase schedules would promise a curve the
-      // run never follows.
-      const phaseNote = d.phases.length > 1 ? `${d.phases.length} phases` : "1 phase";
-      return `${d.max_steps ?? "?"} steps${rep} · ${phaseNote}, LR self-adapting (Automagic3)`;
-    }
-    const phases = d.phases
-      .map(
-        (p) =>
-          `${p.steps} @ ${p.learning_rate} (${p.scheduler}` +
-          (p.min_lr_ratio ? `, floor ${p.min_lr_ratio}` : "") +
-          (p.num_cycles ? `, ${p.num_cycles} cycles` : "") +
-          ")",
-      )
-      .join(" → ");
-    return `${d.max_steps ?? "?"} steps${rep} · ${phases}`;
+    return `${d.max_steps ?? "?"} steps${rep} · one run, LR self-adapting (Automagic3)`;
   };
 
   return (
@@ -353,92 +311,18 @@ export default function Train({ onStarted }: { onStarted: (jobId: string) => voi
                       onChange={(v) => updateRun(r.id, { label: v })}
                     />
                   )}
-                  <div>
-                    <div className="label">optimizer</div>
-                    <select
-                      className="input mt-1 w-full"
-                      value={r.optimizer}
-                      onChange={(e) => updateRun(r.id, { optimizer: e.target.value })}
-                    >
-                      <option value="">default</option>
-                      {OPTIMIZERS.filter(
-                        (o) => type !== "concept" || o !== "Automagic3",
-                      ).map((o) => (
-                        <option key={o} value={o}>
-                          {o}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div>
-                    <div className="label">scheduler</div>
-                    {type === "concept" ? (
-                      <div className="input mt-1 w-full text-muted">
-                        owned by strategy
-                      </div>
-                    ) : (
-                      <select
-                        className="input mt-1 w-full"
-                        value={r.scheduler}
-                        onChange={(e) => updateRun(r.id, { scheduler: e.target.value })}
-                      >
-                        <option value="">default</option>
-                        {SCHEDULERS.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                  </div>
-                  {type === "concept" && runs.length > 1 ? (
-                    <>
-                      <div>
-                        <div className="label">max steps</div>
-                        <div className="input mt-1 w-full text-muted">strategy budget</div>
-                      </div>
-                      <div>
-                        <div className="label">learning rate</div>
-                        <div className="input mt-1 w-full text-muted">strategy default</div>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <NumField
-                        label="max steps"
-                        value={r.max_steps}
-                        placeholder={
-                          type === "concept" && r.strategy
-                            ? String(defaults?.concept_budgets?.[r.strategy] ?? "auto")
-                            : "auto"
-                        }
-                        onChange={(v) => updateRun(r.id, { max_steps: v })}
-                      />
-                      <NumField
-                        label="learning rate"
-                        value={r.learning_rate}
-                        placeholder="default"
-                        onChange={(v) => updateRun(r.id, { learning_rate: v })}
-                      />
-                    </>
-                  )}
-                  {type === "concept" && (
-                    <div>
-                      <div className="label">strategy</div>
-                      <select
-                        className="input mt-1 w-full"
-                        value={r.strategy}
-                        onChange={(e) => updateRun(r.id, { strategy: e.target.value })}
-                      >
-                        <option value="">—</option>
-                        {STRATEGY_IDS.map((s) => (
-                          <option key={s} value={s}>
-                            {s}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
+                  <NumField
+                    label="max steps"
+                    value={r.max_steps}
+                    placeholder="auto"
+                    onChange={(v) => updateRun(r.id, { max_steps: v })}
+                  />
+                  <NumField
+                    label="learning rate"
+                    value={r.learning_rate}
+                    placeholder="default"
+                    onChange={(v) => updateRun(r.id, { learning_rate: v })}
+                  />
                 </div>
                 {runPlans[r.id] && (
                   <p className="mt-1 text-[11px] text-muted">

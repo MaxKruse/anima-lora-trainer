@@ -14,12 +14,15 @@ from typing import Any
 from PIL import Image
 
 from scripts.constants import (
-    CONCEPT_STRATEGIES,
+    CHARACTER_DEFAULTS,
+    CONCEPT_DEFAULTS,
     IMAGE_EXTENSIONS,
     MAX_IMAGES_BASE,
     MAX_IMAGES_PER_FOLDER,
     MAX_IMAGES_PER_OUTFIT,
     MIN_IMAGES_PER_FOLDER,
+    SHARED_DEFAULTS,
+    STYLE_DEFAULTS,
     VALIDATION_MARKER,
 )
 from scripts.coverage_model import plan_for_repeats
@@ -189,77 +192,32 @@ def write_validation_marker(
     return marker_path
 
 
-# ── Auto step budgets (total training steps, all phases) ────────────────
-# Character budgets keep total sample exposure constant (~4000 images seen):
-# steps = 4000 / batch_size (bs=3 rounds up to 1350).
-_CHARACTER_TOTAL_STEPS = {
-    4: 1000,   # 750 + 250
-    3: 1350,   # 1012 + 338
-    2: 2000,   # 1500 + 500
-    1: 4000,   # 3000 + 1000
-}
-_STYLE_TOTAL_STEPS = {
-    4: 1200,   # 600 + 600
-    3: 1600,   # 800 + 800
-    2: 2000,   # 1000 + 1000
-    1: 3200,   # 1600 + 1600
-}
-
-# Fraction of the character budget spent in phase 1 (identity lock-in at full
-# LR); the remainder is the detail pass at reduced LR.
-_CHARACTER_PHASE1_FRACTION = 0.75
-# Phase 2 learning rate divisor: phase 2 runs at (phase 1 LR) / 5.
-_CHARACTER_PHASE2_LR_DIVISOR = 5
-# Style strategy: phase 1 (50% of the budget) anneals cosine from the
-# starting LR down to a floor of _STYLE_PHASE1_MIN_LR_RATIO of it;
-# phase 2 (the other 50%) holds that floor as a constant LR
-# (starting LR / _STYLE_PHASE2_LR_DIVISOR).
-_STYLE_PHASE1_FRACTION = 0.5
-_STYLE_PHASE2_LR_DIVISOR = 10
-_STYLE_PHASE1_MIN_LR_RATIO = 0.1
+# ── Auto step budgets ────────────────────────────────────────────────────
+# The bs=4 defaults are the source of truth. Other batch sizes use the
+# established exposure-scaling factors; unknown sizes use the bs=4 budget.
+_BATCH_SIZE_FACTORS = {4: 1.0, 3: 1.35, 2: 2.0, 1: 4.0}
 
 
-def calculate_concept_steps(strategy_id: str, batch_size: int = 4) -> int:
-    """Auto step budget for one concept strategy.
+def _scale_steps(base_steps: int, batch_size: int) -> int:
+    return int(round(base_steps * _BATCH_SIZE_FACTORS.get(batch_size, 1.0)))
 
-    Strategies define their budget at batch size 4; other batch sizes scale
-    with the character budget factors (1000/1350/2000/4000 -> 1.0/1.35/2.0/4.0),
-    so each strategy keeps its total sample exposure constant across batch
-    sizes, like character training does.
-    """
-    steps_bs4 = CONCEPT_STRATEGIES[strategy_id]["steps_bs4"]
-    ref = _CHARACTER_TOTAL_STEPS
-    factor = ref.get(batch_size, ref[4]) / ref[4]
-    return int(round(steps_bs4 * factor))
+
+def calculate_concept_steps(batch_size: int = 4) -> int:
+    """Auto step budget for concept training."""
+    return _scale_steps(CONCEPT_DEFAULTS["max_steps"], batch_size)
 
 
 def calculate_max_steps(
     batch_size: int = 4,
     training_type: str = "character",
-    strategy: str | None = None,
 ) -> int:
-    """Calculate auto max_steps (total budget, all phases) from batch size.
-
-    Character (two-phase): bs4=1000, bs3=1350, bs2=2000, bs1=4000
-    Style (two-phase):     bs4=1200, bs3=1600, bs2=2000, bs1=3200
-    Concept (single-phase): per-strategy budget, requires ``strategy``.
-    """
-    if training_type == "concept":
-        if strategy is None:
-            raise ValueError(
-                "concept training requires a strategy (one of: "
-                + ", ".join(CONCEPT_STRATEGIES)
-                + ")"
-            )
-        return calculate_concept_steps(strategy, batch_size)
-    table = _STYLE_TOTAL_STEPS if training_type == "style" else _CHARACTER_TOTAL_STEPS
-    default_bs = 4
-    return table.get(batch_size, table[default_bs])
-
-
-def is_automagic3_optimizer(optimizer: str | None) -> bool:
-    """True for the self-adapting Automagic3 optimizer (case-insensitive)."""
-    return (optimizer or "").lower() == "automagic3"
+    """Calculate the single-run step budget from batch size and type."""
+    defaults = {
+        "character": CHARACTER_DEFAULTS,
+        "style": STYLE_DEFAULTS,
+        "concept": CONCEPT_DEFAULTS,
+    }.get(training_type, CHARACTER_DEFAULTS)
+    return _scale_steps(defaults["max_steps"], batch_size)
 
 
 def build_training_phases(
@@ -267,130 +225,19 @@ def build_training_phases(
     batch_size: int,
     max_steps: int | None,
     learning_rate: float,
-    scheduler: str = "cosine",
-    strategy: str | None = None,
-    optimizer: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Build the per-phase training plan.
-
-    Concept (single-phase strategy run, strategy owns the LR schedule):
-      constant:        400 steps at the given LR (bs=4)
-      cosine-floor:    600 steps, cosine from the given LR down to a floor
-                       of half of it (cosine_with_min_lr, min_lr_ratio 0.5)
-      cosine-restarts: 800 steps, cosine with 4 restarts
-                       (cosine_with_restarts, num_cycles 4)
-    Budgets scale with batch size like character training; an explicit
-    ``max_steps`` overrides the strategy's budget.
-
-    Both other training types run as two sequential kohya jobs:
-
-    Character:
-      phase 1: 75% of the budget at the given LR, cosine (lock in character
-               identity)
-      phase 2: 25% of the budget at a constant 1/5 of the starting LR
-               (refine shading and detail slowly), initialized from phase
-               1's LoRA weights.
-
-    Style:
-      phase 1: 50% of the budget, cosine annealing from the given LR down to
-               a floor of 1/10 of it (cosine_with_min_lr)
-      phase 2: 50% of the budget at a constant 1/10 of the starting LR,
-               initialized from phase 1's LoRA weights.
-
-    With the default scheduler (cosine), each phase uses its strategy
-    scheduler as described above. An explicit non-default ``scheduler``
-    is applied to every phase verbatim. (Concept runs ignore ``scheduler``:
-    the strategy defines the schedule.)
-
-    ``optimizer="Automagic3"`` does not change the character/style plan
-    above: the two-phase split stays, the optimizer adapts the LR within
-    each phase and kohya's LR scheduler is disabled for it. It is rejected
-    for concept training (the strategies own the schedule).
-
-    ``max_steps=None`` resolves to the auto budget for (batch_size, type).
-    Each phase dict: {"steps": int, "learning_rate": float,
-    "init_from_previous": bool, "scheduler": str} plus "min_lr_ratio" /
-    "num_cycles" where applicable.
-    """
+    """Build the one Automagic3 training phase for a run."""
     total = max_steps if max_steps is not None else calculate_max_steps(
-        batch_size, training_type, strategy
+        batch_size, training_type
     )
-
-    if training_type == "concept":
-        if is_automagic3_optimizer(optimizer):
-            raise ValueError(
-                "Automagic3 owns the LR schedule and is not supported for "
-                "concept training (concept strategies define their own "
-                "schedules); use it with character or style training."
-            )
-        if strategy is None:
-            raise ValueError(
-                "concept training requires a strategy (one of: "
-                + ", ".join(CONCEPT_STRATEGIES)
-                + ")"
-            )
-        spec = CONCEPT_STRATEGIES[strategy]
-        phase = {
+    return [
+        {
             "steps": max(1, total),
             "learning_rate": learning_rate,
             "init_from_previous": False,
-            "scheduler": spec["scheduler"],
+            "scheduler": SHARED_DEFAULTS["scheduler"],
         }
-        for key in ("min_lr_ratio", "num_cycles"):
-            if key in spec:
-                phase[key] = spec[key]
-        return [phase]
-
-    if total < 2:
-        return [
-            {
-                "steps": max(1, total),
-                "learning_rate": learning_rate,
-                "init_from_previous": False,
-                "scheduler": scheduler,
-            }
-        ]
-
-    if training_type == "style":
-        fraction = _STYLE_PHASE1_FRACTION
-        phase2_divisor = _STYLE_PHASE2_LR_DIVISOR
-    else:
-        fraction = _CHARACTER_PHASE1_FRACTION
-        phase2_divisor = _CHARACTER_PHASE2_LR_DIVISOR
-
-    phase1 = max(1, min(int(round(total * fraction)), total - 1))
-    phase1_sched = scheduler
-    phase2_sched = scheduler
-    phase1_min_lr: float | None = None
-    if scheduler == "cosine":
-        if training_type == "character":
-            # Character strategy default: lock in identity with cosine,
-            # then hold the reduced LR constant for the detail pass.
-            phase2_sched = "constant"
-        else:
-            # Style strategy default: anneal phase 1 down to the phase 2
-            # floor (instead of to zero), then hold at the floor.
-            phase1_sched = "cosine_with_min_lr"
-            phase1_min_lr = _STYLE_PHASE1_MIN_LR_RATIO
-            phase2_sched = "constant"
-
-    phases = [
-        {
-            "steps": phase1,
-            "learning_rate": learning_rate,
-            "init_from_previous": False,
-            "scheduler": phase1_sched,
-        },
-        {
-            "steps": total - phase1,
-            "learning_rate": learning_rate / phase2_divisor,
-            "init_from_previous": True,
-            "scheduler": phase2_sched,
-        },
     ]
-    if phase1_min_lr is not None:
-        phases[0]["min_lr_ratio"] = phase1_min_lr
-    return phases
 
 
 def _total_checkpoint_positions(total_steps: int) -> list[int]:
@@ -475,7 +322,6 @@ def validate_dataset(
     dataset_dir: str,
     batch_size: int = 4,
     training_type: str = "character",
-    strategy: str | None = None,
 ) -> tuple[bool, list[str]]:
     """Validate a training dataset.
 
@@ -565,17 +411,9 @@ def validate_dataset(
             warnings.append(msg)
 
     print(f"  Total: {total_images} images, {total_captions} captions")
-    if training_type == "concept":
-        # A sweep validates against every strategy's budget.
-        strategies = [strategy] if strategy else list(CONCEPT_STRATEGIES)
-        for s in strategies:
-            steps = calculate_concept_steps(s, batch_size)
-            print(f"\n  Strategy: {s} ({steps} steps @ bs{batch_size}):")
-            _print_coverage_plan(total_images, batch_size, steps)
-    else:
-        _print_coverage_plan(
-            total_images, batch_size, calculate_max_steps(batch_size, training_type)
-        )
+    _print_coverage_plan(
+        total_images, batch_size, calculate_max_steps(batch_size, training_type)
+    )
 
     # ── Check for .tags files (clean metadata swap) ─────────────────────
     tags_covered, tags_count, img_count = check_tags_coverage(str(img_dir))
@@ -611,11 +449,7 @@ def validate_dataset(
         warnings.append(msg)
 
     # Write validation marker
-    if training_type == "concept":
-        strategies = [strategy] if strategy else list(CONCEPT_STRATEGIES)
-        auto_max_steps = {s: calculate_concept_steps(s, batch_size) for s in strategies}
-    else:
-        auto_max_steps = calculate_max_steps(batch_size, training_type)
+    auto_max_steps = calculate_max_steps(batch_size, training_type)
     params: dict[str, Any] = {"max_steps": auto_max_steps, "batch_size": batch_size}
     marker_path = write_validation_marker(
         dataset_dir, subsets, params, warnings

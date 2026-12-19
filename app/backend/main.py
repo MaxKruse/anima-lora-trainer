@@ -22,7 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.backend import datasets as ds
 from app.backend import jobs as jm
@@ -46,9 +46,10 @@ router = APIRouter(prefix="/api")
 
 
 class ValidateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     training_type: str = "character"
     batch_size: int = 4
-    strategy: str | None = None
 
 
 class CaptionRequest(BaseModel):
@@ -138,7 +139,6 @@ def dataset_validate(name: str, req: ValidateRequest) -> dict:
         str(DATASETS_DIR / name),
         batch_size=req.batch_size,
         training_type=req.training_type,
-        strategy=req.strategy if req.training_type == "concept" else None,
     )
     return {
         "valid": ok,
@@ -148,17 +148,16 @@ def dataset_validate(name: str, req: ValidateRequest) -> dict:
 
 
 class RunSpec(BaseModel):
-    """One A/B/C... run of a plan: per-run overrides on top of the plan."""
+    """One independent run with optional step and launch-LR overrides."""
+
+    model_config = ConfigDict(extra="forbid")
 
     # The label becomes <Name>-<Label> (cancel files, output dirs), so it
     # must stay file-name-safe; the trainer's _parse_run_plan enforces the
     # same charset.
     label: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,16}$")
-    optimizer: str | None = None
-    scheduler: str | None = None
     max_steps: int | None = None
     learning_rate: float | None = None
-    strategy: Literal["constant", "cosine-floor", "cosine-restarts"] | None = None
 
     @field_validator("learning_rate")
     @classmethod
@@ -169,6 +168,8 @@ class RunSpec(BaseModel):
 
 
 class TrainRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     dataset: str
     type: Literal["character", "style", "concept"]
     name: str | None = None
@@ -177,18 +178,13 @@ class TrainRequest(BaseModel):
     lr: float | None = None
     batch_size: int | None = None
     max_steps: int | None = None
-    optimizer: str | None = None
-    scheduler: str | None = None
     repeats: int | None = None
-    strategy: Literal["constant", "cosine-floor", "cosine-restarts"] | None = None
     rebalance: bool | None = None  # None = default (on); False → --no-rebalance-buckets
     vae_2d: bool | None = None  # None = default (on); False → --no-qwen-image-vae-2d
     compile: bool | None = None  # None = default (off); True → --compile
     no_gradient_checkpointing: bool = False
     no_cache_latents: bool = False
-    # A/B/C... comparison runs. When present, each run is trained
-    # sequentially (one LoRA per run) and the flat per-run fields
-    # (lr/optimizer/scheduler/max_steps/strategy) must be absent.
+    # Independent A/B/C... runs. The flat lr/max_steps fields must be absent.
     runs: list[RunSpec] = []
 
     @field_validator("lr")
@@ -214,7 +210,7 @@ class TrainRequest(BaseModel):
 _PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 # Flat fields a run plan owns per run (conflict-checked in _validate_run_plan).
-_PLAN_OWNED_FIELDS = ("lr", "max_steps", "optimizer", "scheduler", "strategy")
+_PLAN_OWNED_FIELDS = ("lr", "max_steps")
 
 
 def _run_labels(req: TrainRequest) -> list[str]:
@@ -227,9 +223,7 @@ def _run_labels(req: TrainRequest) -> list[str]:
 
 
 def _validate_run_plan(req: TrainRequest) -> None:
-    """Reject run-plan combinations the trainer would reject anyway (400s)."""
-    from scripts.validation import is_automagic3_optimizer
-
+    """Reject flat step/LR conflicts and duplicate run labels."""
     bad = [f for f in _PLAN_OWNED_FIELDS if getattr(req, f) is not None]
     if bad:
         raise HTTPException(
@@ -241,67 +235,17 @@ def _validate_run_plan(req: TrainRequest) -> None:
     dupes = {label for label in labels if labels.count(label) > 1}
     if dupes:
         raise HTTPException(400, f"duplicate run label(s): {', '.join(sorted(dupes))}")
-    for label, r in zip(labels, req.runs):
-        if req.type == "concept":
-            if r.strategy is None:
-                raise HTTPException(
-                    400,
-                    f"concept run {label!r} needs a strategy "
-                    "(constant / cosine-floor / cosine-restarts)",
-                )
-            if is_automagic3_optimizer(r.optimizer):
-                raise HTTPException(
-                    400,
-                    f"concept run {label!r}: Automagic3 is not supported for "
-                    "concept training (strategies own the LR schedule)",
-                )
-        elif r.strategy is not None:
-            raise HTTPException(
-                400, f"run {label!r}: strategy is concept-only, but type is {req.type}"
-            )
 
 
 def _run_plan_json(req: TrainRequest) -> str:
-    """Serialize the run plan for --run-plan (labels resolved, phases built).
-
-    Each run becomes an explicit phase list. Character/style runs resolve
-    their max_steps / learning_rate / scheduler into a one-element phase -
-    an A/B comparison run is single-phase - with empty fields falling back
-    to the type's auto step budget and defaults. Concept runs carry the
-    strategy and let the trainer derive the phase schedule.
-    """
-    from scripts.constants import CHARACTER_DEFAULTS, STYLE_DEFAULTS
-    from scripts.validation import calculate_max_steps
-
-    batch_size = req.batch_size if req.batch_size is not None else 4
+    """Serialize independent per-run step and LR overrides."""
     runs = []
     for label, r in zip(_run_labels(req), req.runs):
         d: dict = {"label": label}
-        if r.optimizer is not None:
-            d["optimizer"] = r.optimizer
-        if req.type == "concept":
-            # The strategy owns the schedule; the trainer derives the phase.
-            d["strategy"] = r.strategy
-        else:
-            defaults = (
-                CHARACTER_DEFAULTS if req.type == "character" else STYLE_DEFAULTS
-            )
-            steps = (
-                r.max_steps
-                if r.max_steps is not None
-                else calculate_max_steps(batch_size, req.type, None)
-            )
-            lr = (
-                r.learning_rate
-                if r.learning_rate is not None
-                else defaults["learning_rate"]
-            )
-            sched = (
-                r.scheduler if r.scheduler is not None else defaults["scheduler"]
-            )
-            d["phases"] = [
-                {"steps": steps, "learning_rate": lr, "scheduler": sched}
-            ]
+        if r.max_steps is not None:
+            d["max_steps"] = r.max_steps
+        if r.learning_rate is not None:
+            d["learning_rate"] = r.learning_rate
         runs.append(d)
     return json.dumps({"runs": runs})
 
@@ -328,12 +272,6 @@ def _build_train_args(req: TrainRequest) -> list[str]:
             args += ["--lr", f"{req.lr}"]
         if req.max_steps is not None:
             args += ["--max-steps", str(req.max_steps)]
-        if req.optimizer is not None:
-            args += ["--optimizer", req.optimizer]
-        if req.scheduler is not None:
-            args += ["--scheduler", req.scheduler]
-        if req.strategy is not None:
-            args += ["--strategy", req.strategy]
     if req.rebalance is False:
         args += ["--no-rebalance-buckets"]
     if req.vae_2d is False:
@@ -352,104 +290,40 @@ def train_defaults(
     type: str = "character",
     dataset: str | None = None,
     batch_size: int = 4,
-    strategy: str | None = None,
-    optimizer: str | None = None,
     max_steps: int | None = None,
     learning_rate: float | None = None,
-    scheduler: str | None = None,
-    single_phase: bool = False,
 ) -> dict:
-    """Effective training defaults for one (planned) run.
-
-    Computed with the same functions the training run uses, so the UI shows
-    exactly what the run would do. The optional ``optimizer``/``max_steps``/
-    ``learning_rate``/``scheduler``/``strategy`` override the type defaults
-    the same way a run-plan entry does (the Train page previews each run
-    with it); an invalid combination answers 400 instead of 500.
-    ``single_phase`` previews a run-plan A/B entry: one phase over the whole
-    budget instead of the type's multi-phase plan.
-    """
+    """Return the effective one-phase Automagic3 plan for a run preview."""
     if type not in ("character", "style", "concept"):
         raise HTTPException(400, "type must be character, style or concept")
-    from scripts.constants import (
-        CHARACTER_DEFAULTS,
-        CONCEPT_DEFAULTS,
-        CONCEPT_STRATEGIES,
-        STYLE_DEFAULTS,
-    )
-    from scripts.validation import (
-        build_training_phases,
-        calculate_concept_steps,
-        calculate_max_steps,
-        calculate_repeats,
-    )
+    from scripts.constants import CHARACTER_DEFAULTS, CONCEPT_DEFAULTS, STYLE_DEFAULTS
+    from scripts.validation import build_training_phases, calculate_max_steps, calculate_repeats
 
     defaults = {
         "character": CHARACTER_DEFAULTS,
         "style": STYLE_DEFAULTS,
         "concept": CONCEPT_DEFAULTS,
     }[type]
-
-    eff_steps: int | None
-    eff_scheduler: str | None
-    if type == "concept":
-        if strategy is not None and strategy not in CONCEPT_STRATEGIES:
-            raise HTTPException(400, f"unknown strategy: {strategy}")
-        eff_steps = max_steps if max_steps is not None else (
-            calculate_max_steps(batch_size, type, strategy) if strategy else None
-        )
-        eff_scheduler = None  # the strategy owns the schedule
-    else:
-        eff_steps = max_steps if max_steps is not None else calculate_max_steps(
-            batch_size, type
-        )
-        eff_scheduler = scheduler or defaults["scheduler"]
+    eff_steps = max_steps if max_steps is not None else calculate_max_steps(batch_size, type)
     eff_lr = learning_rate if learning_rate is not None else defaults["learning_rate"]
-    eff_optimizer = optimizer or defaults["optimizer"]
-
-    phases: list[dict] = []
-    if eff_steps is not None:
-        if single_phase and type != "concept":
-            # Run-plan A/B preview: one phase over the whole budget (one
-            # kohya run per plan entry), not the type's multi-phase plan.
-            phases = [
-                {
-                    "steps": eff_steps,
-                    "learning_rate": eff_lr,
-                    "scheduler": eff_scheduler or "cosine",
-                    "init_from_previous": False,
-                }
-            ]
-        else:
-            try:
-                phases = build_training_phases(
-                    type, batch_size, eff_steps, eff_lr,
-                    eff_scheduler or "cosine", strategy, eff_optimizer,
-                )
-            except ValueError as e:
-                raise HTTPException(400, str(e))
+    phases = build_training_phases(type, batch_size, eff_steps, eff_lr)
 
     repeats: int | None = None
-    if dataset and eff_steps is not None:
+    if dataset:
         num_images = ds.scan_dataset(dataset)["images"]
         if num_images > 0:
             repeats = calculate_repeats(num_images, batch_size, eff_steps)
 
-    resp: dict = {
+    return {
         "network_dim": defaults["network_dim"],
         "alpha": defaults["network_alpha"],
         "learning_rate": eff_lr,
-        "optimizer": eff_optimizer,
-        "scheduler": eff_scheduler,
+        "optimizer": defaults["optimizer"],
+        "scheduler": defaults["scheduler"],
         "max_steps": eff_steps,
         "repeats": repeats,
         "phases": phases,
     }
-    if type == "concept":
-        resp["concept_budgets"] = {
-            s: calculate_concept_steps(s, batch_size) for s in CONCEPT_STRATEGIES
-        }
-    return resp
 
 
 @router.post("/train")

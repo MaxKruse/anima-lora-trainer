@@ -522,18 +522,11 @@ def _plan_lora_labels(args: list[str]) -> list[str]:
 
 
 def _train_lora_names(training_type: str, name: str, args: list[str]) -> list[str]:
-    """Every LoRA name one train job will run: the base, the concept sweep
-    names (concept without an explicit --strategy), and one <Name>-<Label>
-    per run-plan entry. Cancel files are written per name, so this list must
-    match what scripts/train.py will actually start."""
+    """Resolve the base output and independent run-plan output names."""
     base_name = name
     if "--name" in args:
         base_name = args[args.index("--name") + 1]
     names = [base_name]
-    if training_type == "concept" and "--strategy" not in args:
-        from scripts.constants import CONCEPT_STRATEGIES
-
-        names += [f"{base_name}-Sweep{i}" for i in range(1, len(CONCEPT_STRATEGIES) + 1)]
     names += [f"{base_name}-{label}" for label in _plan_lora_labels(args)]
     return names
 

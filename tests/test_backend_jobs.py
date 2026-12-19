@@ -203,24 +203,16 @@ def test_view_exposes_event_count(job_env):
     assert job.view()["event_count"] == job.event_count() == 2
 
 
-def test_train_lora_names_cover_plan_labels_and_sweeps(job_env):
-    """Cancel files are written per LoRA name, so the derived list must
-    match every run the trainer will start."""
+def test_train_lora_names_cover_plan_labels(job_env):
+    """Cancel files cover the base output and each independent run."""
     # Run plan: explicit labels, one auto-assigned (B), charset-safe custom.
     plan = json.dumps({"runs": [{"label": "A"}, {}, {"label": "C_1"}]})
     names = jm._train_lora_names("character", "X-Anima", ["--run-plan", plan])
     assert names == ["X-Anima", "X-Anima-A", "X-Anima-B", "X-Anima-C_1"]
     # The base name comes from the spawned args (--name), not the parameter.
     assert jm._train_lora_names("character", "Param", ["--name", "Arg"]) == ["Arg"]
-    # Concept without --strategy still sweeps every strategy.
-    names = jm._train_lora_names("concept", "X-Anima", [])
-    assert names == [
-        "X-Anima", "X-Anima-Sweep1", "X-Anima-Sweep2", "X-Anima-Sweep3",
-    ]
-    # An explicit --strategy is a single run: no sweep names.
-    assert jm._train_lora_names(
-        "concept", "X-Anima", ["--strategy", "constant"]
-    ) == ["X-Anima"]
+    # Concept is one compact run, not a strategy sweep.
+    assert jm._train_lora_names("concept", "X-Anima", []) == ["X-Anima"]
 
 
 def test_reserve_release_pair(job_env):

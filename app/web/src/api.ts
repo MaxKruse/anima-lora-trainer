@@ -124,24 +124,15 @@ export interface TrainDefaults {
     steps: number;
     learning_rate: number;
     scheduler: string;
-    min_lr_ratio?: number;
-    num_cycles?: number;
     init_from_previous?: boolean;
   }[];
-  concept_budgets?: Record<string, number>;
 }
 
-export type StrategyId = "constant" | "cosine-floor" | "cosine-restarts";
-
-/** One A/B/C... run of a training plan. The backend resolves these into a
- *  one-element phase list (an A/B comparison run is single-phase). */
+/** One independent A/B/C... run of a training plan. */
 export interface RunSpec {
   label?: string | null;
-  optimizer?: string | null;
-  scheduler?: string | null;
   max_steps?: number | null;
   learning_rate?: number | null;
-  strategy?: StrategyId | null;
 }
 
 export interface TrainRequest {
@@ -157,14 +148,11 @@ export interface TrainRequest {
   compile?: boolean | null;
   no_gradient_checkpointing?: boolean;
   no_cache_latents?: boolean;
-  /** A/B/C... comparison runs; only sent when there are 2+ runs. */
+  /** Independent A/B/C... runs; only sent when there are 2+ runs. */
   runs: RunSpec[];
   // Flat single-run fields; used when `runs` is empty (a single run).
   lr?: number | null;
   max_steps?: number | null;
-  optimizer?: string | null;
-  scheduler?: string | null;
-  strategy?: StrategyId | null;
 }
 
 export interface DownloadRequest {
@@ -204,7 +192,7 @@ export const api = {
     ),
   validate: (
     name: string,
-    body: { training_type: string; batch_size?: number; strategy?: string | null },
+    body: { training_type: string; batch_size?: number },
   ) =>
     post<{ valid: boolean; warnings: string[]; validation: ValidationMarker | null }>(
       `/datasets/${encodeURIComponent(name)}/validate`,
@@ -215,26 +203,18 @@ export const api = {
     type: string;
     dataset?: string;
     batch_size?: number;
-    strategy?: string | null;
-    optimizer?: string | null;
     max_steps?: number | null;
     learning_rate?: number | null;
-    scheduler?: string | null;
-    single_phase?: boolean;
   }) => {
     const qs = new URLSearchParams();
     qs.set("type", params.type);
     if (params.dataset) qs.set("dataset", params.dataset);
     if (params.batch_size !== undefined && params.batch_size !== null)
       qs.set("batch_size", String(params.batch_size));
-    if (params.strategy) qs.set("strategy", params.strategy);
-    if (params.optimizer) qs.set("optimizer", params.optimizer);
     if (params.max_steps !== undefined && params.max_steps !== null)
       qs.set("max_steps", String(params.max_steps));
     if (params.learning_rate !== undefined && params.learning_rate !== null)
       qs.set("learning_rate", String(params.learning_rate));
-    if (params.scheduler) qs.set("scheduler", params.scheduler);
-    if (params.single_phase) qs.set("single_phase", "true");
     return get<TrainDefaults>(`/defaults?${qs.toString()}`);
   },
   startDownload: (body: DownloadRequest) => post<{ job_id: string }>("/download", body),

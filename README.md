@@ -149,7 +149,7 @@ Running from a repo checkout instead of the installer: the app uses the checkout
 
 1. **Download** tab - dataset name + query (usually the poster username), rate limit, max files → lands in `datasets/<name>/downloads/`
 2. **Datasets** → open a dataset → **prep pipeline** panel - check the stages you want (media download: extract → cluster → materialize; image download: dedupe; then crop sweep, quality enhance) → **Run stages**; they auto-advance and stop on the first failure
-3. **Validate** the dataset → **Train** tab - build the run list (A/B/C...: optimizer, scheduler, steps, lr per run), preview each run's plan live, and save setups as named presets
+3. **Validate** the dataset → **Train** tab - build the run list (A/B/C...: steps and lr per run), preview each run's one-phase plan live, and save setups as named presets
 4. **Jobs** tab - live log tail, step/loss/LR sparklines, cancel
 
 **Limitations**
@@ -238,73 +238,51 @@ Side effects of `--validate`:
 
 ### Character Training (`--type character`)
 
-For single-character LoRAs. Uses compact rank and aggressive learning rate for fast convergence on character identity.
+For single-character LoRAs. One compact Automagic3 run with a higher launch LR for identity.
 
 ```bash
 uv run python scripts/train.py --type character --dataset datasets/emiru/ --name Emiru-Anima
 ```
 
-**Defaults:** dim=8, alpha=1, lr=0.0002, steps=1000 total (bs=4), two phases: 750 @ lr (cosine), then 250 @ constant lr/5
+**Defaults:** dim=8, alpha=1, lr=0.0002, steps=800 at bs=4, one Automagic3 run.
 
 ### Style Training (`--type style`)
 
-For art style LoRAs. Uses lower learning rate, more steps, and higher dimension for broader style capture.
+For art style LoRAs. Uses a lower launch LR and higher rank for broader style capture.
 
 ```bash
 uv run python scripts/train.py --type style --dataset datasets/blobcg/ --name BlobCG-Style
 ```
 
-**Defaults:** dim=16, alpha=1, lr=0.0001, steps=1200 total (bs=4), two phases: 600 @ cosine annealing floored at lr/10, then 600 @ constant lr/10
+**Defaults:** dim=16, alpha=1, lr=0.0001, steps=1400 at bs=4, one Automagic3 run.
 
 ### Concept Training (`--type concept`)
 
-For concept LoRAs (a pose/composition concept like "girl riding a boy", not a character or a style). A single-phase run per training strategy; by default a run **sweeps all three strategies**, training one LoRA per strategy so you can compare what works:
-
-| # | Strategy | Budget (bs=4) | LR schedule |
-|---|----------|---------------|-------------|
-| 1 | `constant` | 400 steps | constant at 0.0001 |
-| 2 | `cosine-floor` | 600 steps | cosine from 0.0001, floored at 0.00005 (half the start LR) |
-| 3 | `cosine-restarts` | 800 steps | cosine with 4 restarts |
-
-Step budgets scale with batch size using the character budget factors (exposure held constant). All strategies start at the same LR (0.0001); `--lr` shifts the start (the cosine floor stays at half of it).
+For concept LoRAs (a pose/composition concept, not a character or a style). One compact Automagic3 run; there is no strategy sweep.
 
 ```bash
-# Sweep all three strategies (default for concept)
 uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/
-
-# Train a single strategy (plain output like character/style)
-uv run python scripts/train.py --type concept --dataset datasets/trap_doms_girl/ --strategy cosine-floor
 ```
 
-**Defaults:** dim=16, alpha=1, lr=0.0001, per-strategy step budget (see table). Sweep output lands in numbered run dirs, one LoRA each: `out/sweep-1/<Name>-Concept-Sweep1.safetensors`, `out/sweep-2/...-Sweep2`, `out/sweep-3/...-Sweep3` (strategy identity is recorded in each `training_config.json`). `--scheduler` is not supported for concept (each strategy owns its schedule); `--max-steps` only applies to a single `--strategy` run. Re-running a sweep skips strategies whose model already exists.
+**Defaults:** dim=4, alpha=1, lr=0.0002, steps=500 at bs=4, one Automagic3 run.
 
-### Automagic3 (`--optimizer Automagic3`)
+### Automagic3
 
-A self-adapting optimizer (vendored from [ostris/ai-toolkit](https://github.com/ostris/ai-toolkit), MIT), the **default for character and style runs**. It adjusts its own learning rate every step by "polarity voting": the LR rises while update directions stay consistent, falls when signs start alternating (the overshoot signature), and holds on noise. Character/style runs keep the type's **two-phase plan** (75/25, 50/50): the split and the phase-2 init-from-previous stay, and the optimizer adapts the LR within each phase while kohya's LR scheduler is disabled for it. Not available for concept runs (their strategies own the schedule).
-
-```bash
-uv run python scripts/train.py --type character --dataset datasets/emiru/ --optimizer Automagic3
-```
-
-`--lr` is the launch point (the controller adapts away from it), and the adapted LR is logged every step. In the Studio app the Jobs page shows a live LR sparkline next to the loss curve - that curve is the thing to watch.
+Automagic3 is the fixed optimizer for character, style, and concept training. It adjusts its own learning rate every step by "polarity voting": the LR rises while update directions stay consistent, falls when signs start alternating, and holds on noise. Each type trains in one kohya run; there is no phase split and no scheduler choice. `--lr` is the launch point, and the adapted LR is logged every step. The Jobs page shows a live LR sparkline next to the loss curve.
 
 ### Run plans (A/B/C... comparisons)
 
-`--run-plan` trains a list of per-run configurations sequentially in one job - one LoRA per run, so you can compare optimizers, schedulers and step budgets on the same dataset. Each run is an explicit **phase list**: an A/B comparison run is a one-element list (single-phase, one kohya run per entry), and a custom run can chain several phases:
+`--run-plan` trains independent single-run configurations sequentially. Each entry can override `max_steps` and `learning_rate`; all entries use Automagic3 and one run each:
 
 ```bash
 uv run python scripts/train.py --type character --dataset datasets/emiru/ \
   --run-plan '{"runs": [
-    {"label": "A", "optimizer": "Automagic3",
-     "phases": [{"steps": 400, "learning_rate": 0.0002, "scheduler": "cosine"}]},
-    {"label": "B", "optimizer": "AdamW8Bit",
-     "phases": [{"steps": 400, "learning_rate": 0.0002, "scheduler": "cosine"}]}
+    {"label": "A", "max_steps": 400, "learning_rate": 0.0002},
+    {"label": "B", "max_steps": 600, "learning_rate": 0.0001}
   ]}'
 ```
 
-Character/style runs must give `phases` (each phase: `steps`, `learning_rate`, `scheduler`, plus optional `min_lr_ratio` / `num_cycles`); concept runs instead give a `strategy` and may omit `phases` to take the strategy's built-in schedule. `optimizer` and `label` are optional; labels default to A, B, C.... With more than one run the outputs land flat in `out/<Name>-<Label>.safetensors`, and re-running the plan skips runs whose LoRA already exists. A single run stays flat, like any single run. The CLI concept sweep (`--type concept` without flags) is unchanged - a plan generalizes it to any parameter comparison.
-
-In the Studio app the Train page is this editor: add/remove runs, set optimizer / scheduler / max steps / lr per run (concept: strategy), see each run's phase plan previewed live, and save the whole setup as a named preset.
+Labels default to A, B, C.... Multiple runs produce flat `out/<Name>-<Label>.safetensors` files, and re-running skips outputs that already exist. Phase lists, optimizer/scheduler/strategy fields, and chained phases are not accepted. In Studio, the Train page edits these independent runs and previews each one-phase plan.
 
 ### Custom Parameters
 
@@ -348,15 +326,12 @@ echo > jobs/<lora-name>.cancel
 
 | Flag | Default | Description |
 |------|---------|-------------|
-| `--network-dim` | 8 (char) / 16 (style, concept) | LoRA rank (dimension) |
+| `--network-dim` | 8 (char) / 16 (style) / 4 (concept) | LoRA rank (dimension) |
 | `--alpha`, `-a` | 1 | LoRA alpha (effective scale = alpha/dim) |
-| `--learning-rate`, `--lr` | 0.0002 (char) / 0.0001 (style, concept) | Learning rate |
+| `--learning-rate`, `--lr` | 0.0002 (char/concept) / 0.0001 (style) | Automagic3 launch learning rate |
 | `--batch-size`, `--bs` | 4 | Training batch size |
-| `--max-steps`, `--ss` | auto | Total training steps (auto from batch_size and type; split into two phases: character 75/25, style 50/50; concept: per-strategy budget) |
-| `--strategy` | all (concept sweep) | Concept strategy: `constant`, `cosine-floor` or `cosine-restarts` (concept only; default sweeps all three, see Concept Training) |
-| `--run-plan` | - | JSON A/B/C... run plan (see Run plans); conflicts with `--strategy`/`--scheduler`/`--optimizer`/`--lr`/`--max-steps` |
-| `--optimizer` | Automagic3 (char/style), AdamW8Bit (concept) | Optimizer type; both keep the two-phase plan for character/style - `Automagic3` (default) adapts the LR within each phase, `AdamW8Bit` uses the phase schedulers |
-| `--scheduler`, `-s` | cosine | LR scheduler for AdamW8Bit runs (Automagic3 owns its own LR); with AdamW8Bit, style uses `cosine_with_min_lr` floored at 10% for phase 1 and `constant` for phase 2 |
+| `--max-steps`, `--ss` | auto | Steps for the single run (bs=4 defaults: character 800, style 1400, concept 500) |
+| `--run-plan` | - | JSON independent A/B/C... runs with per-run `max_steps`/`learning_rate`; conflicts with `--lr`/`--max-steps` |
 | `--resolution` | 768 | Image resolution (768-1024) |
 | `--repeats`, `-r` | auto | Override num_repeats (auto: single epoch covering the full step budget) |
 | `--mixed-precision` | bf16 | fp16 / bf16 / no |
@@ -379,52 +354,47 @@ echo > jobs/<lora-name>.cancel
 
 | Parameter | Value | Why |
 |-----------|-------|-----|
-| `network_dim` | 8 | Compact rank - enough for character identity without overfitting |
-| `network_alpha` | 1 | Effective scale 0.125 - lets you prompt detail in/out |
-| `learning_rate` | 0.0002 | Aggressive but stable with cosine decay; the phase 2 detail pass runs constant at 1/5 of this LR |
-| `batch_size` | 4 | Balanced gradient signal vs VRAM (~17GB), sweet spot for default params |
-| `max_steps` | 1000 total (bs=4) | Auto-scaled from batch_size, split into two phases for either optimizer: 75% at full LR (identity) + 25% at LR/5 (shading/detail) |
-| `optimizer` | Automagic3 | Self-adapting LR: rises while update directions stay consistent, falls when they alternate; adapts the LR within each phase (the two-phase split stays) |
-| `scheduler` | per-phase | AdamW8Bit: phase 1 cosine decay from peak LR, phase 2 constant at LR/5; Automagic3 adapts its own LR and disables the scheduler |
+| `network_dim` | 8 | Compact rank for character identity |
+| `network_alpha` | 1 | Effective scale 0.125 |
+| `learning_rate` | 0.0002 | Automagic3 launch LR |
+| `batch_size` | 4 | Balanced gradient signal vs VRAM |
+| `max_steps` | 800 at bs=4 | One Automagic3 run |
+| `optimizer` | Automagic3 | Fixed self-adapting LR optimizer |
+| `scheduler` | constant | Inert; Automagic3 owns the LR |
 | `mixed_precision` | bf16 | Required for Anima/Qwen3 |
 | `timestep_sampling` | sigmoid | Focuses on mid-to-high noise levels |
-| `caption_tag_dropout` | 0.1 | 10% random tag drops - better generalization |
+| `caption_tag_dropout` | 0.1 | Better generalization |
 | `keep_tokens` | 1 | Preserves trigger word from caption shuffle |
 | `rebalance_buckets` | on | Reduces bucket skew via random-crop augmentation |
 
 ### Style Training
 
-Same as character, with these differences:
-
 | Parameter | Value | Why |
 |-----------|-------|-----|
 | `network_dim` | 16 | Higher rank for broader style capture |
-| `learning_rate` | 0.0001 | Half of character - slower, more stable for style; phase 2 runs at 1/10 of this LR |
-| `max_steps` | 1200 total (bs=4) | Two phases: 50% cosine annealing from LR down to a floor of LR/10, then 50% at a constant LR/10 |
+| `learning_rate` | 0.0001 | Lower launch LR than character/concept |
+| `max_steps` | 1400 at bs=4 | One Automagic3 run |
+
+### Concept Training
+
+| Parameter | Value | Why |
+|-----------|-------|-----|
+| `network_dim` | 4 | Compact rank for a pose/composition concept |
+| `learning_rate` | 0.0002 | Higher launch LR than style |
+| `max_steps` | 500 at bs=4 | Short single Automagic3 run |
 
 ### Auto max_steps by Batch Size
 
-The total step budget auto-adjusts with batch_size and training type so the total data seen (`steps x batch_size`) stays around 4000 samples across configurations.
+The bs=4 defaults are scaled with the established batch-size factors. Unknown batch sizes fall back to the bs=4 value.
 
-**Character (two phases: 75% cosine at full LR, 25% constant at LR/5):**
+| Batch Size | Character | Style | Concept |
+|------------|-----------|-------|---------|
+| 4 (default) | 800 | 1400 | 500 |
+| 3 | 1080 | 1890 | 675 |
+| 2 | 1600 | 2800 | 1000 |
+| 1 | 3200 | 5600 | 2000 |
 
-| Batch Size | Auto max_steps total | Phase split |
-|------------|----------------------|-------------|
-| 4 (default) | 1000 | 750 + 250 |
-| 3 | 1350 | 1012 + 338 |
-| 2 | 2000 | 1500 + 500 |
-| 1 | 4000 | 3000 + 1000 |
-
-**Style (two phases: 50% cosine floored at LR/10, 50% constant at LR/10):**
-
-| Batch Size | Auto max_steps total | Phase split |
-|------------|----------------------|-------------|
-| 4 (default) | 1200 | 600 + 600 |
-| 3 | 1600 | 800 + 800 |
-| 2 | 2000 | 1000 + 1000 |
-| 1 | 3200 | 1600 + 1600 |
-
-Override with `--max-steps` to set a fixed total (character splits it 75/25, style 50/50). `--lr` sets the phase 1 starting LR; the phase 2 pass always runs at 1/5 of it (character) or 1/10 of it (style).
+Override with `--max-steps` for a fixed single-run budget. `--lr` sets the Automagic3 launch LR.
 
 ### Repeats Calculation
 
@@ -432,7 +402,7 @@ Override with `--max-steps` to set a fixed total (character splits it 75/25, sty
 
     repeats = ceil(max_steps x batch_size / num_images)
 
-The many-small-batches property comes from the step budget itself (max_steps batches of batch_size images), while a single epoch minimizes per-epoch reshuffle overhead. What matters for quality is pair coverage: every image should be batched with most of the other images at least once. At the default budgets this is complete - e.g. 12 images, bs=4, 1000 steps gives repeats=334 and each image meets all 11 others with probability ~1.0.
+The many-small-batches property comes from the step budget itself (max_steps batches of batch_size images), while a single epoch minimizes per-epoch reshuffle overhead. What matters for quality is pair coverage: every image should be batched with most of the other images at least once. For example, 12 images at bs=4 and 800 steps gives repeats=267; the exact coverage statistics are reported by the coverage model.
 
 The pair-coverage model (`scripts/coverage_model.py`) computes the exact per-pair meet probability for any (repeats, budget) plan, and the minimum step budget for 95% partner coverage at 95% confidence. The plan and its statistics are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 
@@ -453,9 +423,9 @@ datasets/emiru/
       dataset.toml              ← generated dataset config
       job_manifest.json         ← progress/status
       .tb_logs/                 ← TensorBoard events (chart metrics source)
-      Emiru-Anima-step00000500.safetensors   ← 50% checkpoint
-      Emiru-Anima-step00000750.safetensors   ← 75% checkpoint = phase 1 final
-      Emiru-Anima-step00001000.safetensors   ← 100% checkpoint (same weights as final)
+      Emiru-Anima-step00000400.safetensors   ← 50% checkpoint
+      Emiru-Anima-step00000600.safetensors   ← 75% checkpoint
+      Emiru-Anima-step00000800.safetensors   ← 100% checkpoint (same weights as final)
       Emiru-Anima.safetensors   ← final model (in work dir)
       training-data.zip         ← backup of training data
     .validation.json            ← validation marker
@@ -464,20 +434,7 @@ datasets/emiru/
     training_config.json        ← reproducibility artifact (params + exact CLI command)
 ```
 
-A concept sweep (default for `--type concept`) nests one run dir per strategy instead, with the same contents inside each:
-
-```
-datasets/trap_doms_girl/out/
-  sweep-1/
-    .work/                              ← per-strategy work dir (same layout as above)
-    TrapDomsGirl-Concept-Sweep1.safetensors
-    TrapDomsGirl-Concept-Sweep1_training_chart.png
-    training_config.json                ← records which strategy ran
-  sweep-2/  ... -Sweep2 ...
-  sweep-3/  ... -Sweep3 ...
-```
-
-The `training_config.json` contains the exact CLI command (`cli_command` field), all effective parameters, and the training type (plus the strategy for concept runs). Copy-paste the CLI command to reproduce the exact run.
+Independent run-plan entries use flat output names such as `Emiru-Anima-A.safetensors` and `Emiru-Anima-B.safetensors`, each with its own work dir and training config. The `training_config.json` contains the exact CLI command (`cli_command` field), all effective parameters, and the training type. Copy-paste the CLI command to reproduce the exact run.
 
 ## Project Structure
 
@@ -519,12 +476,11 @@ tests/                      ← test suite
 - The image-only 2D Qwen-Image VAE is used by default (official weights are converted on load): numerically equivalent to the 3D VAE for single images, ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE
 - `--validate` writes a `.validation.json` marker - training checks for this before starting
 - Bucket rebalancing (on by default, disable with `--no-rebalance-buckets`) detects when one aspect-ratio bucket dominates and redistributes via random-crop augmentation into adjacent buckets
-- Both training types are two sequential in-process kohya runs: character trains 75% of the budget at the starting LR with cosine (lock in identity), then 25% at a constant 1/5 LR on top of phase 1's LoRA via `--network_weights` (slow shading/detail pass); style trains 50% with cosine annealing floored at 1/10 of the LR, then 50% at a constant 1/10 LR. Each phase has a fresh optimizer and a fresh schedule over its own steps.
-- Checkpoints saved at 50% and 75% of the total budget (final model always saved); the 75/25 and 50/50 phase splits put the phase 1 boundary on a checkpoint position (step 750 for character, step 600 for style at bs=4), so the boundary model is the checkpoint itself
-- Auto max_steps (total across phases): character (bs4=1000, bs3=1350, bs2=2000, bs1=4000), style (bs4=1200, bs3=1600, bs2=2000, bs1=3200); concept: per-strategy budgets (bs4: constant=400, cosine-floor=600, cosine-restarts=800), scaled with the character factors
-- Concept training is single-phase per strategy (the strategy owns the LR schedule: `constant`, `cosine_with_min_lr` at 0.5x floor, or `cosine_with_restarts` with 4 restarts); a default `--type concept` run sweeps all three strategies into `out/sweep-N/<Name>-SweepN`, each with its own work dir, chart and `training_config.json`; re-running the sweep skips strategies whose model already exists
+- Every training type is one in-process Automagic3 kohya run; there are no chained phases or concept strategy sweeps
+- Checkpoints are saved at 50% and 75% of the single-run budget, plus the final model
+- Auto max_steps at bs=4: character=800, style=1400, concept=500; other batch sizes use the documented scaling factors
 - Auto repeats: single epoch, `repeats = ceil(max_steps x batch_size / num_images)`; pair-coverage stats (per-pair meet probability, expected partners seen, min steps for 95% coverage) reported by `--validate`, at training start, and in `training_config.json`
-- Auto-resume: completed phases are skipped (their model files exist in the work dir) and the in-flight phase restarts; incomplete runs are detected via `job_manifest.json`
+- Auto-resume: a completed final model is skipped; an incomplete run restarts from scratch and is detected via `job_manifest.json`
 - Progress is tracked via `job_manifest.json`
 - `training_config.json` artifact written after successful training for reproducibility
 - Output overwrite protection: aborts if `{name}.safetensors` already exists at the output path

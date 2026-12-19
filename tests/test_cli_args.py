@@ -70,8 +70,9 @@ def test_default_optimizer_is_automagic3():
     assert _parse([])["optimizer"] == "Automagic3"
 
 
-def test_explicit_optimizer_wins_over_default():
-    assert _parse(["--optimizer", "AdamW8Bit"])["optimizer"] == "AdamW8Bit"
+def test_optimizer_option_is_removed():
+    with pytest.raises(SystemExit):
+        _parse(["--optimizer", "AdamW8Bit"])
 
 
 def test_nan_lr_rejected():
@@ -80,11 +81,19 @@ def test_nan_lr_rejected():
         _parse(["--lr", "nan"])
 
 
-def test_concept_keeps_adamw8bit_default():
-    # Concept strategies own the LR schedule; Automagic3 is rejected there.
+def test_concept_uses_automagic3_default():
     parser = build_parser()
     args = parser.parse_args(["--type", "concept", "--dataset", "datasets/x"])
-    assert parse_params(args, "concept")["optimizer"] == "AdamW8Bit"
+    params = parse_params(args, "concept")
+    assert params["optimizer"] == "Automagic3"
+    assert params["network_dim"] == 4
+    assert params["learning_rate"] == 0.0002
+
+
+@pytest.mark.parametrize("flag,value", [("--strategy", "constant"), ("--scheduler", "cosine")])
+def test_removed_training_options_are_rejected(flag, value):
+    with pytest.raises(SystemExit):
+        _parse([flag, value])
 
 
 def test_rebalance_buckets_flag_removed():

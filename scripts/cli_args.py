@@ -13,7 +13,6 @@ from typing import Any
 from scripts.constants import (
     CHARACTER_DEFAULTS,
     CONCEPT_DEFAULTS,
-    CONCEPT_STRATEGIES,
     SHARED_DEFAULTS,
     STYLE_DEFAULTS,
 )
@@ -64,11 +63,8 @@ Examples:
   # name derived: Blobcg-Style-Anima)
   %(prog)s --type style --dataset datasets/blobcg/
 
-  # Train a concept LoRA: default sweeps all three strategies (one LoRA each)
+  # Train a concept LoRA (dim=4, lr=0.0002, 500 steps at bs=4)
   %(prog)s --type concept --dataset datasets/trap_doms_girl/
-
-  # Train a single concept strategy only
-  %(prog)s --type concept --dataset datasets/trap_doms_girl/ --strategy cosine-floor
 
   # Custom parameters and explicit output name
   %(prog)s --type character --dataset datasets/emiru/ --name Emiru --lr 0.0001 --bs 2 --network-dim 32
@@ -80,37 +76,21 @@ Examples:
         "--type", "-t",
         choices=["character", "style", "concept"],
         required=True,
-        help="Training type: character (dim=8, lr=0.0002, 2 phases: 75%% cosine at LR + 25%% constant at LR/5), "
-             "style (dim=16, lr=0.0001, 2 phases: 50%% cosine floored at LR/10 + 50%% constant at LR/10) "
-             "or concept (dim=16, lr=0.0001, single-phase strategy run; default is a sweep of all "
-             "strategies, see --strategy)",
+        help="Training type: character (dim=8, lr=0.0002, 800 steps), "
+             "style (dim=16, lr=0.0001, 1400 steps), or concept "
+             "(dim=4, lr=0.0002, 500 steps); all use one Automagic3 run (bs=4 defaults)",
     )
 
-    # Concept training strategy (concept only; default: sweep all strategies)
-    parser.add_argument(
-        "--strategy",
-        type=str,
-        default=None,
-        choices=list(CONCEPT_STRATEGIES),
-        help="Concept training strategy [concept only]. "
-             "constant: 400 steps at 0.0001; cosine-floor: 600 steps, cosine from 0.0001 floored at "
-             "0.00005 (half the start LR); cosine-restarts: 800 steps, cosine with 4 restarts "
-             "(all bs=4 budgets; they scale with batch size like character training). "
-             "Default for concept: sweep all strategies (one LoRA per strategy in out/sweep-N/).",
-    )
     parser.add_argument(
         "--run-plan",
         type=str,
         default=None,
         help=(
-            'JSON plan for A/B/C... comparison runs: {"runs": [{"label": "A", '
-            '"optimizer": "Automagic3", "scheduler": "constant", "max_steps": 400, '
-            '"learning_rate": 0.0002, "strategy": "constant"}, ...]}. Every field is '
-            "optional (type defaults apply); labels default to A, B, C.... Each run "
-            "trains sequentially - N>1 runs land in out/run-N/<Name>-<Label>, and "
-            "runs whose final model already exists are skipped. Conflicts with "
-            "--strategy/--scheduler/--optimizer/--lr/--max-steps (the plan defines "
-            "these per run)."
+            'JSON plan for independent A/B/C... runs: {"runs": [{"label": "A", '
+            '"max_steps": 400, "learning_rate": 0.0002}, ...]}. Each run is one '
+            "Automagic3 training run; labels default to A, B, C.... Multiple runs "
+            "land in out/<Name>-<Label>.safetensors and existing outputs are skipped. "
+            "Conflicts with --lr/--max-steps (the plan defines these per run)."
         ),
     )
 
@@ -146,7 +126,7 @@ Examples:
         "--network-dim",
         type=str,
         default=None,
-        help=f"LoRA dimension [default: {CHARACTER_DEFAULTS['network_dim']} (char) / {STYLE_DEFAULTS['network_dim']} (style)]",
+        help=f"LoRA dimension [default: {CHARACTER_DEFAULTS['network_dim']} (char) / {STYLE_DEFAULTS['network_dim']} (style) / {CONCEPT_DEFAULTS['network_dim']} (concept)]",
     )
     parser.add_argument(
         "--alpha", "-a",
@@ -158,7 +138,7 @@ Examples:
         "--learning-rate", "--lr",
         type=str,
         default=None,
-        help=f"Learning rate [default: {CHARACTER_DEFAULTS['learning_rate']} (char) / {STYLE_DEFAULTS['learning_rate']} (style)]",
+        help=f"Learning rate [default: {CHARACTER_DEFAULTS['learning_rate']} (char/concept) / {STYLE_DEFAULTS['learning_rate']} (style)]",
     )
     parser.add_argument(
         "--batch-size", "--bs",
@@ -172,29 +152,8 @@ Examples:
         default=None,
         help=(
             "Total training steps [default: auto from batch_size and type "
-            "(char bs4=1000, style bs4=1200); one phase with the default "
-            "Automagic3 optimizer, split 75/25 (char) or 50/50 (style) with "
-            "--optimizer AdamW8Bit; manual override]"
+            "(char bs4=800, style bs4=1400, concept bs4=500); one Automagic3 run]"
         ),
-    )
-    parser.add_argument(
-        "--optimizer",
-        type=str,
-        default=None,
-        help=(
-            "Optimizer [default: Automagic3 (self-adapting LR) for character/style, "
-            "AdamW8Bit for concept]"
-        ),
-    )
-    parser.add_argument(
-        "--scheduler", "-s",
-        type=str,
-        default=SHARED_DEFAULTS["scheduler"],
-        help=f"LR scheduler [default: {SHARED_DEFAULTS['scheduler']}]. Used verbatim in every phase; "
-             "with the default (cosine) the per-phase annealing strategy applies - character runs "
-             "cosine in phase 1 and constant at 1/5 of the LR in phase 2, style runs "
-             "cosine_with_min_lr floored at 10%% of the LR for "
-             "phase 1 and constant at 10%% for phase 2",
     )
     parser.add_argument(
         "--resolution",
@@ -318,9 +277,8 @@ def parse_params(
         "learning_rate": _parse_learning_rate(args, td),
         "batch_size": int(args.batch_size),
         "max_steps": int(args.max_steps) if args.max_steps is not None else None,
-        "strategy": args.strategy,
-        "optimizer": args.optimizer if args.optimizer is not None else td["optimizer"],
-        "scheduler": args.scheduler,
+        "optimizer": td["optimizer"],
+        "scheduler": td["scheduler"],
         "resolution": int(args.resolution),
         "mixed_precision": args.mixed_precision,
         "timestep_sampling": args.timestep_sampling,

@@ -10,8 +10,8 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
 - **Training engine**: `sd-scripts/anima_train_network.py` (kohya-ss, imported in-process). The `sd-scripts/` submodule is the **MaxKruse/sd-scripts fork** (its `main`, rebased onto kohya-ss v0.12.3+): it vendors `library/automagic3.py` (the Automagic3 optimizer from ostris/ai-toolkit, MIT) and registers it in `library/optimizer.py` (`get_optimizer` branch + `is_self_adaptive_optimizer` dummy-scheduler guard in `get_scheduler_fix`). Upstream new kohya commits by rebasing the fork's single delta commit onto them - keep the fork's `main` linear (upstream base + one automagic3 commit)
 - **Core modules**:
   - `scripts/cli_args.py` — argument parser, param parsing
-  - `scripts/constants.py` — character/style/concept defaults + concept strategy table (`CONCEPT_STRATEGIES`), model paths, validation limits
-  - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place) + training plan math: auto step budgets (`calculate_max_steps`, `calculate_concept_steps`), phase plan (`build_training_phases`), checkpoint placement (`relative_keep_points`, `compute_save_interval`)
+  - `scripts/constants.py` — character/style/concept defaults, model paths, validation limits
+  - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place) + single-run training math: auto step budgets (`calculate_max_steps`, `calculate_concept_steps`), plan construction (`build_training_phases`), checkpoint placement (`relative_keep_points`, `compute_save_interval`)
   - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target. `plan_for_repeats(num_images, batch_size, repeats, max_steps)` is the single math path from a (repeats, budget) plan to coverage stats; `plan_coverage` derives the auto repeats and delegates
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
@@ -58,17 +58,17 @@ For preparing a dataset from a media download (videos/gifs/stills, no captions) 
 
 ### Character (`--type character`)
 
-For single-character LoRAs. Compact rank, two-phase LR schedule: an aggressive identity pass, then a slow low-LR shading/detail pass.
+For single-character LoRAs. One compact Automagic3 run.
 
 | Parameter | Value |
 |-----------|-------|
 | network_dim | 8 |
 | network_alpha | 1 |
-| learning_rate | 0.0002 (phase 1 start; phase 2 runs constant at 1/5 of it = 0.00004) |
+| learning_rate | 0.0002 (Automagic3 launch LR) |
 | batch_size | 4 |
-|max_steps|1000 total (auto from batch_size: bs=4→1000, bs=3→1350, bs=2→2000, bs=1→4000; two phases, split 75/25)|
-| optimizer | Automagic3 (self-adapting LR; keeps the two-phase plan, adapting the LR within each phase - `--optimizer AdamW8Bit` uses the phase schedulers) |
-| scheduler | cosine (for AdamW8Bit runs; Automagic3 owns its own LR) |
+| max_steps | 800 at bs=4 (auto-scaled for other batch sizes) |
+| optimizer | Automagic3 (fixed for character, style, and concept) |
+| scheduler | constant (inert; Automagic3 owns the LR) |
 | mixed_precision | bf16 |
 | timestep_sampling | sigmoid |
 | caption_tag_dropout_rate | 0.1 |
@@ -84,36 +84,37 @@ Same as character, with:
 | Parameter | Value |
 |-----------|-------|
 | network_dim | 16 |
-| learning_rate | 0.0001 (phase 1 start; phase 2 runs constant at 1/10 of it = 0.00001) |
-| max_steps | 1200 total (auto from batch_size: bs=4→1200, bs=3→1600, bs=2→2000, bs=1→3200; two phases, split 50/50) |
+| learning_rate | 0.0001 (Automagic3 launch LR) |
+| max_steps | 1400 at bs=4 (auto-scaled for other batch sizes) |
 
 ### Concept (`--type concept`)
 
-For concept LoRAs (a pose/composition concept, e.g. `datasets/trap_doms_girl/`). Same defaults as style (dim=16, start LR 0.0001) but **single-phase**: one strategy per run, and the default run **sweeps all three strategies** (one LoRA each, to compare what works). Strategies live in `CONCEPT_STRATEGIES` (constants.py); budgets are bs=4 values scaled with the character budget factors (exposure held constant, `calculate_concept_steps()`):
+For concept LoRAs (a pose/composition concept, e.g. `datasets/trap_doms_girl/`). One compact Automagic3 run; there is no strategy sweep.
 
-|Strategy|Budget (bs4)|kohya schedule|
-|---|---|---|
-|`constant`|400|`constant` @ 0.0001|
-|`cosine-floor`|600|`cosine_with_min_lr`, `min_lr_ratio=0.5` (floor at half the start LR)|
-|`cosine-restarts`|800|`cosine_with_restarts`, `num_cycles=4`|
+| Parameter | Value |
+|-----------|-------|
+| network_dim | 4 |
+| learning_rate | 0.0002 (higher launch LR than style) |
+| max_steps | 500 at bs=4 (auto-scaled for other batch sizes) |
+| optimizer | Automagic3 |
 
-The strategy owns the schedule: `--scheduler` is rejected for concept; `--max-steps` only applies to a single `--strategy` run (rejected for a sweep); `--strategy` is rejected for non-concept types. A sweep trains into numbered run dirs - `out/sweep-1/<Name>-Concept-Sweep1`, `out/sweep-2/...-Sweep2`, `out/sweep-3/...-Sweep3` (sweep number = strategy order in `CONCEPT_STRATEGIES`; identity recorded in each run's `training_config.json` under `params.strategy`) - each with its own `.work`, chart and config; a single `--strategy` run stays flat in `out/` like character/style. Re-running a sweep skips strategies whose final model already exists (instead of aborting). The Studio app generalizes this mechanism into user-defined **run plans** (`--run-plan <json>`): each run is an explicit phase list (an A/B comparison run is a one-element list) plus an optional optimizer/label - character/style runs must give `phases`, concept runs a `strategy`. Runs train sequentially into flat `out/<Name>-<Label>.safetensors` files, completed runs are skipped on re-run, and a one-run plan stays flat like a single run. The CLI concept sweep default is unchanged. Concept names derive with a `-Concept` suffix (`trap_doms_girl` → `TrapDomsGirl-Concept`).
+Concept names derive with a `-Concept` suffix (`trap_doms_girl` -> `TrapDomsGirl-Concept`).
 
-**Two-phase training (character and style)**: the budget is split by `build_training_phases()` (in `scripts/validation.py`) into two sequential in-process kohya runs. Character: phase 1 = 75% of the budget at the starting LR with cosine (lock in identity), phase 2 = 25% constant at LR/5 (slow shading/detail pass). Style: phase 1 = 50% with `cosine_with_min_lr` annealing from the starting LR down to a floor of 1/10 of it, phase 2 = 50% at a constant 1/10 LR. Phase 2 initializes from phase 1's LoRA via `args.network_weights` (kohya's `--network_weights` path, `network.load_weights`), with a fresh optimizer and a fresh schedule over its own steps. `--max-steps` sets the total budget (split 75/25 for character, 50/50 for style); `--lr` sets the phase 1 LR (phase 2 is always 1/5 of it for character, 1/10 for style). Each phase carries its own `"scheduler"` (and style phase 1 a `"min_lr_ratio"`) in the plan; `--scheduler` overrides the per-phase strategy: any non-cosine scheduler is applied verbatim to all phases.
+**Run plans**: `--run-plan` accepts independent runs with optional `max_steps` and `learning_rate` overrides. Every entry is one Automagic3 run; phase lists, optimizer/scheduler/strategy fields, and chained phases are not accepted. Multiple entries produce flat `out/<Name>-<Label>.safetensors` files and skip existing outputs on re-run.
 
-**Automagic3 optimizer (`--optimizer Automagic3`)**: self-adapting LR (vendored from ostris/ai-toolkit, MIT) and the **default optimizer for character/style runs**. It keeps the type's two-phase plan (character 75/25, style 50/50): the split and the phase-2 init-from-previous stay, and the optimizer adapts the LR within each phase while kohya's LR scheduler is disabled for it (`build_training_phases(optimizer=...)` no longer collapses the plan; both run entries go through `_plan_phases`). Concept runs reject it (strategies own the schedule; enforced in `_check_concept_args` and the plan builder). In the fork, `get_optimizer` registers it with `fused=False` by default (kohya clips grads + skips nan steps between backward and step; the fused backward-hook path bypasses both - opt in via `--optimizer_args fused=True`), and `get_scheduler_fix` returns the dummy scheduler so no LR scheduler overwrites the adapted lr; `_apply_group_votes`/`load_state_dict` mirror the adapted lr onto `param_groups[i]["lr"]` so TensorBoard logs the live value. Covered by `tests/test_automagic3_optimizer.py` (registration, scheduler guard, group-lr mirror, CPU adaptation).
+**Automagic3**: the fixed optimizer for all three training types. It adapts the LR within one kohya run; there is no phase split or phase-2 initialization. The fork registers it with `fused=False` by default and uses a dummy scheduler so no LR scheduler overwrites the adapted LR. Covered by `tests/test_automagic3_optimizer.py`.
 
-**Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`, where max_steps is the total budget. A single epoch minimizes reshuffle overhead; pair coverage (each image batched with most others at least once) is driven by total exposure `max_steps × batch_size / num_images`, not the epoch split - at default budgets coverage is complete. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
+**Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`, where max_steps is the single-run budget. Pair coverage is driven by total exposure `max_steps × batch_size / num_images`. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 
-**Checkpoints**: saved at 50% and 75% of the TOTAL budget plus the final model. With the 75/25 character split, the phase 1 boundary coincides with the 75% checkpoint: at bs=4 character keeps `{name}-step00000500`, `{name}-step00000750` (= phase 1 final), `{name}-step00001000` and the final model; style (50/50) has its boundary at 50% (`{name}-step00000600` = phase 1 final at bs=4). Kohya's native `save_every_n_steps` does the saving (per-phase stride = GCD of the phase length and its kept points, from `compute_save_interval()`). In multi-phase runs every phase (including the last) trains under a `{name}-phaseN` output name so phase-local step files can never collide with overall-numbered checkpoints; after each phase, non-kept saves are deleted (`_cleanup_extra_checkpoints`), step files are renamed to overall step numbers, and the phase's final model is rolled into the sequence (`_roll_phase_final` - last phase's final becomes `{name}.safetensors`; if the phase end is a kept checkpoint position the step file is already in place, so the redundant phase final is dropped).
+**Checkpoints**: saved at 50% and 75% of the single-run budget plus the final model. Kohya's native `save_every_n_steps` uses the stride from `compute_save_interval()`; non-kept saves are deleted by `_cleanup_extra_checkpoints`.
 
 **VAE**: image-only 2D Qwen-Image VAE by default (sd-scripts #2382, `library/qwen_image_autoencoder_kl_2d.py`). The official 3D causal Conv3d weights are converted on load (kernel `weight[:, :, -1]`, temporal `time_conv` dropped - 44.6M vs 126.9M params). For single-image inputs the conversion is numerically exact (verified against the real weights: max latent diff 4.6e-6 in float32; in bf16 the diff is pure conv-kernel rounding, mean 1.9e-5). ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE (with `vae_chunk_size=64` + `vae_disable_cache=True` tuning, which are no-ops on the 2D VAE). The 2D VAE hard-rejects T>1 inputs - fine here, training only ever encodes 4D image batches.
 
-**Resume**: a phase is complete iff its model file exists in the work dir (phase finals: intermediate phases as `{name}-stepNNNNNNNN`, last phase as `{name}.safetensors`). Completed phases are skipped; the in-flight phase restarts from scratch (kohya state dirs are not saved, `save_state=False`). `job_manifest.json` carries `phase`, `phase_count` and overall `current_step`/`total_steps`.
+**Resume**: a run is complete iff `{name}.safetensors` exists in the work dir. An incomplete run restarts from scratch (kohya state dirs are not saved, `save_state=False`). `job_manifest.json` carries `phase=0`, `phase_count=1`, and overall `current_step`/`total_steps`.
 
 **Output overwrite protection**: aborts if `{name}.safetensors` already exists at the output path.
 
-**Reproducibility**: writes `training_config.json` artifact after successful training. Contains all effective params (including the `phases` list: steps, learning_rate, init_from_previous per phase), the exact CLI command (`cli_command` field), and training type.
+**Reproducibility**: writes `training_config.json` after successful training. Contains all effective params, a one-entry `phases` list, the exact CLI command (`cli_command`), and training type.
 
 ## Studio App (`app/`)
 

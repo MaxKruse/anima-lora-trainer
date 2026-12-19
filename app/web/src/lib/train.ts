@@ -1,8 +1,7 @@
-import type { StrategyId, TrainRequest } from "../api";
+import type { TrainRequest } from "../api";
 
 export type TrainType = TrainRequest["type"];
 
-export const STRATEGY_IDS: StrategyId[] = ["constant", "cosine-floor", "cosine-restarts"];
 const PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const LABEL_PATTERN = /^[A-Za-z0-9_-]{1,16}$/;
 // Same charset the API enforces on the LoRA name (it becomes the output
@@ -12,11 +11,8 @@ const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export interface RunDraft {
   id: number;
   label: string;
-  optimizer: string;
-  scheduler: string;
   max_steps: string;
   learning_rate: string;
-  strategy: string;
 }
 
 export interface AdvancedDraft {
@@ -36,21 +32,13 @@ let nextRunId = 1;
 export const makeRun = (patch: Partial<RunDraft> = {}): RunDraft => ({
   id: nextRunId++,
   label: "",
-  optimizer: "",
-  scheduler: "",
   max_steps: "",
   learning_rate: "",
-  strategy: "",
   ...patch,
 });
 
 /** A copy with a fresh id - restored preset runs must not collide. */
 export const cloneRun = (run: RunDraft): RunDraft => ({ ...run, id: nextRunId++ });
-
-export const conceptRuns = (): RunDraft[] =>
-  STRATEGY_IDS.map((strategy, index) =>
-    makeRun({ label: PLAN_LABELS[index], strategy, optimizer: "" }),
-  );
 
 export const defaultAdvanced = (): AdvancedDraft => ({
   network_dim: "",
@@ -69,29 +57,6 @@ export const freeLabel = (runs: RunDraft[]): string => {
   for (const label of PLAN_LABELS) if (!used.has(label)) return label;
   return String(runs.length + 1);
 };
-
-const isStrategy = (value: string): value is StrategyId =>
-  (STRATEGY_IDS as string[]).includes(value);
-
-/** Keep the run list valid whenever the selected training type changes. */
-export function transitionRunsForType(runs: RunDraft[], type: TrainType): RunDraft[] {
-  if (type !== "concept") return runs.map((run) => ({ ...run, strategy: "" }));
-  if (runs.length === 0) return conceptRuns();
-  const hasStrategy = runs.some((run) => isStrategy(run.strategy));
-  if (runs.length === 1 && !hasStrategy) return conceptRuns();
-  // Concept schedules are owned by the strategy: a scheduler picked for
-  // character/style and the Automagic3 default (unsupported for concept)
-  // would otherwise ride along in hidden fields and get rejected by the
-  // trainer.
-  return runs.map((run, index) => ({
-    ...run,
-    strategy: isStrategy(run.strategy)
-      ? run.strategy
-      : STRATEGY_IDS[index % STRATEGY_IDS.length],
-    scheduler: "",
-    optimizer: run.optimizer === "Automagic3" ? "" : run.optimizer,
-  }));
-}
 
 function checkNumber(
   value: string,
@@ -115,7 +80,6 @@ function checkNumber(
 /** Validate all user-editable values before constructing a train request. */
 export function validateTrainDrafts(
   runs: RunDraft[],
-  type: TrainType,
   advanced: AdvancedDraft,
   name?: string,
 ): string[] {
@@ -125,10 +89,6 @@ export function validateTrainDrafts(
   if (trimmedName && !NAME_PATTERN.test(trimmedName)) {
     errors.push("LoRA name: letters, digits, _ and - only, up to 64 characters.");
   }
-  // A multi-run concept plan lets each strategy own its run's budget; the
-  // backend drops per-run steps/LR for concept entries, so the form hides
-  // those fields and validation must not police values that are never sent.
-  const conceptPlan = type === "concept" && runs.length > 1;
   const labels = new Set<string>();
   runs.forEach((run, index) => {
     const identity = run.label.trim() || `Run ${index + 1}`;
@@ -139,13 +99,8 @@ export function validateTrainDrafts(
     }
     if (label && labels.has(label)) errors.push(`${identity}: duplicate run label.`);
     if (label) labels.add(label);
-    if (type === "concept" && !isStrategy(run.strategy)) {
-      errors.push(`${identity}: choose a concept strategy.`);
-    }
-    if (!conceptPlan) {
-      checkNumber(run.max_steps, `${identity}: max steps`, errors, { integer: true, minimum: 1 });
-      checkNumber(run.learning_rate, `${identity}: learning rate`, errors);
-    }
+    checkNumber(run.max_steps, `${identity}: max steps`, errors, { integer: true, minimum: 1 });
+    checkNumber(run.learning_rate, `${identity}: learning rate`, errors);
   });
   checkNumber(advanced.network_dim, "network dim", errors, { integer: true, minimum: 1 });
   checkNumber(advanced.alpha, "alpha", errors);
@@ -191,11 +146,6 @@ export function buildTrainRequest({
       ...shared,
       lr: numberOrNull(run.learning_rate),
       max_steps: numberOrNull(run.max_steps),
-      optimizer: run.optimizer || null,
-      // Concept schedules are owned by the strategy; the trainer rejects
-      // --scheduler for concept runs.
-      scheduler: type === "concept" ? null : run.scheduler || null,
-      strategy: type === "concept" && isStrategy(run.strategy) ? run.strategy : null,
       runs: [],
     };
   }
@@ -203,14 +153,8 @@ export function buildTrainRequest({
     ...shared,
     runs: runs.map((run) => ({
       label: run.label.trim() || null,
-      optimizer: run.optimizer || null,
-      // Concept entries: the strategy owns schedule and budget, and the
-      // backend drops these fields for concept runs - never send them
-      // (a silent drop is what made preview and reality diverge).
-      scheduler: type === "concept" ? null : run.scheduler || null,
-      max_steps: type === "concept" ? null : numberOrNull(run.max_steps),
-      learning_rate: type === "concept" ? null : numberOrNull(run.learning_rate),
-      strategy: type === "concept" && isStrategy(run.strategy) ? run.strategy : null,
+      max_steps: numberOrNull(run.max_steps),
+      learning_rate: numberOrNull(run.learning_rate),
     })),
   };
 }

@@ -77,14 +77,14 @@ and the `.validation.json` gate is written — re-run after moving or renaming a
 ```bash
 uv run python scripts/train.py --type character --dataset datasets/<name>/   # -> <Name>-Anima.safetensors
 uv run python scripts/train.py --type style   --dataset datasets/<name>/    # -> <Name>-Style-Anima.safetensors
-uv run python scripts/train.py --type concept --dataset datasets/<name>/    # sweeps 3 strategies -> out/sweep-N/
+uv run python scripts/train.py --type concept --dataset datasets/<name>/    # -> <Name>-Concept.safetensors
 ```
 
 | Type | dim | LR | Steps (bs=4) | Schedule |
 |---|---|---|---|---|
-| `character` | 8 | 0.0002 | 1000 | 750 cosine @ LR + 250 constant @ LR/5 |
-| `style` | 16 | 0.0001 | 1200 | 600 cosine annealed to LR/10 + 600 constant @ LR/10 |
-| `concept` | 16 | 0.0001 | 400 / 600 / 800 per strategy | single-phase; `--strategy constant\|cosine-floor\|cosine-restarts` runs one |
+| `character` | 8 | 0.0002 | 800 | one Automagic3 run |
+| `style` | 16 | 0.0001 | 1400 | one Automagic3 run |
+| `concept` | 4 | 0.0002 | 500 | one Automagic3 run |
 
 Common overrides: `--name`, `--output`, `--lr`, `--bs`, `--max-steps`, `--network-dim`, `--repeats`, `--compile`.
 Full list: `--help`.
@@ -98,5 +98,5 @@ Cancel a running job: `echo > jobs/<Name>.cancel` (e.g. `jobs/Emiru-Anima.cancel
 - `training_config.json` — all effective params + the exact CLI command (reproducibility)
 - `.work/` — 50% / 75% step checkpoints (`<Name>-step00000NNN.safetensors`), TensorBoard logs, dataset config, image backup zip
 
-Re-running a name aborts if the final model already exists (overwrite protection); a concept sweep instead skips strategies whose model is already complete.
-Resume: completed phases are skipped; the in-flight phase restarts from scratch.
+Re-running a name aborts if the final model already exists (overwrite protection). Independent run-plan entries skip outputs that already exist.
+Resume: an incomplete run restarts from scratch.
