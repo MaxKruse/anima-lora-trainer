@@ -167,8 +167,10 @@ function JobDetail({ job }: { job: JobView }) {
     }
   };
 
+  // Cap an expanded job at 80% of the viewport height and scroll inside
+  // it, instead of letting long logs push the whole page down.
   return (
-    <div className="border-t border-border p-3">
+    <div className="max-h-[80vh] overflow-y-auto border-t border-border p-3">
       <div className="flex flex-wrap items-center gap-3">
         {live.runs.map((r) => {
           const p = r.total > 0 ? Math.min(100, (r.step / r.total) * 100) : 0;
@@ -245,7 +247,7 @@ function JobDetail({ job }: { job: JobView }) {
           <div className="label">Log</div>
           <pre
             ref={logRef}
-            className="mt-2 h-48 flex-1 overflow-auto whitespace-pre-wrap bg-bg p-2 font-mono text-[11px] leading-relaxed text-fg"
+            className="mt-2 h-48 min-h-0 flex-1 overflow-auto whitespace-pre-wrap bg-bg p-2 font-mono text-[11px] leading-relaxed text-fg"
           >
             {logs.length ? logs.join("\n") : "(no output yet)"}
           </pre>
