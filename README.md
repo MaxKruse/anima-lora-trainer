@@ -156,6 +156,8 @@ pwsh -File app/desktop/build.ps1 -PreflightOnly
 
 The script builds the frontend, the optional sidecars, and the desktop shell, then bundles `Anima Studio_<version>_x64-setup.exe`. It preflights the required sources first, so a missing source fails with a clear error instead of a broken installer; absent sidecar sources only print a warning and disable that feature in the build.
 
+CI (`.github/workflows/ci.yml`), the tag-triggered release workflow, code signing, the release secrets, and the version bump flow (`scripts/version.py`) are documented in [docs/release.md](docs/release.md).
+
 **Requirement: [uv](https://docs.astral.sh/uv/).** The installer is self-contained - it ships the whole app runtime - and sets up its own Python environment with uv. The first launch downloads the PyTorch/CUDA stack (~3-4 GB, one-time; the app shows live progress). If uv is missing, the app tells you how to install it instead of failing obscurely. Everything the app writes lives under `%LOCALAPPDATA%\Anima Studio` - the same folder as the install: datasets (root configurable in the app's Settings), logs, the Python environment, and the WebView2 cache. On first start a setup checklist walks you through the rest (GPU, disk, environment, base models) - the base models are *not* part of the installer, but the app downloads them for you (resumable, hash-verified); see [Model Setup](#model-setup). Training is gated on this readiness, so it never fails on missing models without the app saying so first.
 
 Running from a repo checkout instead of the installer: the app uses the checkout's own `.venv` (via `uv run`) and finds it through the `ANIMA_ROOT` env var or the current working directory.
