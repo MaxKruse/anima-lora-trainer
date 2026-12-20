@@ -282,6 +282,14 @@ export interface ModelsHubView {
   files: { key: string; label: string; size: number | null; sha256: string | null }[];
 }
 
+export interface AboutLicenses {
+  app: string;
+  engine: string;
+  sidecars: string;
+  dir: string;
+  files: string[];
+}
+
 export interface AboutView {
   app_version: string;
   engine_commit: string | null;
@@ -293,6 +301,7 @@ export interface AboutView {
     device?: string;
   } | null;
   uv_lock: string | null;
+  licenses: AboutLicenses;
 }
 
 // ── Storage, cleanup and dataset lifecycle (0.12) ────────────────────────

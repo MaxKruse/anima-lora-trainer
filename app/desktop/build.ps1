@@ -23,6 +23,9 @@ $requiredSources = @(
     "app\backend\main.py",
     "app\web\package.json",
     "app\web\src",
+    "licenses\ANIMA_STUDIO_LICENSE.txt",
+    "licenses\SD_SCRIPTS_LICENSE.txt",
+    "licenses\SIDECARS_LICENSE.txt",
     "pyproject.toml",
     "uv.lock"
 )
@@ -42,13 +45,6 @@ function Test-BuildPreflight {
             Write-Host "  [MISSING] required: $rel"
             $failures++
         }
-    }
-
-    $licenses = Join-Path $Root "licenses"
-    if (Test-Path $licenses -PathType Container) {
-        Write-Host "  [ok] licenses directory present"
-    } else {
-        Write-Host "  [optional] licenses directory absent (not required yet)"
     }
 
     $presentSidecars = 0
@@ -150,13 +146,17 @@ foreach ($entry in $sidecarTools) {
 Write-Host "== 3/4 bundled runtime sources"
 # tauri.conf.json bundles these as installer resources (the installed app is
 # self-contained: its own code + sidecars + frontend dist + the uv project
-# files). Sidecar binaries are optional; a missing required source ships a
-# broken installer or fails opaquely, so check every required source up front.
+# files). Sidecar binaries are optional; the license texts are required; a
+# missing required source ships a broken installer or fails opaquely, so
+# check every required source up front.
 $resourceSources = @(
     "scripts\train.py",
     "sd-scripts\anima_train_network.py",
     "app\backend\main.py",
     "app\web\dist\index.html",
+    "licenses\ANIMA_STUDIO_LICENSE.txt",
+    "licenses\SD_SCRIPTS_LICENSE.txt",
+    "licenses\SIDECARS_LICENSE.txt",
     "pyproject.toml",
     "uv.lock"
 )

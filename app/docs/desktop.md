@@ -1,5 +1,8 @@
 # Desktop shell (`app/desktop/`)
 
+Anima Studio 1.0 targets Windows 10/11 x64 only (docs/adr/0005); Linux and
+macOS are unsupported for the desktop app.
+
 Tauri v2 shell under `src-tauri/`; the backend supervisor is split into
 `src-tauri/src/main.rs` (app/window/tray setup and close gate), `state.rs`
 (shared statics and `Backend`), `runtime.rs` (root resolution, app paths,
@@ -35,9 +38,11 @@ invariants below when touching them.
 ## Self-contained install
 
 `tauri.conf.json` bundles the runtime as resources (`scripts/`, `sd-scripts/`,
-`app/backend/`, `app/web/dist/`, `app/bin/`, `pyproject.toml`, `uv.lock`,
-placed under the resource dir; resource paths are relative to `src-tauri/`, so
-the repo root is `../../../`). `app/bin/` may be empty in a public build: the
+`app/backend/`, `app/web/dist/`, `app/bin/`, `licenses/`, `pyproject.toml`,
+`uv.lock`, placed under the resource dir; resource paths are relative to
+`src-tauri/`, so the repo root is `../../../`). `licenses/` carries the
+required license texts (app MIT, sd-scripts Apache-2.0, sidecar MIT; see
+`licenses/README.md`). `app/bin/` may be empty in a public build: the
 two Rust sidecars are optional components, and a build without them disables
 dataset download and the enhance prep stage (docs/sidecars.md).
 
@@ -66,22 +71,23 @@ dataset download and the enhance prep stage (docs/sidecars.md).
   - Required runtime sources: `scripts/train.py`,
     `sd-scripts/anima_train_network.py`, `app/backend/main.py`,
     `pyproject.toml`, `uv.lock`; required frontend source:
-    `app/web/package.json` plus `app/web/src`. `licenses/` is checked when
-    present and is optional for now (a later task makes it required).
+    `app/web/package.json` plus `app/web/src`; required license texts:
+    `licenses/ANIMA_STUDIO_LICENSE.txt`, `licenses/SD_SCRIPTS_LICENSE.txt`
+    and `licenses/SIDECARS_LICENSE.txt`.
     `bun` is required; `cargo` is required only when a sidecar source is
     present (`tools/<tool>/Cargo.toml`). Sidecar sources are optional: they
     are reported present/missing and never fail preflight.
   - `pwsh -File app/desktop/build.ps1 -PreflightOnly` runs those checks only,
     builds nothing, works on a clean public clone without `app/web/dist`,
-    `app/bin`, `tools/` or `licenses/`, prints a summary and exits 0/1.
+    `app/bin` or `tools/`, prints a summary and exits 0/1.
   - Full build: frontend (`bun install`, `bun run build`), then each sidecar
     whose source exists (`cargo build --release`, copy the exe; a cargo
     failure or missing exe fails the build). An absent sidecar source prints
     a warning, removes any stale `app/bin/<tool>.exe` so it is not bundled,
     and continues with that feature disabled. `app/bin/` is created even when
-    empty. The resource preflight then requires the runtime sources and
-    `app/web/dist/index.html` but not sidecar exes, followed by `tauri build`;
-    the installer path is printed at the end.
+    empty. The resource preflight then requires the runtime sources, the
+    license texts and `app/web/dist/index.html` but not sidecar exes,
+    followed by `tauri build`; the installer path is printed at the end.
 - The 5.4 GB base models are **not** bundled: `scripts/train.py`
   (`missing_base_models`) fails fast listing the exact absolute paths that are
   missing; the user places them per README Model Setup.

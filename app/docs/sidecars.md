@@ -5,14 +5,18 @@ from the `tools/` submodules: `rust34-downloader.exe` (`download` component)
 and `rust-image-resizer.exe` (`enhance` component). The source repos are
 private GitHub repositories
 (`git@github.com:MaxKruse/rust34-downloader.git`,
-`git@github.com:MaxKruse/rust-image-resizer.git`) and carry no license files,
-so the 1.0 public clone treats both as optional components: a clean public
-clone builds and runs the app without them, with dataset download and the
-enhance prep stage disabled. A release build with the private submodules
-checked out still builds and bundles both. `protocol.file.allow=always` is set
-in the repo's local git config. A dev machine that clones them from local
-paths (e.g. on E:) overrides the URLs locally - that is machine setup, not
-tracked config.
+`git@github.com:MaxKruse/rust-image-resizer.git`). Both are first-party works
+of the project owner (MaxKruse), redistributed under the MIT license when
+bundled in release builds; `licenses/SIDECARS_LICENSE.txt` records that
+confirmation of redistribution rights (docs/adr/0005). The 1.0 public clone
+treats both as optional components: a clean public clone builds and runs the
+app without them, with dataset download and the enhance prep stage disabled.
+A release build with the private submodules checked out still builds and
+bundles both, and the installer bundles `licenses/` (the three license texts
+are required by `build.ps1`). `protocol.file.allow=always` is set in the
+repo's local git config. A dev machine that clones them from local paths
+(e.g. on E:) overrides the URLs locally - that is machine setup, not tracked
+config.
 
 ## Availability
 

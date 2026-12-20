@@ -1,10 +1,10 @@
 """About facts for the Settings page.
 
 App version (the shell injects ANIMA_APP_VERSION), the engine commit
-(sd-scripts revision first), the Python version, torch/CUDA info and
-the uv lock hash. The torch import is the slow part, so the whole
-payload is computed once and cached; the 0.13 diagnostics bundle will
-reuse these probes.
+(sd-scripts revision first), the Python version, torch/CUDA info,
+the uv lock hash and the license facts bundled in licenses/. The torch
+import is the slow part, so the whole payload is computed once and cached;
+the 0.13 diagnostics bundle will reuse these probes.
 """
 
 import hashlib
@@ -62,6 +62,24 @@ def uv_lock_hash() -> str | None:
         return None
 
 
+def _licenses_info() -> dict:
+    """License identifiers plus the files present in the repo's licenses
+    folder. The installer bundles that folder; a dev checkout without it
+    still reports the identifiers and an empty file list."""
+    directory = config.PROJECT_ROOT / "licenses"
+    try:
+        files = sorted(p.name for p in directory.iterdir() if p.is_file())
+    except OSError:
+        files = []
+    return {
+        "app": "MIT",
+        "engine": "Apache-2.0",
+        "sidecars": "MIT",
+        "dir": str(directory),
+        "files": files,
+    }
+
+
 def reset_cache() -> None:
     global _cache
     _cache = None
@@ -77,5 +95,6 @@ def about() -> dict:
             "python": sys.version.split()[0],
             "torch": _torch_info(),
             "uv_lock": uv_lock_hash(),
+            "licenses": _licenses_info(),
         }
     return _cache

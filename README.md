@@ -117,6 +117,8 @@ uv run python scripts/train.py --type style --dataset datasets/blobcg/
 
 A standalone GUI for the full workflow: download datasets from rule34, run the prep pipeline, train LoRAs, and watch every job live (logs, step/loss progress, cancel). The UI is a React app served by a small Python backend; it can also be wrapped in a desktop window with a tray icon.
 
+**Platform:** the Anima Studio 1.0 desktop app supports Windows 10/11 x64 only. Linux and macOS are not supported for the app in 1.0; the CLI scripts may run on other platforms, but the app is unsupported there.
+
 ### Run in the browser
 
 ```bash
@@ -508,3 +510,5 @@ tests/                      ← test suite
 This project is licensed under the [MIT License](LICENSE).
 
 The `sd-scripts/` submodule (kohya-ss/sd-scripts) is licensed under the [Apache License 2.0](sd-scripts/LICENSE.md). It is included as a git submodule and must be initialized with `git submodule update --init --recursive`.
+
+The Anima Studio desktop app bundles these license texts in the installer and shows them in the Settings > About panel: the app and scripts under MIT, `sd-scripts` under Apache 2.0, and the optional sidecar binaries (`rust34-downloader`, `rust-image-resizer`) under MIT - see [licenses/](licenses/README.md). The sidecars are first-party works of the project owner and are only included in builds that have their private `tools/` sources.
