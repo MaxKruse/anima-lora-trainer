@@ -6,6 +6,76 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-20
+
+Hardening, quality and UX pass: known failure modes fail cleanly, the test
+story covers the real user paths, and the rough edges are gone.
+
+### Added
+
+- **OOM retry at a lower batch size**: every training job stores its
+  request, and `POST /api/jobs/<id>/retry-lower` reuses the normal gates
+  with half the effective batch size without re-validating the dataset.
+  The Jobs error panel offers the retry. Spawn failures and unexpected
+  watcher errors now finalize jobs as failed instead of leaving them
+  starting or running.
+- **Disk-full safety**: ENOSPC, Windows error 112 and message shapes are
+  classified everywhere; the model downloader keeps the partial and the
+  previous verified target; validation, crop sweep, unique frames, trash
+  manifests and JSON writes use temp + replace with cleanup; prep CLIs
+  print a disk-full hint.
+- **Moved-dataset validation state**: a single `validation_marker.py`
+  reports valid/missing/moved/changed/invalid/unreadable reasons for
+  both the dataset scanner and the training gate; the UI explains a
+  moved folder and offers re-validate, and an open dataset that disappears
+  shows a notice with Back to datasets.
+- **Cancellation**: sidecar jobs write job-id cancel files, cooperative
+  Python children get the full grace window while non-cooperative
+  sidecars are killed sooner, and each prep stage cleans up on cancel
+  (unique frames removes partial outputs, crop sweep rolls back, dedupe
+  finishes its trash manifest). Explicit model-download cancel removes
+  the current `.part` while errors keep it for resume. The Jobs page
+  confirms cancel through ConfirmDialog.
+- **Backend identity and port conflict handling**: `GET /api/health`
+  reports service/version/pid/project_root/data_dir; the desktop shell
+  adopts an existing backend only when both folders match, shows the
+  identity of another Anima backend instead of adopting it silently,
+  and shows a port-conflict page for any foreign listener. The close
+  gate ignores foreign listeners.
+- **Job progress and dataset activity**: base-model download progress is
+  parsed into `Job.progress`; job rows show stage, elapsed and failure
+  reason without expanding plus progress bars (indeterminate for prep);
+  dataset cards show image counts, validation state and last activity.
+- **Performance**: single-walk dataset scans with precomputed
+  fingerprints, reusable tag coverage, a faster coverage model (with a
+  large-repeat fallback fixing an overflow at 1,000 images, batch size
+  2), `GET /api/jobs?include_curves=false` for list polling, 120-tile
+  dataset grid pages and 50-row Jobs pages.
+- **SSE and restart coverage**: reconnect/backoff with cursor replay,
+  50 ms log batching with a 2,000-line cap, a real-process restart test
+  that kills the backend mid-training and verifies history, logs,
+  presets, settings and a new job, and SSE tests for Last-Event-ID,
+  `?after=`, dropped streams, 2,000-line volume and ring caps.
+- **Release verification**: `docs/release-checklist.md` clean-VM and
+  upgrade checklist, a non-GPU clean-install workflow test, a 0.10.0
+  data-root upgrade compatibility test, and a route inventory mapping
+  every `/api` route to covering tests.
+- **Accessibility and UX**: a happy-dom + Testing Library harness with
+  dialog, lightbox, Settings, Train, Download and PrepPanel keyboard/focus
+  tests; labeled form controls; Cancel-focused dialogs with focus
+  restore; a token contrast test (all text tokens >= 4.5:1); global
+  reduced-motion CSS; shared `LoadingState`, warning notices and
+  ConfirmDialog everywhere (no native confirm prompts remain).
+
+### Fixed
+
+- `scripts/coverage_model.py` no longer raises `OverflowError` for large
+  datasets at small batch sizes (for example 1,000 images, batch size 2).
+- Job records left non-terminal by a killed backend are rewritten as
+  terminal failed on the next startup, so history stays stable.
+- Jobs dropped their stream on the first error; they now reconnect with
+  the last event cursor and bounded backoff.
+
 ## [0.14.0] - 2026-12-20
 
 Release engineering and distribution: the app builds from a clean public
@@ -184,7 +254,8 @@ ready" entirely in the app. Decisions recorded as ADRs under `docs/adr/`.
   install, self-contained runtime resources, uv-managed venv, tray, close
   gate while a job runs, backend crash respawn.
 
-[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.11.0...v0.12.0

@@ -329,6 +329,10 @@ distributable.
 
 ### 0.15 - Hardening, quality and UX pass (M)
 
+> **DONE** - shipped as 0.15.0 (2026-12-20). The README user-facing pass is
+> part of the 1.0 documentation cut; manual clean-VM and upgrade checks live
+> in `docs/release-checklist.md`.
+
 Goal: known failure modes are handled, the test story covers the real user
 paths, and rough edges are gone.
 
