@@ -43,7 +43,7 @@ dependencies = [
 
 [[package]]
 name = "anima-studio"
-version = "0.10.0"
+version = "0.11.0"
 dependencies = [
  "hex",
  "reqwest 0.12.28",
