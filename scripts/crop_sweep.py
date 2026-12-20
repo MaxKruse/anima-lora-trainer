@@ -10,6 +10,10 @@ assigned cell falls back to the largest-area cell that fits, or (last
 resort) the smallest cell with a mild upscale (reported). Originals are
 moved to ``<dataset>/.scratch/fullres/``.
 
+``restore_originals(img)`` reverses a sweep: the originals go back into
+``img/`` and the crops they replace are parked in ``<dataset>/.trash/``
+instead of being overwritten.
+
 Usage:
   uv run python scripts/crop_sweep.py datasets/<name>/img [--seed 42] [--dims 768,1024,1280]
 """
@@ -20,13 +24,19 @@ import argparse
 import csv
 import os
 import random
+import shutil
 import sys
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
+_project_root = Path(__file__).resolve().parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
+
 sys.path.insert(0, str(Path(__file__).parent))
 from unique_frames import _contact_sheet  # noqa: E402
+from scripts.trash import TRASH_DIRNAME, TrashBatch  # noqa: E402
 
 JPEG_QUALITY = 90
 UPSAMPLE_TOL = 1.10  # allow up to 10% per-axis upscale when a cell "fits"
@@ -147,6 +157,39 @@ def sweep(img: Path, seed: int, dims: list[int]) -> None:
           + (f" - {', '.join(upscaled[:10])}" if upscaled else ""))
     print(f" Sheet: {scratch / 'contact_sheet.png'}")
     print(f" Final img/ size: {sum(p.stat().st_size for p in img.glob('*.jpg')) / 1e6:.0f} MB")
+
+
+def restore_originals(img: Path) -> dict:
+    """Move the crop-sweep originals from .scratch/fullres/ back into img/.
+
+    Crops that would be replaced are moved to the dataset's .trash batch
+    (restorable, docs/adr/0004) instead of being overwritten. Files in
+    fullres/ without a counterpart in img/ are simply moved back; the
+    emptied fullres dir is removed. Raises ValueError when there is
+    nothing to restore.
+    """
+    img = Path(img)
+    fullres = img.parent / ".scratch" / "fullres"
+    files = (
+        sorted(p for p in fullres.iterdir() if p.is_file())
+        if fullres.is_dir()
+        else []
+    )
+    if not files:
+        raise ValueError(f"no originals to restore ({fullres} is empty or missing)")
+    batch = TrashBatch(img.parent / TRASH_DIRNAME)
+    trashed = 0
+    for src in files:
+        dst = img / src.name
+        if dst.exists():
+            batch.add(dst, img.parent)
+            trashed += 1
+        shutil.move(str(src), str(dst))
+    if trashed:
+        batch.finish()
+    if not any(fullres.iterdir()):
+        fullres.rmdir()
+    return {"restored": len(files), "trashed": trashed}
 
 
 def main(argv: list[str] | None = None) -> int:
