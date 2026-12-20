@@ -15,7 +15,9 @@ from app.backend.config import DATASETS_DIR
 from scripts.dataset_fingerprint import dataset_fingerprint
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".gif", ".jfif", ".tiff"}
-_CHECKPOINT_SUFFIX = re.compile(r"-step\d+$")
+# Kept training checkpoints carry a -step<N> suffix; the final model and
+# every cleanup rule key on this pattern (storage.py reuses it).
+CHECKPOINT_SUFFIX = re.compile(r"-step\d+$")
 # path -> (mtime_ns, size, width, height); the grid polls every 3s and
 # unchanged images must not be re-opened just to read their dimensions.
 _IMAGE_DIM_CACHE: dict[str, tuple[int, int, int | None, int | None]] = {}
@@ -55,7 +57,7 @@ def _scan_loras(out: Path, dataset: Path) -> list[dict]:
     loras = []
     legacy_config = out / "training_config.json"
     for model in sorted(out.rglob("*.safetensors")):
-        is_checkpoint = _CHECKPOINT_SUFFIX.search(model.stem) is not None
+        is_checkpoint = CHECKPOINT_SUFFIX.search(model.stem) is not None
         # Kept checkpoints live under .work; the final model is copied out,
         # so a final-shaped file there is only an intermediate.
         if ".work" in model.relative_to(out).parts and not is_checkpoint:

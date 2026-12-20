@@ -105,3 +105,9 @@ class PrepRequest(BaseModel):
     dedupe_apply: bool = True
     cluster_target: int = 500
     seed: int = 42
+
+
+class CleanupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    target: Literal["downloads", "scratch", "checkpoints", "work", "all-work"]

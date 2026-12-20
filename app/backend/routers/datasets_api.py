@@ -5,9 +5,10 @@ from fastapi.responses import FileResponse
 
 from app.backend import config
 from app.backend import datasets as ds
+from app.backend import storage
 from app.backend.paths import check_dataset_name, dataset_dir
 from app.backend.platform_open import open_path
-from app.backend.schemas import CaptionRequest, ValidateRequest
+from app.backend.schemas import CaptionRequest, CleanupRequest, ValidateRequest
 
 router = APIRouter()
 
@@ -70,6 +71,27 @@ def dataset_validate(name: str, req: ValidateRequest) -> dict:
         "warnings": warnings,
         "validation": ds.scan_dataset(name)["validation"],
     }
+
+
+@router.get("/datasets/{name}/storage")
+def dataset_storage(name: str) -> dict:
+    """Per-area disk usage + drive free space (the cleanup confirmations
+    and the storage panel read their counts/bytes from here)."""
+    dataset_dir(name)  # 404 guard
+    return storage.dataset_storage(name)
+
+
+@router.get("/datasets/{name}/cleanup-plan")
+def dataset_cleanup_plan(name: str, target: str) -> dict:
+    """What a cleanup target would remove: counts, bytes, warnings."""
+    return storage.cleanup_plan(name, target)
+
+
+@router.post("/datasets/{name}/cleanup")
+def dataset_cleanup(name: str, req: CleanupRequest) -> dict:
+    """Run a cleanup action; 409 while a job references the dataset or a
+    run is unfinished, 404 when there is nothing to clean."""
+    return storage.run_cleanup(name, req.target)
 
 
 @router.post("/datasets/{name}/open")
