@@ -339,9 +339,14 @@ paths, and rough edges are gone.
       everywhere; downloader keeps `.part` and the previous verified target;
       validation, crop sweep, unique frames, trash manifests and `write_json`
       write via temp + replace with cleanup; prep CLIs print a disk-full hint.)
-- [ ] Paths with spaces, non-ASCII characters, and long paths on Windows;
+- [x] Paths with spaces, non-ASCII characters, and long paths on Windows;
       dataset folder moved externally while the app runs (marker becomes
-      stale, UI explains and offers re-validate).
+      stale, UI explains and offers re-validate). (0.15:
+      `scripts/validation_marker.py` is the single staleness source shared
+      by the scanner and training gate, with moved/changed/invalid/unreadable
+      reasons; moved-folder UI notice + Back to datasets; re-validate
+      rewrites the marker path; `tests/test_paths.py` covers spaces,
+      non-ASCII and >260-char Windows paths with `LongPathsEnabled`.)
 - [x] Port `10200` in use: adopted backend vs. foreign listener; never
       silently talk to an unrelated process (show which root it belongs to).
       (0.15: `/api/health` identity payload; shell adopts only matching

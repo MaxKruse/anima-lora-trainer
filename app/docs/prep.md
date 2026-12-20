@@ -84,3 +84,14 @@ commands are built in `app/backend/routers/prep.py`:
   OSErrors still propagate. The dataset page cleanup actions (downloads,
   .scratch, checkpoints, finished work dirs) can free space, and originals
   moved by the crop sweep stay restorable.
+
+## Validation marker staleness (0.15)
+
+The marker at `out/.validation.json` stores the resolved `img` path and the
+dataset fingerprint. `scripts/validation_marker.py` is the single state check
+shared by validation, the backend scanner and the training gate: a moved
+dataset folder (`moved`), edited images or captions (`changed`), or
+unusable/legacy markers (`invalid`/`unreadable`) are stale and training is
+blocked until the dataset is validated again, which rewrites the stored path
+and clears the stale state. Validation itself (JPG conversion, folder and
+caption checks, marker format) is unchanged.

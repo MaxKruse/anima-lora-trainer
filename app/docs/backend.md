@@ -35,7 +35,22 @@ Run from the repo root:
   `/models/download` job start with the disk preflight.
 - `datasets.py` - dataset scan, image listing, caption read/write, safe
   dataset-relative path resolution. It caches image dimensions keyed by
-  `(path, mtime_ns, size)` because the grid polls every 3s.
+  `(path, mtime_ns, size)` because the grid polls every 3s. `scan_dataset`
+  reports `validated`, `validation_stale` and `validation_stale_reason`
+  (`moved` / `changed` / `invalid` / `unreadable`; `null` when valid or
+  never validated) from `scripts/validation_marker.py`, with `validation`
+  carrying the raw marker dict (0.15).
+- `scripts/validation_marker.py` (stdlib only, shared by the scanner and
+  `scripts/validation.check_validation`) - reads
+  `<dataset>/out/.validation.json` and returns
+  `ValidationState(valid, stale, reason, marker)`: no marker is
+  `missing` (not validated, not stale); unreadable JSON is `unreadable`;
+  non-object JSON or a marker without the dataset path or fingerprint
+  (including legacy markers) is `invalid`; a resolved `img` path that
+  differs from the stored one after POSIX + case-insensitive Windows
+  normalization is `moved`; a different fingerprint is `changed`. The
+  marker format written by `write_validation_marker` is unchanged, so
+  re-validating after a move rewrites the path and clears staleness.
 - `storage.py` - per-area disk usage (`dataset_storage`) and the cleanup
   actions with their confirmation data (`cleanup_plan`/`run_cleanup`):
   downloads, .scratch, checkpoints, finished work dirs. Protected result
@@ -191,7 +206,8 @@ Run from the repo root:
   sources are available. No job is spawned on a 503.
 - `GET /api/datasets`, `GET /api/datasets/<name>` (+ `/images`, `/file?p=`),
   `GET|POST /api/datasets/<name>/caption?p=`, `POST /api/datasets/<name>/validate`
-  (accepts `training_type` and optional `batch_size`; stores both in the marker),
+  (accepts `training_type` and optional `batch_size`; stores both in the marker;
+  re-validating a moved folder rewrites the stored path and clears staleness),
   `POST /api/datasets/<name>/open[?p=]`
 - Data safety (0.12): `GET /api/datasets/<name>/storage` (per-area usage +
   drive free space), `GET .../cleanup-plan?target=` + `POST .../cleanup`
@@ -291,3 +307,14 @@ Run from the repo root:
 `app/web/src/lib/naming.ts`; `tests/test_naming_parity.py` fails if they drift.
 Existing dataset folders are accepted as-is by the traversal guard; only the
 download flow restricts new folder names.
+
+## Paths
+
+Spaces and non-ASCII characters are supported in the datasets root, model and
+settings paths, existing dataset folder names, and image/caption paths. Route
+parameters are percent-encoded by the frontend, and commands pass paths as
+single argv entries (no shell). Long paths on Windows (over 260 characters,
+including trash moves that lengthen a path) depend on the OS:
+`LongPathsEnabled` must be set where Python/OS need it. `tests/test_paths.py`
+covers these paths end to end and skips the long-path case when the
+filesystem cannot create such paths.

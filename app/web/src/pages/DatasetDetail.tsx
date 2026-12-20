@@ -10,6 +10,7 @@ import ValidationChip from "../components/ValidationChip";
 import ValidationReport from "../components/ValidationReport";
 import { readableError } from "../lib/errors";
 import { usePolling } from "../lib/usePolling";
+import { isDatasetMissingError } from "../lib/validation";
 
 export default function DatasetDetail({
   name,
@@ -31,14 +32,21 @@ export default function DatasetDetail({
   } | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [missing, setMissing] = useState(false);
   const [captionFilter, setCaptionFilter] = useState<"all" | "missing" | "captioned">("all");
   const [folderFilter, setFolderFilter] = useState("");
 
   const refresh = useCallback(() => {
     api
       .dataset(name)
-      .then(setDs)
-      .catch((e) => setError(readableError(e)));
+      .then((d) => {
+        setDs(d);
+        setMissing(false);
+      })
+      .catch((e) => {
+        if (isDatasetMissingError(e)) setMissing(true);
+        else setError(readableError(e));
+      });
   }, [name]);
 
   // Poll status + image list: the grid must track prep stages landing and
@@ -49,13 +57,21 @@ export default function DatasetDetail({
         setDs(d);
         setImages(r.images);
         setError(null);
+        setMissing(false);
         // Keep the lightbox's entry fresh, and drop it if its image was
         // deleted outside the app (paths are unique; names can repeat).
         setSelected((sel) =>
           sel ? (r.images.find((i) => i.path === sel.path) ?? null) : sel,
         );
       })
-      .catch((e) => setError(readableError(e)));
+      .catch((e) => {
+        if (isDatasetMissingError(e)) {
+          setMissing(true);
+          setError(null);
+        } else {
+          setError(readableError(e));
+        }
+      });
   }, [name]);
   usePolling(load, 3000);
 
@@ -85,6 +101,15 @@ export default function DatasetDetail({
     }
   };
 
+  if (missing) {
+    return (
+      <ErrorBox
+        tone="warn"
+        message={`This dataset folder is no longer at datasets/${name} - it may have been moved or deleted outside the app. Return to Datasets to find it.`}
+        action={{ label: "Back to datasets", onClick: onBack }}
+      />
+    );
+  }
   if (error && !ds && !images) {
     return <ErrorBox message={error} onRetry={load} />;
   }
@@ -195,7 +220,11 @@ export default function DatasetDetail({
       {error && (ds || images) && <ErrorBanner message={error} />}
 
       {validation && (
-        <ValidationReport marker={validation} stale={ds?.validation_stale ?? false} />
+        <ValidationReport
+          marker={validation}
+          stale={ds?.validation_stale ?? false}
+          reason={ds?.validation_stale_reason ?? null}
+        />
       )}
       {ds && <LorasSection ds={ds} />}
       {ds && <PrepPanel ds={ds} onStarted={onStarted} />}

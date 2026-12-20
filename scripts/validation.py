@@ -4,7 +4,6 @@ Checks folder structure, image counts, caption coverage, and writes validation m
 Converts non-JPG images to JPG during validation.
 """
 
-import json
 import math
 import os
 import sys
@@ -29,6 +28,7 @@ from scripts.dataset_fingerprint import dataset_fingerprint
 from scripts.dataset_toml import discover_subsets
 from scripts.swap_metadata import check_tags_coverage
 from scripts.util import atomic_temp, write_json
+from scripts.validation_marker import validation_state
 
 # Extensions that should be converted to .jpg during validation
 _CONVERTIBLE_EXTENSIONS = {".png", ".webp", ".bmp", ".tiff", ".tif", ".jfif", ".jif"}
@@ -124,23 +124,7 @@ def get_validation_marker_path(dataset_dir: str) -> Path:
 
 def check_validation(dataset_dir: str) -> bool:
     """Check if the dataset has been validated. Returns True if valid."""
-    marker = get_validation_marker_path(dataset_dir)
-    if not marker.exists():
-        return False
-    try:
-        data = json.loads(marker.read_text())
-        # Use POSIX paths for OS-agnostic comparison
-        expected_img = get_dataset_img_dir(dataset_dir).resolve().as_posix()
-        stored = Path(data.get("dataset", "")).resolve().as_posix()
-        # Compare case-insensitively (Windows) and normalize separators
-        if stored.lower() != expected_img.lower():
-            return False
-        current = dataset_fingerprint(get_dataset_img_dir(dataset_dir))
-        if data.get("fingerprint") != current:
-            return False
-        return True
-    except (json.JSONDecodeError, KeyError, OSError):
-        return False
+    return validation_state(dataset_dir).valid
 
 
 def _subset_folder(dataset_dir: str, image_dir: str) -> str:
