@@ -1,5 +1,7 @@
 import { ApiError } from "./lib/errors";
 import type { TrainPreset } from "./lib/train";
+import type { UpdateCheckView } from "./lib/update";
+export type { UpdateCheckView };
 
 export interface Lora {
   name: string;
@@ -482,6 +484,8 @@ export const api = {
   startModelDownload: (keys: string[] | null) =>
     post<{ job_id: string }>("/models/download", { keys }),
   about: () => get<AboutView>("/about"),
+  updateCheck: () => get<UpdateCheckView>("/update-check"),
+  openUrl: (url: string) => post<{ opened: string }>("/open-url", { url }),
   jobStreamUrl: (id: string, after?: number) =>
     after !== undefined
       ? `/api/jobs/${encodeURIComponent(id)}/stream?after=${after}`

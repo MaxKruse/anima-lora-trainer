@@ -60,8 +60,14 @@ proxies `/api` to `127.0.0.1:10200`.
   state + expected sizes, download-missing, re-check), download and
   training defaults, and the About panel with the diagnostics export
   button (0.13: `POST /api/diagnostics/export`, the bundle path shown as
-  selectable text). Saving PUTs only the changed
-  top-level keys and surfaces `restart_required`.
+  selectable text) and the manual update notice (0.14, docs/adr/0005): one
+  auto-check when the About section loads plus a Check for updates / Check
+  again button, current and latest versions, a muted error/dev-build line,
+  and, when an update is available, an Open release page button
+  (`POST /api/open-url`) with the release URL as selectable text (the
+  webview has no external-link permission). No auto-updater. The notice
+  lives in `components/UpdateNotice.tsx` and `lib/update.ts`. Saving PUTs
+  only the changed top-level keys and surfaces `restart_required`.
 
 ## Shared behavior
 
@@ -96,6 +102,9 @@ proxies `/api` to `127.0.0.1:10200`.
   `enhanceUnavailableNotice`): only an explicit `false` from
   `GET /api/capabilities` disables a feature; null (loading or failed request)
   leaves it enabled so the backend's 503 copy is the fallback.
+- `lib/update.ts` holds the 0.14 update helpers (`updateSummary`,
+  `isDevBuild`): update-available, up-to-date, dev-build and error text for
+  the About panel, without em/en dashes.
 - First run: while the backend owns no config file and the models are
   missing, the Datasets page shows the setup checklist above the grid -
   dismissible (sticky `anima-studio:setup-dismissed`), resumable (state
@@ -122,7 +131,7 @@ proxies `/api` to `127.0.0.1:10200`.
 - `bunx tsc --noEmit`
 - `bun run build`
 - `bun test ./src` - pure helper tests in `lib/*.test.ts` (including
-  `lib/capabilities.test.ts`) and `api.test.ts`
+  `lib/capabilities.test.ts` and `lib/update.test.ts`) and `api.test.ts`
 
 `tests/test_naming_parity.py` couples the frontend naming module to the Python
 source of truth, so change both together.

@@ -168,15 +168,21 @@ foreach ($rel in $resourceSources) {
 
 Write-Host "== 4/4 Tauri shell + NSIS installer"
 Push-Location (Join-Path $root "app\desktop\src-tauri")
-# Prefer a globally-installed `tauri` (bun install -g @tauri-apps/cli).
-# `bunx @tauri-apps/cli` re-resolves with --no-cache --force and re-downloads
-# the CLI every run; that fetch can hang indefinitely on a slow registry.
-if (Get-Command tauri -ErrorAction SilentlyContinue) {
-    tauri build
-} else {
-    bunx @tauri-apps/cli build
+try {
+    # Prefer a globally-installed `tauri` (bun install -g @tauri-apps/cli).
+    # `bunx @tauri-apps/cli` re-resolves with --no-cache --force and re-downloads
+    # the CLI every run; that fetch can hang indefinitely on a slow registry.
+    if (Get-Command tauri -ErrorAction SilentlyContinue) {
+        tauri build
+    } else {
+        bunx @tauri-apps/cli build
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw "tauri build failed (exit code $LASTEXITCODE)"
+    }
+} finally {
+    Pop-Location
 }
-Pop-Location
 
 $installer = Get-ChildItem (Join-Path $root "app\desktop\src-tauri\target\release\bundle\nsis\*.exe") |
     Where-Object { $_.Name -like "*setup*.exe" } | Sort-Object LastWriteTime -Descending | Select-Object -First 1

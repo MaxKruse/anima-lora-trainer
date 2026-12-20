@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { api, type Capabilities } from "./api";
+import { api, type Capabilities, type UpdateCheckView } from "./api";
 
 test("saveCaption posts the encoded image path and empty deletion value", async () => {
   const originalFetch = globalThis.fetch;
@@ -62,6 +62,70 @@ test("openFolder encodes the optional subfolder", async () => {
   try {
     await api.openFolder("my data", "img/sub");
     expect(requested).toBe("/api/datasets/my%20data/open?p=img%2Fsub");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("updateCheck fetches the latest release comparison", async () => {
+  const originalFetch = globalThis.fetch;
+  let requested = "";
+  let method = "";
+  const payload: UpdateCheckView = {
+    current_version: "1.0.0",
+    latest_version: "1.1.0",
+    update_available: true,
+    url: "https://github.com/MaxKruse/anima-lora-trainer/releases/tag/v1.1.0",
+    published_at: "2026-12-19T10:00:00Z",
+    notes: "notes",
+    checked_at: 1700000000,
+    error: null,
+  };
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    requested = String(input);
+    method = init?.method ?? "GET";
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const view = await api.updateCheck();
+    expect(requested).toBe("/api/update-check");
+    expect(method).toBe("GET");
+    expect(view).toEqual(payload);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("openUrl posts the release URL", async () => {
+  const originalFetch = globalThis.fetch;
+  let requested = "";
+  let method = "";
+  let body = "";
+  const url = "https://github.com/MaxKruse/anima-lora-trainer/releases/tag/v1.1.0";
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    requested = String(input);
+    method = init?.method ?? "GET";
+    body = String(init?.body ?? "");
+    return new Response(JSON.stringify({ opened: url }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const result = await api.openUrl(url);
+    expect(requested).toBe("/api/open-url");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body)).toEqual({ url });
+    expect(result.opened).toBe(url);
   } finally {
     globalThis.fetch = originalFetch;
   }

@@ -5,6 +5,9 @@ trusts it in CurrentUser\\Root for the duration of the test, signs a copy
 of a small Windows executable, and verifies the signature. Every
 certificate and temp file is removed in finally blocks, also on failure.
 Skipped when the tools or the trust operation are unavailable.
+Opt-in only (set ANIMA_RUN_SIGN_TEST=1): trusting the throwaway certificate
+temporarily raises a Windows certificate-install confirmation popup, so this
+integration test runs at release/RC time, not in the default suite or CI.
 
 The signed copy is the running interpreter's launcher, not a system file:
 system binaries are also covered by a Windows catalog signature, which
@@ -166,6 +169,10 @@ def _remove_cert(pwsh: str, thumbprint: str) -> bool:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="sign.ps1 targets Windows")
+@pytest.mark.skipif(
+    os.environ.get("ANIMA_RUN_SIGN_TEST") != "1",
+    reason="opt-in signing integration test (set ANIMA_RUN_SIGN_TEST=1 at release time)",
+)
 def test_sign_ps1_with_self_signed_certificate():
     pwsh = shutil.which("pwsh")
     if pwsh is None:

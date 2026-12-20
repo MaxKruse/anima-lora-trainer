@@ -288,13 +288,21 @@ distributable.
       requirements for contributors. (0.14: optional components -
       `GET /api/capabilities`, 503s with actionable copy, build script
       skips absent private sources.)
-- [ ] Remove the `C:\Dev\anima-lora-trainer` last-resort runtime root from
+- [x] Remove the `C:\Dev\anima-lora-trainer` last-resort runtime root from
       release builds (compile-time gate in `runtime.rs`); installed builds
       must resolve bundled resources or fail with the existing error page.
-- [ ] Update check: at minimum check the latest GitHub release version from
+      (0.14: `runtime.rs` resolves `ANIMA_ROOT` -> CWD unless it is a
+      bundled candidate -> bundled resources -> debug-only default; release
+      builds compile no default and fail to the error page; tests cover
+      install/dev styles; `build.ps1` fails on non-zero tauri exit.)
+- [x] Update check: at minimum check the latest GitHub release version from
       the About page and show a link. Auto-update via the Tauri updater plugin
       only if the update signing key and release cadence are committed to;
-      otherwise document manual updates through the installer.
+      otherwise document manual updates through the installer. (0.14:
+      `update_check.py` + `GET /api/update-check`, cached 10 min,
+      failure-tolerant; Settings -> About check, current/latest, release
+      page link via allowlisted `POST /api/open-url`; manual only, no
+      auto-updater - ADR 0005; `tests/test_backend_update_check.py`.)
 - [x] Changelog (`CHANGELOG.md`, Keep a Changelog style) generated from or
       maintained alongside conventional commits; version bump script or test
       that keeps `Cargo.toml`, `Cargo.lock` and `tauri.conf.json` in sync.

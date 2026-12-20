@@ -122,6 +122,14 @@ class DeleteDatasetRequest(BaseModel):
     confirm_name: str
 
 
+class OpenUrlRequest(BaseModel):
+    """A release page URL to open; the backend allowlist decides acceptance."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str = Field(min_length=1, max_length=2048)
+
+
 class PresetSpec(BaseModel):
     """One saved training preset. Draft-shaped (the client owns the
     semantics of advanced/runs); the top level is strict so a drifted
