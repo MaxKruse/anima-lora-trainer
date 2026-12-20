@@ -26,11 +26,15 @@ def scan_disk_jobs(
     datasets_dir: Path,
     registry: dict[str, Job],
     lock,
+    coverage=None,
 ) -> None:
     """Register read-only jobs for incomplete/recent manifests.
 
     Called once at backend startup so the Jobs page shows runs that were
-    interrupted by a restart (and their resume point).
+    interrupted by a restart (and their resume point). `coverage` (a
+    job_records.Coverage) suppresses manifests a persisted job record
+    already describes - the records are the primary history since 0.13;
+    this scan keeps covering CLI runs and legacy installs.
     """
     if not datasets_dir.is_dir():
         return
@@ -41,6 +45,8 @@ def scan_disk_jobs(
         if data is None or data.get("status") != "running":
             continue
         dataset = manifest.relative_to(datasets_dir).parts[0]
+        if coverage is not None and dataset in coverage.downloads:
+            continue  # a persisted record already describes this download
         job = Job(
             id=f"disk-download-{dataset}-{manifest.stat().st_mtime:.0f}",
             kind="download",
@@ -67,6 +73,11 @@ def scan_disk_jobs(
             continue
         dataset = manifest.relative_to(datasets_dir).parts[0]
         name = data.get("jobId", "?")
+        if coverage is not None and (
+            data.get("studio_job_id") in coverage.ids
+            or (dataset, name) in coverage.pairs
+        ):
+            continue  # a persisted record already describes this run
         # A manifest left at "running" means the process that wrote it died
         # (app/backend killed mid-run, machine reboot) - nothing is running
         # any more. Surface it as interrupted/failed, like the download scan

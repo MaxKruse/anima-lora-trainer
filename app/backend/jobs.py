@@ -20,6 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
+from app.backend import job_records
 from app.backend import job_scan
 from app.backend.config import DATASETS_DIR, JOBS_DIR, PROJECT_ROOT
 from app.backend.job_runtime import (
@@ -266,6 +267,7 @@ def _finalize(job: Job, cancelled: bool) -> None:
     with job._cond:
         job.status = status
         job.error = error
+        job.note_transition(status)
         terminal_view = job.view(include_loss=True)
     job.emit("status", view=terminal_view)
     with job._cond:
@@ -283,6 +285,14 @@ def _finalize(job: Job, cancelled: bool) -> None:
             on_finish(job)
         except Exception as e:
             print(f"[studio] on_finish for job {job.id} failed: {e}", file=sys.stderr)
+    # Persist the terminal record (the history survives restarts) and keep
+    # the jobs dir within its caps; live jobs keep their records.
+    job_records.write_record(job, JOBS_DIR)
+    with _JOBS_LOCK:
+        live = frozenset(
+            j.id for j in _JOBS.values() if j.status in ("starting", "running")
+        )
+    job_records.enforce_retention(JOBS_DIR, keep_ids=live)
 
 
 def _watch_process(job: Job, stop: threading.Event, cancelled: threading.Event) -> None:
@@ -298,6 +308,7 @@ def _watch_process(job: Job, stop: threading.Event, cancelled: threading.Event) 
             # start_sidecar never spawns.
             with job._cond:
                 job.status = "running"
+                job.note_transition("running")
                 running_view = job.view(include_loss=True)
             job.emit("status", view=running_view)
         if cancelled.is_set():
@@ -374,6 +385,8 @@ def start_sidecar(
     )
     with _JOBS_LOCK:
         _JOBS[job.id] = job
+    job.note_transition(job.status)
+    job_records.write_record(job, JOBS_DIR)
     _spawn(job, cmd, PROJECT_ROOT)
     return job
 
@@ -406,6 +419,8 @@ def start_failed_sidecar(
     )
     with _JOBS_LOCK:
         _JOBS[job.id] = job
+    job.note_transition("failed")
+    job_records.write_record(job, JOBS_DIR)
     job.emit("status", view=job.view())
     return job
 
@@ -479,6 +494,8 @@ def start_training(dataset: str, training_type: str, name: str, args: list[str])
     )
     with _JOBS_LOCK:
         _JOBS[job.id] = job
+    job.note_transition(job.status)
+    job_records.write_record(job, JOBS_DIR)
     _spawn(job, cmd, PROJECT_ROOT)
     threading.Thread(
         target=_poll_manifests,
@@ -530,3 +547,16 @@ def sweep_stale_artifacts() -> None:
 def scan_disk_jobs() -> None:
     """Register read-only jobs for incomplete/recent manifests (see job_scan)."""
     job_scan.scan_disk_jobs(DATASETS_DIR, _JOBS, _JOBS_LOCK)
+
+
+def load_persisted_jobs() -> None:
+    """Startup reconciliation (0.13): persisted records seed the Jobs
+    list (terminal history plus interrupted entries for records left
+    non-terminal), then the manifest scan fills the gaps the records do
+    not cover - runs started outside the backend (CLI) and legacy
+    installs without records."""
+    jobs, coverage = job_records.load_records(JOBS_DIR)
+    with _JOBS_LOCK:
+        for job in jobs:
+            _JOBS.setdefault(job.id, job)
+    job_scan.scan_disk_jobs(DATASETS_DIR, _JOBS, _JOBS_LOCK, coverage)

@@ -42,6 +42,9 @@ class Job:
     _lines: deque = field(default_factory=lambda: deque(maxlen=_LOG_CAP))
     _events: deque = field(default_factory=lambda: deque(maxlen=_EVENT_CAP))
     _event_seq: int = 0
+    # Status changes for the persisted record (0.13 history); the initial
+    # "starting" is implicit when nothing was noted.
+    _transitions: list = field(default_factory=list)
     # RLock: view() snapshots under this lock and emit() re-enters it.
     _cond: "threading.Condition" = field(
         default_factory=lambda: threading.Condition(threading.RLock())
@@ -69,6 +72,10 @@ class Job:
             return
         self._lines.append(line)
         self.emit("log", line=line)
+
+    def note_transition(self, status: str) -> None:
+        """Record a status change for the persisted record (0.13)."""
+        self._transitions.append([status, time.time()])
 
     def tail_lines(self, n: int = 200) -> list[str]:
         return list(self._lines)[-n:]

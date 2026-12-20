@@ -58,11 +58,13 @@ def _validation_error(request: Request, exc: RequestValidationError) -> JSONResp
     return JSONResponse(status_code=422, content={"detail": detail})
 
 
-# Surface runs interrupted by a previous backend restart (read-only entries).
-# Job artifacts (cancel files, stale job JSON) live under the data root
-# when the shell hands it over, else the repo's jobs/ (config.JOBS_DIR).
+# Surface runs interrupted by a previous backend restart (read-only
+# entries): persisted job records first (0.13), then the manifest scan
+# for runs the records do not cover.
+# Job artifacts (cancel files, records, per-job logs) live under the data
+# root when the shell hands it over, else the repo's jobs/ (config.JOBS_DIR).
 config.JOBS_DIR.mkdir(parents=True, exist_ok=True)
-jm.scan_disk_jobs()
+jm.load_persisted_jobs()
 # Clear dead job-*.json artifacts of the old manifest scheme; .cancel files
 # and everything else in the jobs dir survive.
 jm.sweep_stale_artifacts()
