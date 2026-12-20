@@ -31,6 +31,13 @@ Run from the repo root:
 - `datasets.py` - dataset scan, image listing, caption read/write, safe
   dataset-relative path resolution. It caches image dimensions keyed by
   `(path, mtime_ns, size)` because the grid polls every 3s.
+- `storage.py` - per-area disk usage (`dataset_storage`) and the cleanup
+  actions with their confirmation data (`cleanup_plan`/`run_cleanup`):
+  downloads, .scratch, checkpoints, finished work dirs. Protected result
+  files (finals, training configs, validation markers) sit at `out/`
+  root, outside every target.
+- `dataset_delete.py` - the typed-name dataset delete: plan listing,
+  trash-backed folder move, stale job-record purge.
 - `jobs.py` - job manager: spawn, poll, finalize, cancel, disk wrappers.
 - `job_runtime.py` - `Job` record (event ring, log ring, condition variable),
   stream reader, tree killer, JSON reader, curve decimation.
@@ -70,7 +77,11 @@ Run from the repo root:
   the `/api/jobs` list plus SSE replay.
 - Cancellation writes `jobs/<lora-name>.cancel` files, waits a grace period
   (`_GRACE_AFTER_CANCEL`, 20s), then tree-kills the process. Cancel names cover
-  the base output and every run-plan label.
+  the base output and every run-plan label. The jobs dir is
+  `ANIMA_DATA_DIR/jobs` when the shell hands over the data root (installed
+  builds never write into their install dir), else the repo's `jobs/` for
+  dev; `config.JOBS_DIR` binds once at startup and `scripts/train.py`
+  resolves the same rule from the inherited env.
 - `scan_disk_jobs` surfaces manifests left at `running` as interrupted
   `failed` entries, never as running: the desktop shell's close gate minimizes
   instead of closing while any job reports starting/running.
@@ -84,6 +95,16 @@ Run from the repo root:
   `GET|POST /api/datasets/<name>/caption?p=`, `POST /api/datasets/<name>/validate`
   (accepts `training_type` and optional `batch_size`; stores both in the marker),
   `POST /api/datasets/<name>/open[?p=]`
+- Data safety (0.12): `GET /api/datasets/<name>/storage` (per-area usage +
+  drive free space), `GET .../cleanup-plan?target=` + `POST .../cleanup`
+  (downloads / scratch / checkpoints / work / all-work; 409 while a job
+  references the dataset or a run is unfinished, 404 when there is nothing
+  to clean), `GET .../delete-plan` + `DELETE /api/datasets/<name>` (typed
+  `confirm_name` required; the folder moves to the datasets root's `.trash`
+  batch and stale job records are dropped), `POST
+  .../restore-originals` (undo a crop sweep), `GET .../dedupe-plan?target=`
+  (duplicate count + bytes for the prep confirmation). Trash batches come
+  from `scripts/trash.py` (docs/adr/0004).
 - `GET /api/defaults` - effective one-phase Automagic3 plan for
   type/dataset/batch with optional max_steps/learning_rate overrides.
 - `POST /api/train` - validation-gated, one GPU; optional `runs[]` plan

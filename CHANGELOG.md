@@ -6,6 +6,46 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-20
+
+Data safety and lifecycle: destructive operations are explicit,
+reversible where practical, and disk usage is visible. The trash
+mechanism is recorded as ADR 0004.
+
+### Added
+
+- **Trash-backed deletes** (`scripts/trash.py`, ADR 0004): dedupe drops,
+  dataset deletion and crop-sweep restores land in restorable `.trash/`
+  batches with a manifest; `restore_batch` moves them back without ever
+  overwriting. The app's dedupe stage always runs with `--trash`; the CLI
+  keeps its destructive default and gains `--trash` / `--trash-dir`.
+- **Dataset deletion**: `DELETE /api/datasets/<name>` behind a typed-name
+  confirmation and a `GET .../delete-plan` listing what will be freed;
+  the folder moves to the datasets root's trash, and stale job records
+  and the last-dataset UI hint are dropped.
+- **Storage panel** on the dataset detail page: per-area disk usage
+  (`img/`, `downloads/`, `out/` results, `out/.work/`, `.scratch/`,
+  `.trash/`), the total, and free space on the data drive.
+- **Cleanup actions** with confirmation dialogs (counts + bytes first,
+  freed-bytes feedback): delete downloads/, delete .scratch/, delete
+  checkpoints, delete out/.work/ for finished runs, and a bulk "clean
+  finished work dirs". The protected result files (final models, training
+  configs, validation markers) are never touched.
+- **Restore originals**: the dataset page undoes a crop sweep - originals
+  move back from `.scratch/fullres/`, the replaced crops go to `.trash/`.
+- **Destructive-stage confirmations** in the prep panel: the crop sweep
+  states what it replaces and where the originals go; an applied dedupe
+  scans first (`GET .../dedupe-plan`) and shows the duplicate count and
+  bytes moving to `.trash/`.
+
+### Changed
+
+- Job artifacts (cancel files, stale job JSON) move from the repo root to
+  `<data root>\jobs\` for installed builds (`ANIMA_DATA_DIR/jobs`); the
+  repo's `jobs/` stays the dev default.
+- The Download page disclosure matches the new dedupe behavior:
+  duplicates move to `.trash/`, they are not deleted.
+
 ## [0.11.0] - 2026-12-20
 
 First-run completeness: a fresh install reaches "models ready, environment
@@ -65,5 +105,6 @@ ready" entirely in the app. Decisions recorded as ADRs under `docs/adr/`.
   install, self-contained runtime resources, uv-managed venv, tray, close
   gate while a job runs, backend crash respawn.
 
-[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.10.0...v0.11.0

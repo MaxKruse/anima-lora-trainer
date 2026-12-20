@@ -18,6 +18,7 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/zip_training_data.py` — archives training images into a backup zip
   - `scripts/training_chart.py` — per-step metrics collector, ASCII terminal chart, PNG chart generation
   - `scripts/util.py` — shared atomic `write_json` (tmp file + rename)
+  - `scripts/trash.py` - trash-backed delete batches: `.trash/` folders with a manifest + `restore_batch` (never overwrites). The delete mechanism for the dedupe `--trash` safe mode, app dataset deletion and crop-sweep restore (ADR 0004)
 - **Utility scripts**: `dedupe_images.py`, `list_loras.py`, `tag_extractor.py`, `setup_env.py`, `unique_frames.py`, `crop_sweep.py`
 
 ## Dataset Structure
@@ -38,6 +39,7 @@ Download batches contain the same picture at multiple resolutions plus re-upload
 
     uv run python scripts/dedupe_images.py datasets/<name>/downloads/          # dry run
     uv run python scripts/dedupe_images.py datasets/<name>/downloads/ --apply  # delete lower-quality copies
+    uv run python scripts/dedupe_images.py datasets/<name>/downloads/ --apply --trash  # move to .trash/ instead (the app uses this; ADR 0004)
 
 Keeps the highest-quality file per group (pixels, then file size, then name). Detection: dHash pre-filter + normalized pixel MAD with per-block limits + unmatched-edge verification (added text/overlays keep a file distinct).
 

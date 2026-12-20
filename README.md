@@ -223,6 +223,7 @@ Download batches often contain the same picture at multiple resolutions (full PN
 ```bash
 uv run python scripts/dedupe_images.py datasets/<name>/downloads/           # dry run: groups + space to free
 uv run python scripts/dedupe_images.py datasets/<name>/downloads/ --apply    # delete lower-quality copies
+uv run python scripts/dedupe_images.py datasets/<name>/downloads/ --apply --trash  # move them to .trash/ instead (restorable; the app uses this)
 ```
 
 Each duplicate group keeps the highest-quality file (most pixels, then largest file size). Detection is three-stage: a resolution-robust dHash pre-filter, normalized pixel-difference (MAD) checks with per-block limits, and an unmatched-edge check that keeps re-uploads with added text or overlays distinct from the originals.
@@ -460,7 +461,8 @@ scripts/
   tag_extractor.py          ← extract tags from .txt captions
   setup_env.py              ← environment setup helper
   list_loras.py             ← print LoRA tags for prompt use
-  dedupe_images.py          ← find near-duplicate images, keep highest quality (dry run default, --apply deletes)
+  dedupe_images.py          ← find near-duplicate images, keep highest quality (dry run default, --apply deletes, --apply --trash moves to .trash/)
+  trash.py                  ← trash-backed delete batches (.trash/ + manifest, restore_batch)
 app/                        ← Anima Studio GUI (backend + web frontend + Tauri desktop shell)
   backend/                  ← FastAPI job/data server (uv run -m app.backend.main, port 10200)
   web/                      ← React + Vite + Tailwind frontend served by the backend

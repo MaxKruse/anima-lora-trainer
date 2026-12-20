@@ -1,6 +1,6 @@
 # Roadmap to 1.0
 
-Status: working document. Current release: **0.11.0**. Target: **1.0.0**.
+Status: working document. Current release: **0.12.0**. Target: **1.0.0**.
 
 This document is the plan for what Anima Studio needs before it can be called
 1.0.0. It is a brainstorm turned into milestones: what 1.0 promises, what is
@@ -168,40 +168,40 @@ disk usage is visible.
 
 #### Destructive operations
 
-- [ ] Dedupe `--apply` in the app sends deleted duplicates to the Windows
+- [x] Dedupe `--apply` in the app sends deleted duplicates to the Windows
       Recycle Bin (or an in-dataset `.trash/` folder that can be restored)
       instead of unlinking. CLI behavior stays backward compatible; add the
       safe mode as a flag and use it from the backend. Update
       `app/docs/prep.md` and tests.
-- [ ] Crop sweep: expose the existing originals in `.scratch/fullres/` with
+- [x] Crop sweep: expose the existing originals in `.scratch/fullres/` with
       a "Restore originals" action on the dataset detail page; report where
       originals live before running.
-- [ ] Data-safety confirmations show counts and bytes before a stage starts
+- [x] Data-safety confirmations show counts and bytes before a stage starts
       when it deletes or moves files.
-- [ ] `DELETE /api/datasets/<name>`: requires the typed dataset name to
+- [x] `DELETE /api/datasets/<name>`: requires the typed dataset name to
       confirm, sends the whole folder to the trash, removes stale job and
       validation references, and lists what will be freed first. Path guard
       via `paths.check_dataset_name` / `dataset_dir`.
 
 #### Storage inventory and cleanup
 
-- [ ] Dataset detail shows disk usage per area: `img/`, `downloads/`,
+- [x] Dataset detail shows disk usage per area: `img/`, `downloads/`,
       `out/` (final model, checkpoints), `out/.work/`, `.scratch/`, and total;
       plus free space on the data drive.
-- [ ] Cleanup actions with explicit confirmation and freed-bytes feedback:
+- [x] Cleanup actions with explicit confirmation and freed-bytes feedback:
   - delete `downloads/` (after prep)
   - delete `.scratch/`
   - delete checkpoints in `.work/` (keep the final model and
     `training_config.json`)
   - delete `out/.work/` entirely for a finished run
   - "clean all finished work dirs" bulk action
-- [ ] Never delete the final `.safetensors`, `training_config.json`, or
+- [x] Never delete the final `.safetensors`, `training_config.json`, or
       validation markers as part of automated cleanup.
-- [ ] Move `jobs/` artifacts (cancel files, job JSON) out of the repo root
+- [x] Move `jobs/` artifacts (cancel files, job JSON) out of the repo root
       into `<data root>\jobs\` so installed builds never write into their
       install dir; keep repo-root mode working for dev when the env var is
       absent.
-- [ ] Tests: trash/restore behavior, cleanup never removes protected files,
+- [x] Tests: trash/restore behavior, cleanup never removes protected files,
       size accounting matches fixture directories, delete route guarded.
 - [ ] Acceptance: every delete/move the app performs is either trash-backed,
       confirmed with counts, or derivable from an existing backup; storage

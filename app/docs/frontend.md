@@ -17,7 +17,10 @@ proxies `/api` to `127.0.0.1:10200`.
   captions, .tags, validation chip), validation batch-size input and Validate,
   Open folder, validation report (including marker max_steps/batch_size),
   trained-LoRA section (`components/LorasSection.tsx`), prep panel
-  (`components/PrepPanel.tsx`), folder and caption-status filters (counts
+  (`components/PrepPanel.tsx`), storage and lifecycle panel
+  (`components/StoragePanel.tsx`: per-area disk usage + drive free space,
+  cleanup actions, Restore originals, typed-name Delete dataset), folder
+  and caption-status filters (counts
   scoped to the selected folder), image grid (`components/ImageGrid.tsx`) and
   lightbox (`components/Lightbox.tsx`).
 - **Download** (`pages/Download.tsx`) - client-side dataset-name validation,
@@ -65,6 +68,13 @@ proxies `/api` to `127.0.0.1:10200`.
   `components/SetupChecklist.tsx` renders the preflight checks with their
   status chips and copyable install instructions (the webview has no
   external-link permission, so fixes are selectable text, never links).
+- `lib/lifecycle.ts` holds the 0.12 pure helpers (`needsPrepConfirmation`,
+  `deleteNameMatches`, `cleanupSummary`, `freedBytesMessage`, the area and
+  cleanup labels); `components/ConfirmDialog.tsx` is the shared destructive-
+  action dialog (focus trap + Escape, the Lightbox contract) - every
+  destructive action in the app (cleanup, dataset delete, restore, prep
+  confirms) shows counts/bytes and what happens to the files before it
+  runs (0.12 data safety, docs/adr/0004).
 - First run: while the backend owns no config file and the models are
   missing, the Datasets page shows the setup checklist above the grid -
   dismissible (sticky `anima-studio:setup-dismissed`), resumable (state

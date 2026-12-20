@@ -6,8 +6,16 @@ commands are built in `app/backend/routers/prep.py`:
 - `extract` / `cluster` / `materialize` - `scripts/unique_frames.py`
   (`downloads/` -> `.scratch/` -> `img/`). `cluster` takes `cluster_target`.
 - `dedupe` - `scripts/dedupe_images.py` on `downloads/` or `img/`
-  (`--apply` optional for manual runs).
-- `crop` - `scripts/crop_sweep.py` on `img/`.
+  (`--apply` optional for manual runs). The app always passes
+  `--trash --trash-dir <dataset>/.trash`: applying moves the duplicates
+  into a restorable trash batch instead of unlinking (ADR 0004), and
+  even the dry run gets the flag so its report matches what applying
+  does. The CLI default (`--apply` alone) stays destructive.
+- `crop` - `scripts/crop_sweep.py` on `img/`. Originals move to
+  `<dataset>/.scratch/fullres/`; `restore_originals(img)` (exposed as
+  `POST /api/datasets/<name>/restore-originals` and the dataset page's
+  Restore-originals action) moves them back and parks the replaced crops
+  in `.trash/`.
 - `enhance` - `rust-image-resizer` on `img/` with
   `--codec jpeg --jpeg-quality 8` (JPEG, not the tool's AVIF default: training
   wants JPG and an AVIF pass would force a second conversion at validate time).
@@ -24,7 +32,22 @@ commands are built in `app/backend/routers/prep.py`:
   visible on the job row (`chain_error`).
 - The post-download chain (`routers/download.py`) runs
   `extract -> cluster -> materialize -> dedupe(img, apply=True)` with
-  non-eager per-stage preflight, then opens `datasets/<name>/img/`. Its dedupe
-  stage deletes duplicate images and the Download page discloses that.
+  non-eager per-stage preflight, then opens `datasets/<name>/img/`. Its
+  dedupe stage moves duplicates to `.trash/` and the Download page
+  discloses that.
 - Manual dedupe from the Dataset detail panel defaults to `dedupe_apply=false`
-  (dry run) so destructive deletion is an explicit opt-in.
+  (dry run) so the destructive run is an explicit opt-in.
+
+## Confirmations (0.12 data safety)
+
+- The prep panel confirms destructive stages before they start: the crop
+  sweep states the image count/size it replaces and where the originals
+  go; an applied dedupe scans first (`GET
+  /api/datasets/<name>/dedupe-plan` - the same detection the stage runs)
+  and shows the duplicate count and bytes moving to `.trash/`. A dedupe
+  scan finding zero duplicates starts without a dialog.
+- `GET /api/datasets/<name>/storage` reports per-area usage; the cleanup
+  actions behind it (downloads, .scratch, checkpoints, finished work
+  dirs) confirm with counts/bytes from `GET .../cleanup-plan?target=` and
+  report freed bytes. Dataset deletion (`DELETE /api/datasets/<name>`)
+  confirms with a typed name and a `GET .../delete-plan` listing.
