@@ -182,6 +182,19 @@ def test_models_job_progress_updates_view_and_record(job_env):
     )
     _wait_terminal(job)
     assert job.status == "completed"
+    record_path = job_env["jobs_dir"] / f"{job.id}.json"
+
+    def final_record():
+        # The terminal snapshot is published before the final record write;
+        # wait for the record itself so load_records cannot see the spawn copy.
+        try:
+            return json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    assert wait_for(
+        lambda: (final_record() or {}).get("status") == "completed", 10
+    ), final_record()
     jobs, _ = job_records.load_records(job_env["jobs_dir"])
     persisted = next(j for j in jobs if j.id == job.id)
     assert persisted.progress == progress
