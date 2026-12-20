@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from app.backend import config
 from app.backend import jobs as jm
 from app.backend.config import FRONTEND_DIST, HOST, PORT
-from app.backend.routers import datasets_api, download, jobs_api, prep, training
+from app.backend.routers import datasets_api, download, jobs_api, prep, settings_api, training
 from app.backend.stdio import force_utf8_stdio
 
 # The desktop app launches without a console: piped stdio would fall back to
@@ -69,7 +69,7 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-for area in (router, datasets_api.router, training.router, prep.router, download.router, jobs_api.router):
+for area in (router, datasets_api.router, training.router, prep.router, download.router, jobs_api.router, settings_api.router):
     app.include_router(area, prefix="/api")
 
 if FRONTEND_DIST.is_dir():
