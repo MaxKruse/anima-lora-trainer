@@ -136,6 +136,9 @@ function JobRow({
                     : ""
                 }`
               : ""}
+            {job.runs.length > 1
+              ? ` · ${job.runs.filter((r) => r.status === "completed").length}/${job.runs.length} runs done`
+              : ""}
           </span>
           {job.chain?.error && (
             <span className="block truncate text-xs text-danger">

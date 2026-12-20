@@ -160,6 +160,15 @@ export default function DatasetDetail({
         >
           Open folder
         </button>
+        <button
+          className="btn btn-sm"
+          disabled={!ds || ds.images === 0}
+          onClick={() =>
+            api.openFolder(name, "img").catch((e) => setActionError(readableError(e)))
+          }
+        >
+          Open img
+        </button>
         {validateMsg && (
           <span
             className={
