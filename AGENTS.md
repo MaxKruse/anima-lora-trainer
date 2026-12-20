@@ -12,6 +12,7 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/cli_args.py` — argument parser, param parsing
   - `scripts/constants.py` — character/style/concept defaults, model paths, validation limits
   - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place) + single-run training math: auto step budgets (`calculate_max_steps`, `calculate_concept_steps`), plan construction (`build_training_phases`), checkpoint placement (`relative_keep_points`, `compute_save_interval`)
+  - `scripts/validation_marker.py` - single validation-marker staleness source (valid / missing / moved / changed / invalid / unreadable), shared by the backend scanner and `validation.check_validation`; stdlib only
   - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target. `plan_for_repeats(num_images, batch_size, repeats, max_steps)` is the single math path from a (repeats, budget) plan to coverage stats; `plan_coverage` derives the auto repeats and delegates
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping

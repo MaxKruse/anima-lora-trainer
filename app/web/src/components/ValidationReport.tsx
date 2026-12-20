@@ -1,12 +1,14 @@
-import type { ValidationMarker } from "../api";
-import { validationFolderLabel } from "../lib/validation";
+import type { ValidationMarker, ValidationStaleReason } from "../api";
+import { staleReasonText, validationFolderLabel } from "../lib/validation";
 
 export default function ValidationReport({
   marker,
   stale,
+  reason,
 }: {
   marker: ValidationMarker;
   stale: boolean;
+  reason?: ValidationStaleReason | null;
 }) {
   return (
     <div className="panel mb-3 p-3">
@@ -21,9 +23,7 @@ export default function ValidationReport({
       </div>
       {stale && (
         <p className="mt-2 text-xs text-warn">
-          {marker.fingerprint
-            ? "The dataset changed since this validation - run Validate again before training."
-            : "This validation predates dataset fingerprinting - run Validate again to enable training."}
+          {staleReasonText({ validation_stale_reason: reason ?? null, validation: marker })}
         </p>
       )}
       <table className="mt-2 w-full max-w-lg text-xs">

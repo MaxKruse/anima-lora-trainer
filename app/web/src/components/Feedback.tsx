@@ -3,16 +3,25 @@ import type { ReactNode } from "react";
 export function ErrorBox({
   message,
   onRetry,
+  tone = "danger",
+  action,
 }: {
   message: string;
   onRetry?: () => void;
+  tone?: "danger" | "warn";
+  action?: { label: string; onClick: () => void };
 }) {
   return (
     <div className="panel flex flex-wrap items-center gap-3 p-4 text-sm">
-      <span className="text-danger">{message}</span>
+      <span className={tone === "warn" ? "text-warn" : "text-danger"}>{message}</span>
       {onRetry && (
         <button className="btn btn-sm" onClick={onRetry}>
           Retry
+        </button>
+      )}
+      {action && (
+        <button className="btn btn-sm" onClick={action.onClick}>
+          {action.label}
         </button>
       )}
     </div>

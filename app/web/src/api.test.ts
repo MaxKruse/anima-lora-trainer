@@ -131,6 +131,39 @@ test("openUrl posts the release URL", async () => {
   }
 });
 
+test("dataset URLs encode spaces and non-ASCII names and paths", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    requested.push(String(input));
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  const name = "Anima Studio Café データ";
+  const encoded = "Anima%20Studio%20Caf%C3%A9%20%E3%83%87%E3%83%BC%E3%82%BF";
+  const image = "img/写真 01.jpg";
+  const encodedImage = "img%2F%E5%86%99%E7%9C%9F%2001.jpg";
+  try {
+    await api.dataset(name);
+    await api.datasetImages(name);
+    await api.datasetCaption(name, image);
+    await api.validate(name, { training_type: "character", batch_size: 4 });
+    expect(requested).toEqual([
+      `/api/datasets/${encoded}`,
+      `/api/datasets/${encoded}/images`,
+      `/api/datasets/${encoded}/caption?p=${encodedImage}`,
+      `/api/datasets/${encoded}/validate`,
+    ]);
+    expect(api.fileUrl(name, image)).toBe(
+      `/api/datasets/${encoded}/file?p=${encodedImage}`,
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("retryLowerBatch posts to the job retry route", async () => {
   const originalFetch = globalThis.fetch;
   let requested = "";

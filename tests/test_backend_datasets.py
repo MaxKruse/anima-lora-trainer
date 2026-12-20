@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app.backend import datasets as ds
 from scripts.validation import validate_dataset
@@ -17,8 +18,17 @@ def dataset_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-def _make_valid_dataset(root: Path) -> Path:
-    dataset = root / "sample"
+@pytest.fixture()
+def api_client(dataset_root: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    from app.backend import config
+    from app.backend import main
+
+    monkeypatch.setattr(config, "DATASETS_DIR", dataset_root)
+    return TestClient(main.app)
+
+
+def _make_valid_dataset(root: Path, name: str = "sample") -> Path:
+    dataset = root / name
     img = dataset / "img"
     img.mkdir(parents=True)
     (img / "one.jpg").write_bytes(b"image")
@@ -34,11 +44,79 @@ def test_scan_marks_changed_validation_stale(dataset_root: Path):
     status = ds.scan_dataset("sample")
     assert status["validated"] is True
     assert status["validation_stale"] is False
+    assert status["validation_stale_reason"] is None
 
     (dataset / "img" / "one.txt").write_text("edited")
     status = ds.scan_dataset("sample")
     assert status["validated"] is False
     assert status["validation_stale"] is True
+    assert status["validation_stale_reason"] == "changed"
+
+
+def test_scan_reports_moved_validation_reason(dataset_root: Path):
+    dataset = _make_valid_dataset(dataset_root, "old")
+    old_img = (dataset / "img").resolve().as_posix()
+    dataset.rename(dataset_root / "new")
+
+    status = ds.scan_dataset("new")
+
+    assert status["validated"] is False
+    assert status["validation_stale"] is True
+    assert status["validation_stale_reason"] == "moved"
+    assert status["validation"]["dataset"] == old_img
+
+
+def test_scan_never_validated_has_no_stale_reason(dataset_root: Path):
+    dataset = dataset_root / "fresh"
+    (dataset / "img").mkdir(parents=True)
+
+    status = ds.scan_dataset("fresh")
+
+    assert status["validated"] is False
+    assert status["validation_stale"] is False
+    assert status["validation_stale_reason"] is None
+
+
+def test_moved_dataset_route_requires_revalidation(dataset_root: Path, api_client: TestClient):
+    _make_valid_dataset(dataset_root, "old-name")
+    (dataset_root / "old-name").rename(dataset_root / "new-name")
+
+    listed = api_client.get("/api/datasets").json()
+    assert [d["name"] for d in listed] == ["new-name"]
+    assert listed[0]["validation_stale_reason"] == "moved"
+    assert api_client.get("/api/datasets/old-name").status_code == 404
+
+    detail = api_client.get("/api/datasets/new-name").json()
+    assert detail["validated"] is False
+    assert detail["validation_stale"] is True
+    assert detail["validation_stale_reason"] == "moved"
+
+    rejected = api_client.post(
+        "/api/train", json={"dataset": "new-name", "type": "character"}
+    )
+    assert rejected.status_code == 400
+    assert "not validated" in rejected.json()["detail"]
+    old_name = api_client.post(
+        "/api/train", json={"dataset": "old-name", "type": "character"}
+    )
+    assert old_name.status_code == 404
+
+    validated = api_client.post(
+        "/api/datasets/new-name/validate", json={"training_type": "character"}
+    )
+    assert validated.status_code == 200, validated.text
+    assert validated.json()["valid"] is True
+    marker = json.loads(
+        (dataset_root / "new-name" / "out" / ".validation.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    new_img = (dataset_root / "new-name" / "img").resolve().as_posix()
+    assert marker["dataset"] == new_img
+    status = ds.scan_dataset("new-name")
+    assert status["validated"] is True
+    assert status["validation_stale"] is False
+    assert status["validation_stale_reason"] is None
 
 
 def test_scan_discovers_nested_results_with_own_artifacts(dataset_root: Path):

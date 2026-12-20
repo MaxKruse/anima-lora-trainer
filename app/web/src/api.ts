@@ -41,6 +41,9 @@ export interface ValidationMarker {
   warnings: string[];
 }
 
+/** Why an existing validation marker no longer matches its dataset. */
+export type ValidationStaleReason = "moved" | "changed" | "invalid" | "unreadable";
+
 export interface Dataset {
   name: string;
   path: string;
@@ -49,6 +52,8 @@ export interface Dataset {
   tags: number;
   validated: boolean;
   validation_stale: boolean;
+  /** Present only while stale; null when validated or never validated. */
+  validation_stale_reason?: ValidationStaleReason | null;
   validation: ValidationMarker | null;
   training_type: string | null;
   loras: Lora[];

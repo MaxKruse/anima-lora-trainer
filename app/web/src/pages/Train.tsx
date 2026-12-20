@@ -7,6 +7,7 @@ import { api, type Dataset, type PreflightView, type SettingsView, type TrainDef
 import { readableError } from "../lib/errors";
 import { deriveLoraName, freeLabel } from "../lib/naming";
 import { loadStored, saveStored } from "../lib/storage";
+import { staleReasonText } from "../lib/validation";
 import {
   buildTrainRequest,
   cloneRun,
@@ -391,7 +392,7 @@ export default function Train({
             <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-warn">
               <span>
                 {sel.validation_stale
-                  ? "This dataset changed since it was validated - run Validate again before training."
+                  ? staleReasonText(sel)
                   : "This dataset has not been validated - run Validate before training."}
               </span>
               <button className="btn btn-sm" onClick={() => onOpenDataset(dataset)}>

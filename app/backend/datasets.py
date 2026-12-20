@@ -12,7 +12,7 @@ from pathlib import Path
 import imagesize
 
 from app.backend.config import DATASETS_DIR
-from scripts.dataset_fingerprint import dataset_fingerprint
+from scripts.validation_marker import validation_state
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".gif", ".jfif", ".tiff"}
 # Kept training checkpoints carry a -step<N> suffix; the final model and
@@ -94,10 +94,7 @@ def scan_dataset(name: str) -> dict:
     d = DATASETS_DIR / name
     img = d / "img"
     out = d / "out"
-    validation = _read_json(out / ".validation.json")
-    validation_current = bool(validation) and (
-        validation.get("fingerprint") == dataset_fingerprint(img)
-    )
+    state = validation_state(d)
     loras = _scan_loras(out, d) if out.is_dir() else []
     latest_result = max(
         (lora for lora in loras if lora["training_type"]),
@@ -117,9 +114,10 @@ def scan_dataset(name: str) -> dict:
         "images": _count_files(img, IMAGE_EXTS),
         "captions": _count_files(img, {".txt"}),
         "tags": _count_files(img, {".tags"}),
-        "validated": validation_current,
-        "validation_stale": bool(validation) and not validation_current,
-        "validation": validation,
+        "validated": state.valid,
+        "validation_stale": state.stale,
+        "validation_stale_reason": state.reason if state.stale else None,
+        "validation": state.marker,
         "training_type": training_type,
         "loras": loras,
         "has_downloads": (d / "downloads").is_dir(),

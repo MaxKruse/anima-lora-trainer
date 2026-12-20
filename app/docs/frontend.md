@@ -25,7 +25,12 @@ proxies `/api` to `127.0.0.1:10200`.
   cleanup actions, Restore originals, typed-name Delete dataset), folder
   and caption-status filters (counts
   scoped to the selected folder), image grid (`components/ImageGrid.tsx`) and
-  lightbox (`components/Lightbox.tsx`).
+  lightbox (`components/Lightbox.tsx`). While polling, a 404 `dataset not
+  found` (the folder was moved or deleted outside the app) replaces the stale
+  content with a warning panel (`lib/validation.ts` `isDatasetMissingError`)
+  saying the dataset is no longer at `datasets/<name>`, with a Back to
+  datasets button; polling keeps running and clears the notice if the folder
+  returns.
 - **Download** (`pages/Download.tsx`) - client-side dataset-name validation,
   persisted draft, and explicit disclosure that the automatic post-download
   dedupe stage deletes duplicates. Fetches `GET /api/capabilities` once on
@@ -40,7 +45,9 @@ proxies `/api` to `127.0.0.1:10200`.
   from earlier versions migrates once, then the key is cleared); working
   draft persisted under
   `anima-studio:train-draft`; Start is disabled until the selected dataset is
-  validated, with an inline link to open it. Errors render as a list.
+  validated, with an inline link to open it; the not-validated warning
+  explains a moved folder, changed content, or an invalid/legacy marker via
+  `staleReasonText`. Errors render as a list.
 - **Jobs** (`pages/Jobs.tsx`) - status dot + status chip, elapsed time,
   prep-chain stage position, collapsed progress, and an expandable detail with
   per-run progress, loss/LR sparklines (live train jobs only), error panel and
@@ -81,8 +88,15 @@ proxies `/api` to `127.0.0.1:10200`.
 
 ## Shared behavior
 
-- `components/ValidationChip.tsx` + `lib/validation.ts` (`validationStatus`)
-  are the single source of validation wording/tone.
+- `components/ValidationChip.tsx` + `lib/validation.ts` (`validationStatus`,
+  `staleReasonText`, `isDatasetMissingError`) are the single source of
+  validation wording/tone. Stale reasons from the backend
+  (`validation_stale_reason`: moved / changed / invalid / unreadable) pick
+  the copy: moved says the dataset folder moved since validation, changed
+  says the dataset changed, invalid/legacy says the marker is unusable or
+  predates fingerprinting. The chip stays `chip-warn` with a moved/changed
+  label and its title carries the same copy. `ValidationReport` and the
+  Train warning reuse `staleReasonText`.
 - `lib/naming.ts` mirrors `scripts/naming.py` (`isValidLoraName`,
   `isValidRunLabel`, `isValidDatasetName`, `freeLabel`, `deriveLoraName`).
 - `lib/train.ts` holds draft validation, request building, `cloneRun`,
