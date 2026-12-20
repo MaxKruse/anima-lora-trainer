@@ -55,6 +55,16 @@ def running_train_job() -> Job | None:
     return None
 
 
+def active_kind_job(kind: str) -> Job | None:
+    """A live job of the given kind - the one-at-a-time gate for the
+    non-GPU serialised work (base model downloads)."""
+    with _JOBS_LOCK:
+        for j in _JOBS.values():
+            if j.kind == kind and j.status in ("starting", "running") and not j.disk_job:
+                return j
+    return None
+
+
 # One-GPU gate. train_start reserves the slot atomically (check+set under
 # _JOBS_LOCK) before spawning, so two concurrent POSTs cannot both pass the
 # old check-then-spawn. Released once the job is on its way; from then on the
@@ -460,9 +470,13 @@ def cancel_job(job_id: str) -> bool:
         return False
     if job.disk_job or job.status not in ("starting", "running"):
         return False
-    for lora_name in job.lora_names:
+    names = list(job.lora_names)
+    if job.kind == "models":
+        # The downloader polls jobs/<job-id>.cancel (ADR 0002).
+        names.append(job.id)
+    for name in names:
         try:
-            (JOBS_DIR / f"{lora_name}.cancel").touch()
+            (JOBS_DIR / f"{name}.cancel").touch()
         except OSError:
             pass
     job.emit("log", line="cancel requested (jobs/<name>.cancel written)")
