@@ -145,10 +145,18 @@ Run from the repo root:
 - Before computing the failure error tail, `_finalize` joins the stdout reader
   (timeout 2s) so fast exits still report the real last lines.
 - Snapshot JSON carries no log tail. Log lines stream over SSE only.
-- SSE events use `id: <seq>`; a reconnect resumes from `Last-Event-ID`
-  (the `after=<seq>` query remains as a fallback). Streams replay the event
-  ring from cursor 0 on first open, then continue live; finished jobs emit a
-  final `{"type":"done","status":...}` event.
+- SSE events use `id: <seq>`; a reconnect resumes after the last delivered
+  event via `Last-Event-ID` (the `after=<seq>` query is the fallback: a
+  malformed header keeps `after`, a negative cursor clamps to 0, and a valid
+  `Last-Event-ID` wins over `?after=`). Streams replay the event ring from
+  cursor 0 on first open, then continue live; every retained event has an id
+  equal to its `seq`, ids strictly increase, and a finished job emits all
+  retained events and then a final `{"type":"done","status":...}` event with
+  no id. Reconnecting past the end emits only that done event. The ring caps
+  (`_LOG_CAP` 3000 lines, `_EVENT_CAP` 5000 events) drop the oldest entries:
+  a cursor from before the retained ring gets what remains (a seq gap, never
+  duplicates). `tests/test_backend_sse.py` covers replay, reconnect cursor
+  fallbacks, a 2000-line log volume and the ring caps.
 - There is intentionally **no** `GET /api/jobs/<id>` route. Clients seed from
   the `/api/jobs` list plus SSE replay. The one exception is
   `GET /api/jobs/<id>/log` (0.13): log text only - the in-memory ring for
@@ -176,13 +184,28 @@ Run from the repo root:
 - **Persistence (0.13)**: every job writes a record at spawn and rewrites
   it at finalize (`job_records.write_record`); a record left non-terminal
   at startup means the process died with the backend - it surfaces as an
-  interrupted failed entry, labelled like the manifest-scan ones. The
+  interrupted failed entry, labelled like the manifest-scan ones, and the
+  non-terminal record on disk is rewritten as that terminal failed state
+  (interrupted error, `finished_at`, interrupted transition; `request` and
+  `log_file` preserved), so a later restart reads the same timestamp. The
   manifest scan (`job_scan`) keeps covering runs the records do not
   describe (CLI training, legacy installs) and skips covered ones via
   `Coverage`. Retention: `MAX_JOB_RECORDS` (200) records, `MAX_JOBS_BYTES`
   (500 MB) total, oldest evicted first with their logs; live jobs are
   protected via `keep_ids`. Every streamed line is tee'd to
   `logs/<job-id>.log` (`job_logs.JobLogWriter`, 8 MB cap, tail-preserving).
+- **Restart (0.15)**: `tests/test_backend_restart.py` launches the real
+  backend as a separate OS process on a free port with isolated temp dirs
+  (`ANIMA_DATA_DIR`, `ANIMA_DATASETS_DIR`, `ANIMA_CONFIG`,
+  `ANIMA_MODELS_DIR`, a stub venv and `scripts/train.py` under a throwaway
+  root), kills the process tree mid-training, starts a second backend on the
+  same dirs and port and verifies the interrupted job (failed, interrupted
+  label/error, `finished_at`, no job starting/running for the desktop close
+  gate), its persisted log lines and rewrites on-disk record, surviving
+  presets, settings and validated dataset, and that a new job starts and
+  completes. Process cleanup runs in `finally` on Windows (`taskkill /F /T`)
+  and POSIX (descendants killed first: job children start their own
+  session).
 - `scan_disk_jobs` surfaces manifests left at `running` as interrupted
   `failed` entries, never as running: the desktop shell's close gate minimizes
   instead of closing while any job reports starting/running.

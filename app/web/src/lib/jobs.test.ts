@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { JobView } from "../api";
 import {
   appendLogLine,
+  appendLogLines,
   cancelConfirmTitle,
   cancelJobCopy,
   classifyEventId,
@@ -13,6 +14,7 @@ import {
   isTerminalStatus,
   lowerBatchSize,
   mergeJobView,
+  streamReconnectDelay,
 } from "./jobs";
 
 const job = (patch: Partial<JobView> = {}): JobView => ({
@@ -72,6 +74,29 @@ describe("log tail", () => {
   test("appends lines and keeps only the last cap", () => {
     expect(appendLogLine(["a"], "b")).toEqual(["a", "b"]);
     expect(appendLogLine(["a", "b"], "c", 2)).toEqual(["b", "c"]);
+  });
+
+  test("appends a batch in order and keeps only the last cap", () => {
+    expect(appendLogLines(["a"], ["b", "c"])).toEqual(["a", "b", "c"]);
+    expect(appendLogLines(["a", "b"], ["c", "d"], 3)).toEqual(["b", "c", "d"]);
+    expect(appendLogLines([], ["1", "2", "3"], 2)).toEqual(["2", "3"]);
+    expect(appendLogLines(["a"], [], 2)).toEqual(["a"]);
+  });
+});
+
+describe("stream reconnect backoff", () => {
+  test("grows from 500ms to a 5s cap", () => {
+    expect(streamReconnectDelay(0)).toBe(500);
+    expect(streamReconnectDelay(1)).toBe(1000);
+    expect(streamReconnectDelay(2)).toBe(2000);
+    expect(streamReconnectDelay(3)).toBe(5000);
+    expect(streamReconnectDelay(4)).toBe(5000);
+    expect(streamReconnectDelay(100)).toBe(5000);
+  });
+
+  test("clamps invalid attempts to the first delay", () => {
+    expect(streamReconnectDelay(-1)).toBe(500);
+    expect(streamReconnectDelay(Number.NaN)).toBe(500);
   });
 });
 

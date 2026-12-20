@@ -359,10 +359,17 @@ paths, and rough edges are gone.
       crop sweep rollback, dedupe trash manifest finish; explicit
       model-download cancel removes the current `.part` while errors keep it;
       Jobs page ConfirmDialog; `tests/test_cancel.py` plus stage tests.)
-- [ ] Restart tests: kill the backend during a job, reopen the app, verify
-      history, logs and state.
-- [ ] SSE reconnect and replay under dropped connections; large log volume
-      without starving the UI.
+- [x] Restart tests: kill the backend during a job, reopen the app, verify
+      history, logs and state. (0.15: `tests/test_backend_restart.py` kills the
+      real backend process mid-training on isolated temp dirs and verifies the
+      interrupted job, persisted log/record, presets, settings, validated
+      dataset and a new completed job; `load_records` rewrites non-terminal
+      records as terminal failed.)
+- [x] SSE reconnect and replay under dropped connections; large log volume
+      without starving the UI. (0.15: `tests/test_backend_sse.py` covers
+      `Last-Event-ID`/`?after=` replay, done, 2000-line volume and ring caps;
+      Jobs reconnects with bounded backoff via `lib/jobStream.ts` +
+      `lib/useJobStream.ts` and batches logs every 50ms with a 2000-line cap.)
 
 #### Testing and performance
 
