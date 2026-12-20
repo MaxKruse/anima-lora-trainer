@@ -44,7 +44,10 @@ from scripts.cli_args import (  # noqa: E402
 from scripts.constants import (  # noqa: E402
     IMAGE_EXTENSIONS,
     MODEL_PATHS,
+)
+from scripts.naming import (  # noqa: E402
     PLAN_RUN_LABELS,
+    RUN_LABEL_PATTERN,
 )
 from scripts.dataset_toml import (  # noqa: E402
     discover_subsets,
@@ -670,9 +673,9 @@ def _parse_run_plan(raw: str) -> list[dict[str, Any]]:
             label = PLAN_RUN_LABELS[i] if i < len(PLAN_RUN_LABELS) else str(i + 1)
         if label in labels:
             raise SystemExit(f"ERROR: duplicate run label {label!r} in --run-plan.")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,16}", label):
+        if not re.fullmatch(RUN_LABEL_PATTERN, label):
             raise SystemExit(
-                f"ERROR: run label {label!r} must match [A-Za-z0-9_-]{{1,16}} "
+                f"ERROR: run label {label!r} must match {RUN_LABEL_PATTERN} "
                 "(no path separators or dots)."
             )
         labels.add(label)

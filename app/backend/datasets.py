@@ -5,6 +5,7 @@ training stack just to list datasets.
 """
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -15,6 +16,22 @@ from scripts.dataset_fingerprint import dataset_fingerprint
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".gif", ".jfif", ".tiff"}
 _CHECKPOINT_SUFFIX = re.compile(r"-step\d+$")
+# path -> (mtime_ns, size, width, height); the grid polls every 3s and
+# unchanged images must not be re-opened just to read their dimensions.
+_IMAGE_DIM_CACHE: dict[str, tuple[int, int, int | None, int | None]] = {}
+
+
+def _image_dimensions(path: Path, stat: os.stat_result) -> tuple[int | None, int | None]:
+    key = str(path)
+    cached = _IMAGE_DIM_CACHE.get(key)
+    if cached is not None and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+        return cached[2], cached[3]
+    try:
+        width, height = imagesize.get(key)
+    except Exception:
+        width = height = None
+    _IMAGE_DIM_CACHE[key] = (stat.st_mtime_ns, stat.st_size, width, height)
+    return width, height
 
 
 def _count_files(directory: Path, exts: set[str]) -> int:
@@ -84,7 +101,6 @@ def scan_dataset(name: str) -> dict:
         if latest_result
         else (config or {}).get("training_type")
     )
-    charts = sorted(out.rglob("*_training_chart.png")) if out.is_dir() else []
     scratch = d / ".scratch"
     return {
         "name": name,
@@ -97,7 +113,6 @@ def scan_dataset(name: str) -> dict:
         "validation": validation,
         "training_type": training_type,
         "loras": loras,
-        "chart": charts[0].name if charts else None,
         "has_downloads": (d / "downloads").is_dir(),
         "scratch": {
             "frames": (scratch / "frames").is_dir(),
@@ -153,9 +168,10 @@ def list_images(name: str) -> list[dict]:
         if not p.is_file() or p.suffix.lower() not in IMAGE_EXTS:
             continue
         try:
-            width, height = imagesize.get(str(p))
-        except Exception:
-            width = height = None
+            stat = p.stat()
+            width, height = _image_dimensions(p, stat)
+        except OSError:
+            continue
         rel_to_img = p.parent.relative_to(img)
         subfolder = "" if str(rel_to_img) == "." else rel_to_img.as_posix()
         entries.append(
@@ -165,7 +181,7 @@ def list_images(name: str) -> list[dict]:
                 "subfolder": subfolder,
                 "width": width,
                 "height": height,
-                "size_bytes": p.stat().st_size,
+                "size_bytes": stat.st_size,
                 "has_caption": p.with_suffix(".txt").is_file(),
                 "has_tags": p.with_suffix(".tags").is_file(),
             }

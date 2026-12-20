@@ -133,3 +133,28 @@ def test_scan_recognizes_checkpoint_only_at_numeric_suffix(dataset_root: Path):
         "My-step-lora": False,
         "My-step-lora-step00000400": True,
     }
+
+
+def test_list_images_caches_dimensions(dataset_root: Path, monkeypatch):
+    """The grid polls every 3s: unchanged images must not be re-opened just
+    to read their dimensions again."""
+    dataset = dataset_root / "sample"
+    img = dataset / "img"
+    img.mkdir(parents=True)
+    image = img / "one.jpg"
+    image.write_bytes(b"image")
+    calls = []
+
+    monkeypatch.setattr(ds.imagesize, "get", lambda path: calls.append(path) or (640, 480))
+
+    first = ds.list_images("sample")
+    second = ds.list_images("sample")
+
+    assert calls == [str(image)]
+    assert first[0]["width"] == 640
+    assert second == first
+
+    image.write_bytes(b"changed-image-bytes")
+    monkeypatch.setattr(ds.imagesize, "get", lambda path: (320, 240))
+    third = ds.list_images("sample")
+    assert third[0]["width"] == 320

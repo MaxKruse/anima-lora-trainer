@@ -35,24 +35,28 @@ def studio(tmp_path_factory):
     jobs_dir.mkdir()
 
     import app.backend.jobs as jm
+    from app.backend import config
     from app.backend import datasets as ds
 
     originals = {
         "jm": {n: getattr(jm, n) for n in ("PROJECT_ROOT", "DATASETS_DIR", "JOBS_DIR", "_JOBS")},
         # scan_dataset/list_images root at the datasets module's own binding.
         "ds": {"DATASETS_DIR": ds.DATASETS_DIR},
+        # routers resolve config.DATASETS_DIR/PROJECT_ROOT per request.
+        "config": {
+            "DATASETS_DIR": config.DATASETS_DIR,
+            "PROJECT_ROOT": config.PROJECT_ROOT,
+        },
     }
     jm.PROJECT_ROOT = root
     jm.DATASETS_DIR = datasets
     jm.JOBS_DIR = jobs_dir
     jm._JOBS = {}
     ds.DATASETS_DIR = datasets
+    config.DATASETS_DIR = datasets
+    config.PROJECT_ROOT = root
     # First import of main runs scan_disk_jobs() - against the tmp tree.
     from app.backend import main
-
-    originals["main"] = {n: getattr(main, n) for n in ("DATASETS_DIR", "PROJECT_ROOT")}
-    main.DATASETS_DIR = datasets
-    main.PROJECT_ROOT = root
 
     try:
         with TestClient(main.app) as client:
@@ -65,8 +69,8 @@ def studio(tmp_path_factory):
             setattr(jm, name, value)
         for name, value in originals["ds"].items():
             setattr(ds, name, value)
-        for name, value in originals["main"].items():
-            setattr(main, name, value)
+        for name, value in originals["config"].items():
+            setattr(config, name, value)
 
 
 def make_dataset(studio, name: str) -> Path:
@@ -94,7 +98,8 @@ def train(studio, dataset: str) -> str:
 
 def get_job(studio, job_id: str) -> dict | None:
     """Job snapshot from the /api/jobs list: the single-job route is gone,
-    and the list entries carry event_count for SSE resume."""
+    and the list entries carry event_count for SSE resume. Log lines are
+    not part of list snapshots; the SSE stream replays them."""
     r = studio.client.get("/api/jobs")
     assert r.status_code == 200, r.text
     return next((j for j in r.json() if j["id"] == job_id), None)
@@ -116,9 +121,11 @@ def test_train_lifecycle(studio, monkeypatch):
     assert view["status"] == "completed", view.get("error")
     assert view["exit_code"] == 0
     assert view["finished_at"] is not None
+    assert "log_tail" not in view
     completed_runs = [r for r in view["runs"] if r["status"] == "completed"]
     assert completed_runs and completed_runs[0]["total"] == 20
-    assert any("stub: training started" in line for line in view["log_tail"])
+    job = studio.jm.get_job(job_id)
+    assert any("stub: training started" in line for line in job.tail_lines())
 
     listed = studio.client.get("/api/jobs").json()
     assert any(j["id"] == job_id for j in listed)
@@ -183,9 +190,13 @@ def test_sse_stream_ends_with_done(studio, monkeypatch):
     job_id = train(studio, "e2ed")
 
     events = []
+    saw_event_id = False
     with studio.client.stream("GET", f"/api/jobs/{job_id}/stream") as r:
         assert r.status_code == 200
         for line in r.iter_lines():
+            if line.startswith("id: "):
+                saw_event_id = True
+                continue
             if not line.startswith("data: "):
                 continue
             ev = json.loads(line[len("data: "):])
@@ -196,6 +207,30 @@ def test_sse_stream_ends_with_done(studio, monkeypatch):
     assert events[-1]["type"] == "done"
     assert events[-1]["status"] == "completed"
     assert any(e["type"] == "log" for e in events)
+    assert saw_event_id
+
+
+def test_sse_last_event_id_resumes_without_replay(studio, monkeypatch):
+    """Browser EventSource reconnects with the Last-Event-ID header. The
+    server must resume after it instead of resending events from a stale
+    ?after= cursor, which duplicated log lines on every reconnect."""
+    monkeypatch.setenv("STUB_SLEEP", "0")
+    make_dataset(studio, "e2e-lastid")
+    job_id = train(studio, "e2e-lastid")
+    wait_terminal(studio, job_id)
+    listed = {j["id"]: j for j in studio.client.get("/api/jobs").json()}
+    count = listed[job_id]["event_count"]
+
+    with studio.client.stream(
+        "GET",
+        f"/api/jobs/{job_id}/stream",
+        headers={"Last-Event-ID": str(count)},
+    ) as r:
+        lines = [ln for ln in r.iter_lines() if ln.startswith("data: ")]
+    events = [json.loads(ln[len("data: "):]) for ln in lines]
+
+    assert [e["type"] for e in events] == ["done"]
+    assert events[0]["status"] == "completed"
 
 
 def test_job_goes_quiet_after_completion(studio, monkeypatch):
@@ -328,12 +363,29 @@ def test_validate_rejects_nonpositive_batch_size(studio):
     assert r.status_code == 422, r.text
 
 
+def test_validate_forwards_batch_size(studio):
+    ds = make_dataset(studio, "e2e-validate-bs")
+    (ds / "img" / "one.jpg").write_bytes(b"image")
+    (ds / "img" / "one.txt").write_text("1girl", encoding="utf-8")
+
+    r = studio.client.post(
+        "/api/datasets/e2e-validate-bs/validate",
+        json={"training_type": "character", "batch_size": 8},
+    )
+
+    assert r.status_code == 200, r.text
+    assert r.json()["validation"]["params"]["batch_size"] == 8
+
+
 def test_non_eager_prep_preflight_failure_is_visible(studio):
+    from app.backend.routers import prep as prep_routes
+    from app.backend.schemas import PrepRequest
+
     dataset = studio.datasets / "broken-prep"
     dataset.mkdir()
-    request = studio.main.PrepRequest(dataset="broken-prep", stages=["cluster"])
+    request = PrepRequest(dataset="broken-prep", stages=["cluster"])
 
-    job = studio.main._start_prep_chain(request, dataset, eager=False)
+    job = prep_routes._start_prep_chain(request, dataset, eager=False)
 
     assert job is not None
     assert job.status == "failed"

@@ -1,12 +1,13 @@
-import type { TrainRequest } from "../api";
+import type { TrainDefaults, TrainRequest } from "../api";
+import {
+  freeLabel,
+  isValidLoraName,
+  isValidRunLabel,
+} from "./naming";
 
 export type TrainType = TrainRequest["type"];
 
-const PLAN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-const LABEL_PATTERN = /^[A-Za-z0-9_-]{1,16}$/;
-// Same charset the API enforces on the LoRA name (it becomes the output
-// file stem and the cancel-file name).
-const NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
+export { freeLabel };
 
 export interface RunDraft {
   id: number;
@@ -25,6 +26,14 @@ export interface AdvancedDraft {
   compile: boolean;
   no_gradient_checkpointing: boolean;
   no_cache_latents: boolean;
+}
+
+/** A saved A/B/C... setup: type + runs + plan-level advanced params. */
+export interface TrainPreset {
+  name: string;
+  type: TrainType;
+  advanced: AdvancedDraft;
+  runs: RunDraft[];
 }
 
 let nextRunId = 1;
@@ -51,12 +60,6 @@ export const defaultAdvanced = (): AdvancedDraft => ({
   no_gradient_checkpointing: false,
   no_cache_latents: false,
 });
-
-export const freeLabel = (runs: RunDraft[]): string => {
-  const used = new Set(runs.map((run) => run.label.trim()));
-  for (const label of PLAN_LABELS) if (!used.has(label)) return label;
-  return String(runs.length + 1);
-};
 
 function checkNumber(
   value: string,
@@ -86,7 +89,7 @@ export function validateTrainDrafts(
   const errors: string[] = [];
   if (runs.length === 0) errors.push("Add at least one run.");
   const trimmedName = (name ?? "").trim();
-  if (trimmedName && !NAME_PATTERN.test(trimmedName)) {
+  if (trimmedName && !isValidLoraName(trimmedName)) {
     errors.push("LoRA name: letters, digits, _ and - only, up to 64 characters.");
   }
   const labels = new Set<string>();
@@ -94,7 +97,7 @@ export function validateTrainDrafts(
     const identity = run.label.trim() || `Run ${index + 1}`;
     const label = run.label.trim();
     if (runs.length > 1 && !label) errors.push(`${identity}: label is required.`);
-    if (label && !LABEL_PATTERN.test(label)) {
+    if (label && !isValidRunLabel(label)) {
       errors.push(`${identity}: labels may contain only letters, numbers, _ and - (up to 16 characters).`);
     }
     if (label && labels.has(label)) errors.push(`${identity}: duplicate run label.`);
@@ -111,6 +114,21 @@ export function validateTrainDrafts(
 
 const numberOrNull = (value: string): number | null =>
   value.trim() === "" ? null : Number(value);
+
+/** Preview line shown under each run; repeats may be overridden manually. */
+export function planSummary(
+  defaults: TrainDefaults | null | undefined,
+  repeats: string,
+): string {
+  if (!defaults || defaults.phases.length === 0) return "";
+  const manualRepeats = repeats.trim() !== "";
+  const rep = manualRepeats
+    ? ` · repeats ${repeats.trim()} (manual)`
+    : defaults.repeats != null
+      ? ` · repeats ${defaults.repeats}`
+      : "";
+  return `${defaults.max_steps ?? "?"} steps${rep} · one run, LR self-adapting (Automagic3)`;
+}
 
 /** Build the API payload from validated drafts. */
 export function buildTrainRequest({

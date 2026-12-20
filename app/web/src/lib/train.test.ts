@@ -4,6 +4,7 @@ import {
   cloneRun,
   defaultAdvanced,
   makeRun,
+  planSummary,
   validateTrainDrafts,
   type RunDraft,
 } from "./train";
@@ -22,6 +23,30 @@ describe("training runs", () => {
     const b = cloneRun(a);
     expect(b.id).not.toBe(a.id);
     expect(b.label).toBe(a.label);
+  });
+});
+
+describe("planSummary", () => {
+  const defaults = (steps: number, repeats: number | null) => ({
+    network_dim: 8,
+    alpha: 1,
+    learning_rate: 0.0002,
+    optimizer: "Automagic3",
+    scheduler: "constant",
+    max_steps: steps,
+    repeats,
+    phases: [{ steps, learning_rate: 0.0002, scheduler: "constant" }],
+  });
+
+  test("describes an automatic plan", () => {
+    expect(planSummary(defaults(800, 2), "")).toBe(
+      "800 steps · repeats 2 · one run, LR self-adapting (Automagic3)",
+    );
+  });
+
+  test("marks manual repeats and hides missing previews", () => {
+    expect(planSummary(defaults(500, 4), "3")).toContain("repeats 3 (manual)");
+    expect(planSummary(null, "")).toBe("");
   });
 });
 

@@ -1,0 +1,175 @@
+"""Training defaults preview and job start routes."""
+
+import json
+import math
+
+from fastapi import APIRouter, HTTPException
+
+from app.backend import config
+from app.backend import datasets as ds
+from app.backend import jobs as jm
+from app.backend.paths import check_dataset_name
+from app.backend.schemas import TrainRequest
+from scripts.naming import PLAN_RUN_LABELS
+
+router = APIRouter()
+
+# Flat fields a run plan owns per run (conflict-checked in _validate_run_plan).
+_PLAN_OWNED_FIELDS = ("lr", "max_steps")
+
+
+def _run_labels(req: TrainRequest) -> list[str]:
+    """Resolved labels per run (explicit or A, B, C...)."""
+    labels = []
+    for i, r in enumerate(req.runs):
+        label = (r.label or "").strip()
+        labels.append(
+            label or (PLAN_RUN_LABELS[i] if i < len(PLAN_RUN_LABELS) else str(i + 1))
+        )
+    return labels
+
+
+def _validate_run_plan(req: TrainRequest) -> None:
+    """Reject flat step/LR conflicts and duplicate run labels."""
+    bad = [f for f in _PLAN_OWNED_FIELDS if getattr(req, f) is not None]
+    if bad:
+        raise HTTPException(
+            400,
+            "the run plan defines " + ", ".join(bad)
+            + " per run - do not also set them at plan level",
+        )
+    labels = _run_labels(req)
+    dupes = {label for label in labels if labels.count(label) > 1}
+    if dupes:
+        raise HTTPException(400, f"duplicate run label(s): {', '.join(sorted(dupes))}")
+
+
+def _run_plan_json(req: TrainRequest) -> str:
+    """Serialize independent per-run step and LR overrides."""
+    runs = []
+    for label, r in zip(_run_labels(req), req.runs):
+        d: dict = {"label": label}
+        if r.max_steps is not None:
+            d["max_steps"] = r.max_steps
+        if r.learning_rate is not None:
+            d["learning_rate"] = r.learning_rate
+        runs.append(d)
+    return json.dumps({"runs": runs})
+
+
+def _build_train_args(req: TrainRequest) -> list[str]:
+    """Map API params onto scripts/train.py CLI flags (only non-defaults)."""
+    args = ["--type", req.type, "--dataset", str(config.DATASETS_DIR / req.dataset)]
+    if req.name:
+        args += ["--name", req.name]
+    if req.network_dim is not None:
+        args += ["--network-dim", str(req.network_dim)]
+    if req.alpha is not None:
+        args += ["--alpha", str(req.alpha)]
+    if req.batch_size is not None:
+        args += ["--bs", str(req.batch_size)]
+    if req.repeats is not None:
+        args += ["--repeats", str(req.repeats)]
+    if req.runs:
+        _validate_run_plan(req)
+        args += ["--run-plan", _run_plan_json(req)]
+    else:
+        # Legacy flat single-run form.
+        if req.lr is not None:
+            args += ["--lr", f"{req.lr}"]
+        if req.max_steps is not None:
+            args += ["--max-steps", str(req.max_steps)]
+    if req.rebalance is False:
+        args += ["--no-rebalance-buckets"]
+    if req.vae_2d is False:
+        args += ["--no-qwen-image-vae-2d"]
+    if req.compile is True:
+        args += ["--compile"]
+    if req.no_gradient_checkpointing:
+        args += ["--no-gradient-checkpointing"]
+    if req.no_cache_latents:
+        args += ["--no-cache-latents"]
+    return args
+
+
+@router.get("/defaults")
+def train_defaults(
+    type: str = "character",
+    dataset: str | None = None,
+    batch_size: int = 4,
+    max_steps: int | None = None,
+    learning_rate: float | None = None,
+) -> dict:
+    """Return the effective one-phase Automagic3 plan for a run preview."""
+    if type not in ("character", "style", "concept"):
+        raise HTTPException(400, "type must be character, style or concept")
+    if batch_size < 1:
+        raise HTTPException(400, "batch_size must be at least 1")
+    if max_steps is not None and max_steps < 1:
+        raise HTTPException(400, "max_steps must be at least 1")
+    if learning_rate is not None and (
+        not math.isfinite(learning_rate) or learning_rate <= 0
+    ):
+        raise HTTPException(400, "learning_rate must be a finite positive number")
+    from scripts.constants import CHARACTER_DEFAULTS, CONCEPT_DEFAULTS, STYLE_DEFAULTS
+    from scripts.validation import build_training_phases, calculate_max_steps, calculate_repeats
+
+    if dataset:
+        check_dataset_name(dataset)
+    defaults = {
+        "character": CHARACTER_DEFAULTS,
+        "style": STYLE_DEFAULTS,
+        "concept": CONCEPT_DEFAULTS,
+    }[type]
+    eff_steps = max_steps if max_steps is not None else calculate_max_steps(batch_size, type)
+    eff_lr = learning_rate if learning_rate is not None else defaults["learning_rate"]
+    phases = build_training_phases(type, batch_size, eff_steps, eff_lr)
+
+    repeats: int | None = None
+    if dataset:
+        num_images = ds.scan_dataset(dataset)["images"]
+        if num_images > 0:
+            repeats = calculate_repeats(num_images, batch_size, eff_steps)
+
+    return {
+        "network_dim": defaults["network_dim"],
+        "alpha": defaults["network_alpha"],
+        "learning_rate": eff_lr,
+        "optimizer": defaults["optimizer"],
+        "scheduler": defaults["scheduler"],
+        "max_steps": eff_steps,
+        "repeats": repeats,
+        "phases": phases,
+    }
+
+
+@router.post("/train")
+def train_start(req: TrainRequest) -> dict:
+    check_dataset_name(req.dataset)
+    ds_dir = config.DATASETS_DIR / req.dataset
+    if not ds_dir.is_dir():
+        raise HTTPException(status_code=404, detail="dataset not found")
+    from scripts.cli_args import derive_lora_name
+    from scripts.validation import check_validation
+
+    if not check_validation(str(ds_dir)):
+        raise HTTPException(
+            status_code=400,
+            detail="dataset not validated - run Validate on the dataset first",
+        )
+    lora_name = req.name or derive_lora_name(req.dataset, req.type)
+    args = _build_train_args(req)  # 400s on invalid plans before the slot is touched
+    # Atomic one-GPU gate: check+reserve under one lock, so two concurrent
+    # POSTs cannot both pass. The slot is held only across the spawn; from
+    # then on the live job itself answers 409.
+    if not jm.reserve_train_slot():
+        raise HTTPException(
+            status_code=409, detail="a training job is already running (one GPU)"
+        )
+    try:
+        job = jm.start_training(req.dataset, req.type, lora_name, args)
+    finally:
+        # The slot is held only across the spawn (also on failure): from
+        # here the live job itself answers 409 via reserve's liveness check.
+        jm.release_train_slot()
+    return {"job_id": job.id}

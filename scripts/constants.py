@@ -51,9 +51,6 @@ CONCEPT_DEFAULTS = {
     "max_steps": 500,
 }
 
-# Default labels for independent --run-plan runs (A, B, C, ... Z, then 27, 28, ...).
-PLAN_RUN_LABELS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
-
 # ── Validation limits ────────────────────────────────────────────────────
 MIN_IMAGES_PER_FOLDER = 10
 MAX_IMAGES_PER_FOLDER = 25

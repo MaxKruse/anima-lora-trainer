@@ -1,0 +1,58 @@
+"""Dataset download route that chains the prep pipeline on success."""
+
+from fastapi import APIRouter, HTTPException
+
+from app.backend import config
+from app.backend import jobs as jm
+from app.backend.platform_open import open_path
+from app.backend.routers.prep import _sidecar, _start_prep_chain
+from app.backend.schemas import DownloadRequest, PrepRequest
+
+router = APIRouter()
+
+
+@router.post("/download")
+def download_start(req: DownloadRequest) -> dict:
+    ds_dir = config.DATASETS_DIR / req.dataset
+    if (ds_dir / "img").is_dir() or (ds_dir / "downloads").is_dir() or (ds_dir / ".scratch").is_dir():
+        raise HTTPException(409, "dataset already has data - pick another name")
+    out = ds_dir / "downloads"
+    exe = _sidecar("rust34-downloader")
+    args = [
+        exe, req.query,
+        "-o", str(out),
+        "-p", str(req.per_minute),
+        "--parallel-downloads", str(req.parallel),
+        "--max-page", str(req.max_pages),
+        "--max-pid", str(req.max_files),
+    ]
+    if req.blocked_tags:
+        args += ["--blocked-tags", ",".join(req.blocked_tags)]
+    if req.caption_file:
+        args.append("--caption-file")
+    if req.dryrun:
+        args.append("--dryrun")
+    job = jm.start_sidecar("download", f"download {req.dataset}", args, dataset=req.dataset)
+    if not req.dryrun:
+        # Post-download pipeline: frame-extract the media, cluster-drop
+        # near-duplicate frames, materialize the unique ones into img/,
+        # pixel-dedupe the result, then open the folder.
+        prep = PrepRequest(
+            dataset=req.dataset,
+            stages=["extract", "cluster", "materialize", "dedupe"],
+            dedupe_target="img",
+            dedupe_apply=True,
+        )
+
+        def after_download(j: "jm.Job") -> None:
+            if j.status != "completed":
+                return
+            _start_prep_chain(
+                prep,
+                ds_dir,
+                on_final=lambda: open_path(ds_dir / "img"),
+                eager=False,
+            )
+
+        job.on_finish = after_download
+    return {"job_id": job.id}

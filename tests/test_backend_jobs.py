@@ -14,6 +14,7 @@ import json
 import sys
 import threading
 import time
+import types
 from pathlib import Path
 
 import pytest
@@ -203,6 +204,65 @@ def test_view_exposes_event_count(job_env):
     assert job.view()["event_count"] == job.event_count() == 2
 
 
+def test_view_omits_log_lines(job_env):
+    """Job snapshots travel every 2s in the list poll: log lines live in the
+    SSE event ring, not in every snapshot."""
+    job = jm.Job(
+        id="j-nologs", kind="train", label="Stub-Anima", dataset="stub",
+        training_type="character", lora_names=["Stub-Anima"], command=["stub"],
+    )
+    job.add_line("hello")
+    assert "log_tail" not in job.view()
+
+
+def test_finalize_publishes_terminal_status_before_finished_at(job_env):
+    """Readers key on finished_at != None to decide a job is over (the SSE
+    loop yields done then). Every snapshot they can observe must already
+    carry the terminal status."""
+    job = jm.Job(
+        id="j-finalize-order", kind="sidecar", label="probe", dataset="stub",
+        training_type="", lora_names=[], command=[],
+    )
+    job._process = types.SimpleNamespace(wait=lambda timeout=5: 0, poll=lambda: 0)
+    seen = []
+    original_emit = job.emit
+
+    def emit(event_type, **data):
+        if event_type == "status":
+            view = data.get("view") or {}
+            if view.get("status") in TERMINAL:
+                seen.append((job.status, job.finished_at))
+        original_emit(event_type, **data)
+
+    job.emit = emit
+    jm._finalize(job, False)
+
+    assert seen == [("completed", None)]
+    assert job.finished_at is not None
+
+
+def test_finalize_waits_for_output_reader(job_env):
+    """A fast failure must not report a generic exit code because the
+    stdout reader has not drained the pipe yet."""
+    job = jm.Job(
+        id="j-reader-join", kind="sidecar", label="probe", dataset="stub",
+        training_type="", lora_names=[], command=[],
+    )
+    job._process = types.SimpleNamespace(wait=lambda timeout=5: 0, poll=lambda: 0)
+
+    def late_output():
+        time.sleep(0.1)
+        job.add_line("late proof")
+
+    reader = threading.Thread(target=late_output, name="late-reader")
+    job._reader_thread = reader
+    reader.start()
+
+    jm._finalize(job, False)
+
+    assert "late proof" in job.tail_lines()
+
+
 def test_train_lora_names_cover_plan_labels(job_env):
     """Cancel files cover the base output and each independent run."""
     # Run plan: explicit labels, one auto-assigned (B), charset-safe custom.
@@ -298,3 +358,24 @@ class TestLiveLrSeries:
         assert job.view()["lr"] == [(1, 1e-4), (2, 2e-4)]
         # Same convention as the loss curve: key present, empty when excluded.
         assert job.view(include_loss=False)["lr"] == []
+
+    def test_refresh_loss_reuses_parsed_curve_until_events_change(
+        self, job_env, tmp_path, monkeypatch
+    ):
+        import scripts.training_chart as tc
+
+        job = self._job_with_events(tmp_path)
+        calls = []
+        real_parse = tc.parse_tensorboard_events
+
+        def counting_parse(path):
+            calls.append(path)
+            return real_parse(path)
+
+        monkeypatch.setattr(tc, "parse_tensorboard_events", counting_parse)
+
+        jm._refresh_loss(job)
+        jm._refresh_loss(job)
+
+        assert len(calls) == 1
+        assert job.loss == [(1, pytest.approx(0.9)), (2, pytest.approx(0.8))]
