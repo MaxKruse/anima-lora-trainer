@@ -63,6 +63,9 @@ def write_record(job: Job, jobs_dir: Path, log_file: str | None = None) -> Path:
         "training_type": job.training_type,
         "lora_names": list(job.lora_names),
         "command": list(job.command),
+        "request": (
+            dict(job.request) if isinstance(job.request, dict) else None
+        ),
         "status": job.status,
         "started_at": job.started_at,
         "finished_at": job.finished_at,
@@ -122,6 +125,11 @@ def _to_job(data: dict) -> Job | None:
             else None
         ),
         error=data.get("error") if isinstance(data.get("error"), str) else None,
+        request=(
+            dict(data["request"])
+            if isinstance(data.get("request"), dict)
+            else None
+        ),
         disk_job=True,
         chain_id=chain.get("id") if isinstance(chain.get("id"), str) else None,
         chain_stages=[str(s) for s in chain.get("stages") or []],

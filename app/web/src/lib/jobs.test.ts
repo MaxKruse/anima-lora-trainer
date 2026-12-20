@@ -7,7 +7,9 @@ import {
   errorHint,
   formatDuration,
   isActiveStatus,
+  isOomError,
   isTerminalStatus,
+  lowerBatchSize,
   mergeJobView,
 } from "./jobs";
 
@@ -131,5 +133,59 @@ describe("errorHint", () => {
     expect(errorHint("train", "exit code 1")).toBeNull();
     expect(errorHint("train", null)).toBeNull();
     expect(errorHint("download", null)).toBeNull();
+  });
+});
+
+describe("isOomError", () => {
+  test("matches the common OOM shapes", () => {
+    const oom = [
+      "out of memory",
+      "CUDA out of memory. Tried to allocate 2.00 GiB",
+      "torch.cuda.OutOfMemoryError: CUDA out of memory",
+      "torch.OutOfMemoryError: allocation failed",
+      "RuntimeError: CUDA error: out of memory",
+      "OutOfMemoryError",
+      "CUDA OOM",
+      "cuda oom",
+      "OUT OF MEMORY",
+    ];
+    for (const text of oom) expect(isOomError(text)).toBe(true);
+  });
+
+  test("ignores other failures and empty input", () => {
+    for (const text of [null, "", "stub: boom", "exit code 1", "disk full"]) {
+      expect(isOomError(text)).toBe(false);
+    }
+  });
+});
+
+describe("lowerBatchSize", () => {
+  const failed = (request: JobView["request"]) =>
+    job({ status: "failed", request });
+
+  test("halves the effective batch size, defaulting to 4", () => {
+    expect(lowerBatchSize(failed({ batch_size: 4 }))).toBe(2);
+    expect(lowerBatchSize(failed({ batch_size: 2 }))).toBe(1);
+    expect(lowerBatchSize(failed({ batch_size: 3 }))).toBe(1);
+    expect(lowerBatchSize(failed({ batch_size: null }))).toBe(2);
+    expect(lowerBatchSize(failed({ batch_size: 0 }))).toBe(2);
+    expect(lowerBatchSize(failed({}))).toBe(2);
+  });
+
+  test("returns null when no retry is possible", () => {
+    expect(lowerBatchSize(failed({ batch_size: 1 }))).toBeNull();
+    expect(lowerBatchSize(failed(undefined))).toBeNull();
+    expect(lowerBatchSize(failed(null))).toBeNull();
+    expect(
+      lowerBatchSize(job({ status: "running", request: { batch_size: 4 } })),
+    ).toBeNull();
+    expect(
+      lowerBatchSize(
+        job({ kind: "prep", status: "failed", request: { batch_size: 4 } }),
+      ),
+    ).toBeNull();
+    expect(
+      lowerBatchSize(job({ status: "cancelled", request: { batch_size: 4 } })),
+    ).toBeNull();
   });
 });

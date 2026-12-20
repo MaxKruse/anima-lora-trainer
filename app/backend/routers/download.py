@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException
 
 from app.backend import config
 from app.backend import jobs as jm
+from app.backend.job_errors import JobSpawnError
 from app.backend.platform_open import open_path
 from app.backend.routers.prep import _sidecar, _start_prep_chain
 from app.backend.schemas import DownloadRequest, PrepRequest
@@ -32,7 +33,12 @@ def download_start(req: DownloadRequest) -> dict:
         args.append("--caption-file")
     if req.dryrun:
         args.append("--dryrun")
-    job = jm.start_sidecar("download", f"download {req.dataset}", args, dataset=req.dataset)
+    try:
+        job = jm.start_sidecar(
+            "download", f"download {req.dataset}", args, dataset=req.dataset
+        )
+    except JobSpawnError as exc:
+        raise HTTPException(500, str(exc)) from exc
     if not req.dryrun:
         # Post-download pipeline: frame-extract the media, cluster-drop
         # near-duplicate frames, materialize the unique ones into img/,

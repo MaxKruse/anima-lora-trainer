@@ -58,6 +58,43 @@ def test_write_record_round_trips(tmp_path):
     assert data["chain"]["id"] == "prep-1"
 
 
+def test_record_round_trips_training_request(tmp_path):
+    request = {
+        "dataset": "sample",
+        "type": "character",
+        "name": "Sample-Anima",
+        "batch_size": 2,
+        "runs": [],
+    }
+    job = _job(request=request)
+    job.status = "failed"
+    job.finished_at = 2.0
+    path = job_records.write_record(job, tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["request"] == request
+    jobs, _ = job_records.load_records(tmp_path)
+    assert jobs[0].request == request
+
+
+def test_load_records_tolerates_missing_or_invalid_request(tmp_path):
+    for i, mode in enumerate(("absent", "not-a-dict")):
+        job = _job(id=f"train-req-{i}", label=f"L{i}")
+        job.status = "completed"
+        job.finished_at = 2.0
+        path = job_records.write_record(job, tmp_path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if mode == "absent":
+            data.pop("request", None)
+        else:
+            data["request"] = "not a dict"
+        path.write_text(json.dumps(data), encoding="utf-8")
+    jobs, _ = job_records.load_records(tmp_path)
+    assert {j.id: j.request for j in jobs} == {
+        "train-req-0": None,
+        "train-req-1": None,
+    }
+
+
 def test_load_records_restore_jobs_and_mark_interrupted(tmp_path):
     done = _job()
     done.status = "completed"

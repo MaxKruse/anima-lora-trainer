@@ -9,7 +9,9 @@ import {
   errorHint,
   formatDuration,
   isActiveStatus,
+  isOomError,
   isTerminalStatus,
+  lowerBatchSize,
   mergeJobView,
 } from "../lib/jobs";
 import { usePolling } from "../lib/usePolling";
@@ -53,6 +55,7 @@ export default function Jobs({
           job={j}
           open={openJob === j.id}
           onToggle={() => onOpenChange(openJob === j.id ? null : j.id)}
+          onOpenJob={onOpenChange}
         />
       ))}
     </div>
@@ -91,10 +94,12 @@ function JobRow({
   job,
   open,
   onToggle,
+  onOpenJob,
 }: {
   job: JobView;
   open: boolean;
   onToggle: () => void;
+  onOpenJob: (id: string) => void;
 }) {
   const active = job.runs[0] ?? null;
   const pct =
@@ -161,17 +166,25 @@ function JobRow({
           {open ? "▴" : "▾"}
         </span>
       </button>
-      {open && <JobDetail job={job} />}
+      {open && <JobDetail job={job} onOpenJob={onOpenJob} />}
     </div>
   );
 }
 
-function JobDetail({ job }: { job: JobView }) {
+function JobDetail({
+  job,
+  onOpenJob,
+}: {
+  job: JobView;
+  onOpenJob: (id: string) => void;
+}) {
   const [live, setLive] = useState<JobView>(job);
   const [logs, setLogs] = useState<string[]>([]);
   const [streamClosed, setStreamClosed] = useState(false);
   const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [autoScroll, setAutoScroll] = useState(true);
   const [now, setNow] = useState(() => Date.now());
@@ -249,6 +262,7 @@ function JobDetail({ job }: { job: JobView }) {
 
   const running = isActiveStatus(live.status);
   const hint = errorHint(live.kind, live.error);
+  const retryBatch = isOomError(live.error) ? lowerBatchSize(live) : null;
 
   useEffect(() => {
     if (!running) return;
@@ -268,6 +282,20 @@ function JobDetail({ job }: { job: JobView }) {
       setCancelMsg("cancel requested - waiting for the process to stop");
     } catch (e) {
       setCancelMsg(readableError(e));
+    }
+  };
+
+  const retryLower = async () => {
+    if (retrying) return;
+    setRetrying(true);
+    setRetryError(null);
+    try {
+      const result = await api.retryLowerBatch(live.id);
+      onOpenJob(result.job_id);
+    } catch (e) {
+      setRetryError(readableError(e));
+    } finally {
+      setRetrying(false);
     }
   };
 
@@ -363,6 +391,22 @@ function JobDetail({ job }: { job: JobView }) {
               <div className="label">Error</div>
               {hint && (
                 <p className="mt-1 text-xs text-warn">{hint}</p>
+              )}
+              {retryBatch !== null && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    className="btn btn-sm btn-primary"
+                    onClick={() => void retryLower()}
+                    disabled={retrying}
+                  >
+                    Retry with batch size {retryBatch}
+                  </button>
+                  {retryError && (
+                    <span className="text-xs text-danger" role="alert">
+                      {retryError}
+                    </span>
+                  )}
+                </div>
               )}
               <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs text-danger">
                 {live.error}

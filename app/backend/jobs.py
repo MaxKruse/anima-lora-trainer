@@ -24,6 +24,7 @@ from app.backend import job_logs
 from app.backend import job_records
 from app.backend import job_scan
 from app.backend.config import DATASETS_DIR, JOBS_DIR, PROJECT_ROOT
+from app.backend.job_errors import JobSpawnError
 from app.backend.job_runtime import (
     Job,
     kill_tree,
@@ -221,50 +222,11 @@ def _poll_manifests(job: Job, stop: threading.Event) -> None:
 
 # ── Finalization ─────────────────────────────────────────────────────────
 
-def _finalize(job: Job, cancelled: bool) -> None:
-    if job.finished_at is not None:
-        return
-    if job._process is not None:
-        try:
-            job.exit_code = job._process.wait(timeout=5)
-        except Exception:
-            pass
-    # The stdout reader may still hold the last lines in the pipe; join it
-    # before deriving the error tail so failures report the real message.
-    reader = job._reader_thread
-    if reader is not None and reader is not threading.current_thread():
-        reader.join(timeout=2.0)
-    if job.kind == "train":
-        # Final manifest refresh: a fast run (the run already complete,
-        # an instant skip) can exit inside the poller's 1s tick window,
-        # before the poller collected the final statuses. The manifests are
-        # authoritative for training.
-        _collect_runs(job, rescan=True)
-    statuses = [r["status"] for r in job.runs]
-    error: str | None = None
-    if cancelled:
-        # A cancel was requested; the manifest may still say "running" if
-        # the tree had to be force-killed before kohya noticed the signal.
-        status = "cancelled"
-    elif job.runs:
-        # Training job: the manifests are authoritative.
-        if all(s == "completed" for s in statuses):
-            status = "completed"
-        else:
-            status = "failed"
-            tail = job.tail_lines(5)
-            error = "\n".join(tail) if tail else f"exit code {job.exit_code}"
-    elif job.exit_code == 0:
-        # Sidecar job (no manifests): exit code is authoritative.
-        status = "completed"
-    else:
-        status = "failed"
-        tail = job.tail_lines(5)
-        error = "\n".join(tail) if tail else f"exit code {job.exit_code}"
-    # Publish order: terminal status first, then the terminal snapshot, and
-    # only then finished_at. Readers key on finished_at != None to decide the
-    # job is over (the SSE loop yields done). With finished_at set last they
-    # can never observe a finished job that still reports "running".
+def _publish_terminal(job: Job, status: str, error: str | None) -> None:
+    """Publish order: terminal status first, then the terminal snapshot, and
+    only then finished_at. Readers key on finished_at != None to decide the
+    job is over (the SSE loop yields done). With finished_at set last they
+    can never observe a finished job that still reports "running"."""
     with job._cond:
         job.status = status
         job.error = error
@@ -274,6 +236,11 @@ def _finalize(job: Job, cancelled: bool) -> None:
     with job._cond:
         job.finished_at = time.time()
         job._cond.notify_all()
+
+
+def _finish_terminal(job: Job) -> None:
+    """Stop the poller, run on_finish once, persist the record and apply
+    retention."""
     # Terminal: stop the manifest poller (train jobs). It emits a status
     # snapshot every second and would otherwise run for the rest of the
     # backend's life, churning events and waking SSE clients forever.
@@ -299,7 +266,62 @@ def _finalize(job: Job, cancelled: bool) -> None:
     job_records.enforce_retention(JOBS_DIR, keep_ids=live)
 
 
-def _watch_process(job: Job, stop: threading.Event, cancelled: threading.Event) -> None:
+def _fail_job(job: Job, error: str) -> None:
+    """Finalize a job as failed without waiting on a process (spawn or
+    watcher failure), keeping the terminal publish order intact."""
+    if job.finished_at is not None:
+        return
+    _publish_terminal(job, "failed", error)
+    _finish_terminal(job)
+
+
+def _failure_error(job: Job) -> str:
+    tail = job.tail_lines(5)
+    return "\n".join(tail) if tail else f"exit code {job.exit_code}"
+
+
+def _terminal_outcome(job: Job, cancelled: bool) -> tuple[str, str | None]:
+    statuses = [r["status"] for r in job.runs]
+    if cancelled:
+        # A cancel was requested; the manifest may still say "running" if
+        # the tree had to be force-killed before kohya noticed the signal.
+        return "cancelled", None
+    if job.runs:
+        # Training job: the manifests are authoritative.
+        if all(s == "completed" for s in statuses):
+            return "completed", None
+        return "failed", _failure_error(job)
+    if job.exit_code == 0:
+        # Sidecar job (no manifests): exit code is authoritative.
+        return "completed", None
+    return "failed", _failure_error(job)
+
+
+def _finalize(job: Job, cancelled: bool) -> None:
+    if job.finished_at is not None:
+        return
+    if job._process is not None:
+        try:
+            job.exit_code = job._process.wait(timeout=5)
+        except Exception:
+            pass
+    # The stdout reader may still hold the last lines in the pipe; join it
+    # before deriving the error tail so failures report the real message.
+    reader = job._reader_thread
+    if reader is not None and reader is not threading.current_thread():
+        reader.join(timeout=2.0)
+    if job.kind == "train":
+        # Final manifest refresh: a fast run (the run already complete,
+        # an instant skip) can exit inside the poller's 1s tick window,
+        # before the poller collected the final statuses. The manifests are
+        # authoritative for training.
+        _collect_runs(job, rescan=True)
+    status, error = _terminal_outcome(job, cancelled)
+    _publish_terminal(job, status, error)
+    _finish_terminal(job)
+
+
+def _watch_loop(job: Job, stop: threading.Event, cancelled: threading.Event) -> None:
     while not stop.is_set():
         if job._process is None or job._process.poll() is not None:
             _finalize(job, cancelled.is_set())
@@ -325,21 +347,52 @@ def _watch_process(job: Job, stop: threading.Event, cancelled: threading.Event) 
         stop.wait(0.5)
 
 
+def _watch_process(job: Job, stop: threading.Event, cancelled: threading.Event) -> None:
+    try:
+        _watch_loop(job, stop, cancelled)
+    except Exception as exc:
+        # Never let a watcher crash leave the job starting/running forever.
+        if job._process is not None and job._process.poll() is None:
+            try:
+                kill_tree(job._process)
+            except Exception:
+                pass
+        _fail_job(job, f"job watcher failed: {exc}")
+
+
 # ── Starting jobs ────────────────────────────────────────────────────────
+
+def _spawn_error(job: Job, exc: Exception) -> JobSpawnError:
+    """Terminal-fail a job whose process could not spawn; returns the error
+    to raise."""
+    message = f"failed to start job: {exc}"
+    try:
+        _fail_job(job, message)
+    except Exception as finalize_exc:
+        print(
+            f"[studio] spawn-failure finalize for job {job.id} failed: "
+            f"{finalize_exc}",
+            file=sys.stderr,
+        )
+    return JobSpawnError(message)
+
 
 def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
     """Start the job's process and the reader/watcher threads."""
     creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-    job._process = subprocess.Popen(
-        cmd,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        bufsize=0,
-        creationflags=creationflags,
-        start_new_session=os.name != "nt",
-        env={**os.environ, "ANIMA_STUDIO_JOB_ID": job.id},
-    )
+    try:
+        job._process = subprocess.Popen(
+            cmd,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            bufsize=0,
+            creationflags=creationflags,
+            start_new_session=os.name != "nt",
+            env={**os.environ, "ANIMA_STUDIO_JOB_ID": job.id},
+        )
+    except Exception as exc:
+        raise _spawn_error(job, exc) from exc
     stop = threading.Event()
     cancelled = threading.Event()
     job._cancelled_evt = cancelled
@@ -485,7 +538,13 @@ def _train_lora_names(training_type: str, name: str, args: list[str]) -> list[st
     return names
 
 
-def start_training(dataset: str, training_type: str, name: str, args: list[str]) -> Job:
+def start_training(
+    dataset: str,
+    training_type: str,
+    name: str,
+    args: list[str],
+    request: dict | None = None,
+) -> Job:
     """Spawn scripts/train.py and track it. `args` are the CLI flags."""
     lora_names = _train_lora_names(training_type, name, args)
     # Clear stale cancel requests first: a cancel file left by an earlier run
@@ -503,6 +562,7 @@ def start_training(dataset: str, training_type: str, name: str, args: list[str])
         training_type=training_type,
         lora_names=lora_names,
         command=cmd,
+        request=request,
     )
     with _JOBS_LOCK:
         _JOBS[job.id] = job

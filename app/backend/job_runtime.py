@@ -26,6 +26,7 @@ class Job:
     training_type: str
     lora_names: list[str]  # cancel-file names (base output plus each run label)
     command: list[str]
+    request: dict | None = None  # TrainRequest payload of a training start
     status: str = "starting"  # starting|running|completed|failed|cancelled
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
@@ -105,6 +106,9 @@ class Job:
                 "label": self.label,
                 "dataset": self.dataset,
                 "training_type": self.training_type,
+                "request": (
+                    dict(self.request) if isinstance(self.request, dict) else None
+                ),
                 "status": self.status,
                 "started_at": self.started_at,
                 "finished_at": self.finished_at,

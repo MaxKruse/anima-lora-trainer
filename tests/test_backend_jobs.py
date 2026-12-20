@@ -215,6 +215,16 @@ def test_view_omits_log_lines(job_env):
     assert "log_tail" not in job.view()
 
 
+def test_view_exposes_saved_request(job_env):
+    request = {"dataset": "stub", "type": "character", "batch_size": 2, "runs": []}
+    job = jm.Job(
+        id="j-request", kind="train", label="Stub-Anima", dataset="stub",
+        training_type="character", lora_names=["Stub-Anima"], command=["stub"],
+        request=request,
+    )
+    assert job.view()["request"] == request
+
+
 def test_finalize_publishes_terminal_status_before_finished_at(job_env):
     """Readers key on finished_at != None to decide a job is over (the SSE
     loop yields done then). Every snapshot they can observe must already
@@ -308,6 +318,108 @@ def test_startup_sweep_removes_dead_artifacts_only(job_env):
     assert not list(jobs_dir.glob("job-*.json"))
     assert (jobs_dir / "Stub-Anima.cancel").exists()
     assert (jobs_dir / "notes.txt").exists()
+
+
+# ===========================================================================
+# Spawn failures never leave a job starting or running
+# ===========================================================================
+
+
+def _spawn_fails(monkeypatch):
+    def fail_popen(*args, **kwargs):
+        raise OSError("no such executable")
+
+    monkeypatch.setattr(jm.subprocess, "Popen", fail_popen)
+
+
+def _assert_terminal_failed(job, jobs_dir: Path):
+    assert job.status == "failed"
+    assert job.finished_at is not None
+    assert job.error and "failed to start job: no such executable" in job.error
+    assert job._process is None
+    record = json.loads((jobs_dir / f"{job.id}.json").read_text(encoding="utf-8"))
+    assert record["status"] == "failed"
+    assert record["finished_at"] is not None
+    assert "failed to start job: no such executable" in record["error"]
+    assert not any(
+        t.name in {f"job-{job.id}-watch", f"job-{job.id}-stream", f"job-{job.id}-poll"}
+        for t in threading.enumerate()
+    )
+
+
+def test_spawn_failure_marks_train_job_failed(job_env, monkeypatch):
+    _spawn_fails(monkeypatch)
+    with pytest.raises(RuntimeError) as exc:
+        jm.start_training(
+            "stub", "character", "Stub-Anima",
+            ["--type", "character", "--dataset", str(job_env["stub_ds"])],
+        )
+    assert "failed to start job: no such executable" in str(exc.value)
+    jobs = list(jm._JOBS.values())
+    assert len(jobs) == 1
+    _assert_terminal_failed(jobs[0], job_env["jobs_dir"])
+
+
+def test_spawn_failure_marks_sidecar_job_failed(job_env, monkeypatch):
+    _spawn_fails(monkeypatch)
+    with pytest.raises(RuntimeError):
+        jm.start_sidecar("prep", "prep probe", [sys.executable, "-c", "pass"])
+    jobs = list(jm._JOBS.values())
+    assert len(jobs) == 1
+    _assert_terminal_failed(jobs[0], job_env["jobs_dir"])
+
+
+def test_spawn_failure_marks_prep_chain_failed_without_advancing(
+    job_env, monkeypatch
+):
+    from app.backend.routers.prep import _start_prep_chain
+    from app.backend.schemas import PrepRequest
+
+    ds = job_env["datasets"] / "prep-spawn"
+    (ds / "downloads").mkdir(parents=True)
+    _spawn_fails(monkeypatch)
+    req = PrepRequest(dataset="prep-spawn", stages=["extract", "cluster"])
+
+    first = _start_prep_chain(req, ds, eager=False)
+
+    jobs = jm.chain_jobs(first.chain_id)
+    assert jobs, "the failed chain must still be visible"
+    assert all(j.status == "failed" for j in jobs)
+    assert all(j.finished_at is not None for j in jobs)
+    assert all(j.chain_index == 0 for j in jobs)
+    assert all(j.chain_error and "failed to start job" in j.chain_error for j in jobs)
+    assert first.status == "failed"
+    assert "failed to start job" in first.error
+
+
+def test_unexpected_watcher_error_finalizes_job_failed(job_env, monkeypatch):
+    def exploding_finalize(job, cancelled):
+        raise RuntimeError("watcher boom")
+
+    monkeypatch.setattr(jm, "_finalize", exploding_finalize)
+    cmd = [sys.executable, "-c", "import time; time.sleep(0.2); print('hi')"]
+    job = jm.start_sidecar("prep", "probe", cmd)
+    assert wait_for(lambda: job.status in TERMINAL, 10), job.status
+    assert job.status == "failed"
+    assert job.error and "watcher boom" in job.error
+    assert job.finished_at is not None
+    record_path = job_env["jobs_dir"] / f"{job.id}.json"
+
+    def read_record():
+        # The terminal snapshot is published before the record is rewritten;
+        # on Windows the replace can briefly hold the file open.
+        try:
+            return json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    assert wait_for(
+        lambda: (read_record() or {}).get("status") == "failed", 10
+    ), read_record()
+    record = read_record()
+    assert record["status"] == "failed"
+    assert record["finished_at"] is not None
+    assert "watcher boom" in record["error"]
 
 
 # ===========================================================================

@@ -9,8 +9,10 @@ from app.backend import config
 from app.backend import datasets as ds
 from app.backend import jobs as jm
 from app.backend import preflight
+from app.backend.job_errors import JobSpawnError, is_oom_error
 from app.backend.paths import check_dataset_name
 from app.backend.schemas import TrainRequest
+from pydantic import ValidationError
 from scripts.naming import PLAN_RUN_LABELS
 
 router = APIRouter()
@@ -144,8 +146,8 @@ def train_defaults(
     }
 
 
-@router.post("/train")
-def train_start(req: TrainRequest) -> dict:
+def _start_train(req: TrainRequest) -> jm.Job:
+    """Run the shared training gates and spawn the job."""
     check_dataset_name(req.dataset)
     ds_dir = config.DATASETS_DIR / req.dataset
     if not ds_dir.is_dir():
@@ -177,9 +179,74 @@ def train_start(req: TrainRequest) -> dict:
             status_code=409, detail="a training job is already running (one GPU)"
         )
     try:
-        job = jm.start_training(req.dataset, req.type, lora_name, args)
+        return jm.start_training(
+            req.dataset, req.type, lora_name, args, request=req.model_dump()
+        )
+    except JobSpawnError as exc:
+        raise HTTPException(500, str(exc)) from exc
     finally:
         # The slot is held only across the spawn (also on failure): from
         # here the live job itself answers 409 via reserve's liveness check.
         jm.release_train_slot()
+
+
+@router.post("/train")
+def train_start(req: TrainRequest) -> dict:
+    job = _start_train(req)
     return {"job_id": job.id}
+
+
+def _type_default_batch_size(training_type: object) -> int:
+    from scripts.constants import CHARACTER_DEFAULTS, CONCEPT_DEFAULTS, STYLE_DEFAULTS
+
+    defaults = {
+        "character": CHARACTER_DEFAULTS,
+        "style": STYLE_DEFAULTS,
+        "concept": CONCEPT_DEFAULTS,
+    }
+    table = defaults.get(training_type if isinstance(training_type, str) else "")
+    return int((table or CHARACTER_DEFAULTS)["batch_size"])
+
+
+def _effective_batch_size(request: dict) -> int:
+    batch = request.get("batch_size")
+    if isinstance(batch, int) and not isinstance(batch, bool) and batch > 0:
+        return batch
+    return _type_default_batch_size(request.get("type"))
+
+
+@router.post("/jobs/{job_id}/retry-lower")
+def retry_lower_batch(job_id: str) -> dict:
+    """Retry a failed OOM train job with half the effective batch size,
+    reusing its saved request without re-running validation."""
+    job = jm.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    if job.kind != "train":
+        raise HTTPException(400, "only failed training jobs can be retried")
+    if job.status != "failed":
+        raise HTTPException(
+            409, f"job is {job.status} - only failed jobs can be retried"
+        )
+    if not is_oom_error(job.error):
+        raise HTTPException(400, "the job did not fail with an out-of-memory error")
+    if not isinstance(job.request, dict) or not job.request:
+        raise HTTPException(
+            400, "no saved training request for this job - start a new run"
+        )
+    request = dict(job.request)
+    effective = _effective_batch_size(request)
+    if effective <= 1:
+        raise HTTPException(400, "batch size is already 1 - cannot lower it further")
+    lowered = max(1, effective // 2)
+    request["batch_size"] = lowered
+    try:
+        req = TrainRequest.model_validate(request)
+    except ValidationError as exc:
+        raise HTTPException(400, f"saved training request is invalid: {exc}") from exc
+    new_job = _start_train(req)
+    return {
+        "job_id": new_job.id,
+        "batch_size": lowered,
+        "previous_batch_size": effective,
+    }

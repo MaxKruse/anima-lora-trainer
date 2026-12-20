@@ -49,7 +49,12 @@ proxies `/api` to `127.0.0.1:10200`.
   jobs (history from a previous backend lifetime, 0.13) seed their log pane
   from `GET /api/jobs/<id>/log` instead. The error panel shows one short
   actionable hint above the raw tail (`errorHint` in `lib/jobs.ts`: CUDA OOM,
-  disk full, missing base models, download failures). The log
+  disk full, missing base models, download failures). When the OOM hint
+  applies to a failed train job whose saved request allows lowering
+  (`lowerBatchSize`), the panel also shows a "Retry with batch size N"
+  button: it calls `POST /api/jobs/<id>/retry-lower` (disabled while in
+  flight), surfaces a readable error on failure, and opens the new job
+  through the `onOpenJob` callback on success. The log
   auto-follows until the user scrolls up ("Follow output" restores it); copy
   log and cancel (shows "Cancelling...") are available. If the stream drops,
   the detail falls back to the 2s list poll without letting stale snapshots
@@ -79,7 +84,8 @@ proxies `/api` to `127.0.0.1:10200`.
   `defaultAdvanced`, `planSummary`.
 - `lib/jobs.ts` holds status classifiers, `mergeJobView`, `appendLogLine`,
   `classifyEventId`, `detectFinishedJobs`, `formatDuration`, `errorHint`
-  (0.13).
+  (0.13), and the 0.15 OOM helpers `isOomError` and `lowerBatchSize`
+  (mirrors `app/backend/job_errors.py` and the retry-lower route).
 - `lib/errors.ts` turns API/body errors into readable text; `lib/storage.ts`
   provides safe localStorage JSON helpers; `lib/latest.ts` provides the
   monotonic `LatestGate` used to discard stale async results.
