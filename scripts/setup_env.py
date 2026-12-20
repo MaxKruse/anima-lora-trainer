@@ -88,11 +88,6 @@ _REQUIRED_DEPS = [
     "diffusers[torch]",
     "safetensors",
     "bitsandbytes",
-    "lion-pytorch",
-    "pytorch-optimizer",
-    "prodigyopt",
-    "prodigy-plus-schedule-free",
-    "schedulefree",
     "sentencepiece",
     "toml",
     "rich",
@@ -106,6 +101,8 @@ _REQUIRED_DEPS = [
     "imagesize",
     "triton-windows>=3.7.0.post26",
     "matplotlib",
+    "fastapi",
+    "uvicorn[standard]",
 ]
 
 _PYPROJECT_TEMPLATE = """\
@@ -113,7 +110,7 @@ _PYPROJECT_TEMPLATE = """\
 name = "lora-matrix-trainer"
 version = "0.1.0"
 requires-python = ">=3.10"
-description = "Train Anima character and style LoRA models via CLI"
+description = "Train Anima character, style and concept LoRA models via CLI"
 readme = "README.md"
 license = "MIT"
 dependencies = [
@@ -122,6 +119,26 @@ dependencies = [
 
 [project.scripts]
 lora-train = "scripts.train:main"
+
+# Lint gate: pinned rule set so findings cannot drift with ruff releases.
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = [
+    ".*",
+    "*.egg",
+    "build",
+    "dist",
+    "node_modules",
+    "target",
+    "sd-scripts",
+    "tools",
+    "datasets",
+    "models",
+    "jobs",
+]
 
 [dependency-groups]
 dev = [

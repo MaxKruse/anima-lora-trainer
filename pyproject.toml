@@ -2,7 +2,7 @@
 name = "lora-matrix-trainer"
 version = "0.1.0"
 requires-python = ">=3.10"
-description = "Train Anima character and style LoRA models via CLI"
+description = "Train Anima character, style and concept LoRA models via CLI"
 readme = "README.md"
 license = "MIT"
 dependencies = [
@@ -13,11 +13,6 @@ dependencies = [
     "diffusers[torch]",
     "safetensors",
     "bitsandbytes",
-    "lion-pytorch",
-    "pytorch-optimizer",
-    "prodigyopt",
-    "prodigy-plus-schedule-free",
-    "schedulefree",
     "sentencepiece",
     "toml",
     "rich",
@@ -43,6 +38,22 @@ lora-train = "scripts.train:main"
 # ruff is intentionally NOT a project dependency (the repo .venv is not touched).
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+norecursedirs = [
+    ".*",
+    "*.egg",
+    "build",
+    "dist",
+    "node_modules",
+    "target",
+    "sd-scripts",
+    "tools",
+    "datasets",
+    "models",
+    "jobs",
+]
 
 [dependency-groups]
 dev = [

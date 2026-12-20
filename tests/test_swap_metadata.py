@@ -2,7 +2,6 @@
 
 import json
 import struct
-import tempfile
 from pathlib import Path
 
 from scripts.swap_metadata import (
@@ -327,9 +326,6 @@ class TestSwapMetadataOnAll:
         dirty_freq = {"non_dominant": {"1girl": 3}}
         model = work_dir / "test.safetensors"
         _create_minimal_safetensors(model, dirty_freq)
-
-        # Read original file size (header + no weights)
-        original_size = model.stat().st_size
 
         swap_metadata_on_all(str(work_dir), str(img_dir))
 

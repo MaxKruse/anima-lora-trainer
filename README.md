@@ -54,7 +54,7 @@ After `uv sync`, the following command is registered and available from the venv
 
 | Command | Description |
 |---------|-------------|
-| `lora-train` | Train LoRAs (character or style) |
+| `lora-train` | Train LoRAs (character, style or concept) |
 
 Use it with `uv run` (no activation needed):
 ```bash

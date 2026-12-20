@@ -16,9 +16,7 @@ from PIL import Image
 from scripts.constants import (
     CHARACTER_DEFAULTS,
     CONCEPT_DEFAULTS,
-    IMAGE_EXTENSIONS,
     MAX_IMAGES_BASE,
-    MAX_IMAGES_PER_FOLDER,
     MAX_IMAGES_PER_OUTFIT,
     MIN_IMAGES_PER_FOLDER,
     SHARED_DEFAULTS,
@@ -346,11 +344,11 @@ def validate_dataset(
     out_dir = path / "out"
 
     if not img_dir.exists():
-        print(f"\n  ERROR: Missing 'img/' subdirectory in dataset folder.", file=sys.stderr)
-        print(f"\n  Expected structure:", file=sys.stderr)
+        print("\n  ERROR: Missing 'img/' subdirectory in dataset folder.", file=sys.stderr)
+        print("\n  Expected structure:", file=sys.stderr)
         print(f"    {path}/", file=sys.stderr)
-        print(f"      img/     <- training images + .txt captions", file=sys.stderr)
-        print(f"      out/     <- training output (created automatically)", file=sys.stderr)
+        print("      img/     <- training images + .txt captions", file=sys.stderr)
+        print("      out/     <- training output (created automatically)", file=sys.stderr)
         return False, ["Missing img/ subdirectory"]
 
     if not out_dir.exists():

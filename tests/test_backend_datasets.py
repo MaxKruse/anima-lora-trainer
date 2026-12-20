@@ -96,3 +96,40 @@ def test_scan_ignores_work_dir_leftovers(dataset_root: Path):
 
     assert len(status["loras"]) == 1
     assert status["loras"][0]["path"] == "out/Sample-A.safetensors"
+
+
+def test_scan_exposes_kept_work_dir_checkpoints(dataset_root: Path):
+    dataset = dataset_root / "sample"
+    out = dataset / "out"
+    work = out / ".work" / "A"
+    work.mkdir(parents=True)
+    (out / "Sample-A.safetensors").write_bytes(b"final")
+    checkpoint = work / "Sample-A-step00000400.safetensors"
+    checkpoint.write_bytes(b"checkpoint")
+    (work / "Sample-A.safetensors").write_bytes(b"final copy")
+
+    status = ds.scan_dataset("sample")
+
+    by_path = {lora["path"]: lora for lora in status["loras"]}
+    assert set(by_path) == {
+        "out/Sample-A.safetensors",
+        "out/.work/A/Sample-A-step00000400.safetensors",
+    }
+    assert by_path["out/Sample-A.safetensors"]["is_checkpoint"] is False
+    assert by_path["out/.work/A/Sample-A-step00000400.safetensors"]["is_checkpoint"] is True
+
+
+def test_scan_recognizes_checkpoint_only_at_numeric_suffix(dataset_root: Path):
+    dataset = dataset_root / "sample"
+    out = dataset / "out"
+    out.mkdir(parents=True)
+    (out / "My-step-lora.safetensors").write_bytes(b"final")
+    (out / "My-step-lora-step00000400.safetensors").write_bytes(b"checkpoint")
+
+    status = ds.scan_dataset("sample")
+
+    flags = {lora["name"]: lora["is_checkpoint"] for lora in status["loras"]}
+    assert flags == {
+        "My-step-lora": False,
+        "My-step-lora-step00000400": True,
+    }

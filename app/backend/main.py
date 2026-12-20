@@ -49,7 +49,7 @@ class ValidateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     training_type: str = "character"
-    batch_size: int = 4
+    batch_size: int = Field(default=4, gt=0)
 
 
 class CaptionRequest(BaseModel):
@@ -73,9 +73,10 @@ def _check_dataset_name(name: str) -> None:
     """Reject dataset names that could escape DATASETS_DIR (400).
 
     '.'/'..' climb out of the datasets root; separators and drive-letter
-    prefixes point somewhere else entirely. Every /api/datasets/<name>
-    route runs this first - the routes are where a browser can steer the
-    name (ds.safe_dataset_path roots at DATASETS_DIR / name unchecked).
+    prefixes point somewhere else entirely. Every API route accepting a
+    dataset name - path, query, or JSON body - runs this before building a
+    filesystem path (ds.safe_dataset_path roots at DATASETS_DIR / name
+    unchecked).
     """
     if (
         name in (".", "..")
@@ -156,14 +157,14 @@ class RunSpec(BaseModel):
     # must stay file-name-safe; the trainer's _parse_run_plan enforces the
     # same charset.
     label: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_-]{1,16}$")
-    max_steps: int | None = None
+    max_steps: int | None = Field(default=None, gt=0)
     learning_rate: float | None = None
 
     @field_validator("learning_rate")
     @classmethod
-    def _finite_learning_rate(cls, v: float | None) -> float | None:
-        if v is not None and not math.isfinite(v):
-            raise ValueError("learning_rate must be a finite number")
+    def _positive_finite_learning_rate(cls, v: float | None) -> float | None:
+        if v is not None and (not math.isfinite(v) or v <= 0):
+            raise ValueError("learning_rate must be a finite positive number")
         return v
 
 
@@ -173,12 +174,12 @@ class TrainRequest(BaseModel):
     dataset: str
     type: Literal["character", "style", "concept"]
     name: str | None = None
-    network_dim: int | None = None
+    network_dim: int | None = Field(default=None, gt=0)
     alpha: float | None = None
     lr: float | None = None
-    batch_size: int | None = None
-    max_steps: int | None = None
-    repeats: int | None = None
+    batch_size: int | None = Field(default=None, gt=0)
+    max_steps: int | None = Field(default=None, gt=0)
+    repeats: int | None = Field(default=None, ge=0)
     rebalance: bool | None = None  # None = default (on); False → --no-rebalance-buckets
     vae_2d: bool | None = None  # None = default (on); False → --no-qwen-image-vae-2d
     compile: bool | None = None  # None = default (off); True → --compile
@@ -187,11 +188,11 @@ class TrainRequest(BaseModel):
     # Independent A/B/C... runs. The flat lr/max_steps fields must be absent.
     runs: list[RunSpec] = []
 
-    @field_validator("lr")
+    @field_validator("lr", "alpha")
     @classmethod
-    def _finite_lr(cls, v: float | None) -> float | None:
-        if v is not None and not math.isfinite(v):
-            raise ValueError("lr must be a finite number")
+    def _positive_finite(cls, v: float | None) -> float | None:
+        if v is not None and (not math.isfinite(v) or v <= 0):
+            raise ValueError("must be a finite positive number")
         return v
 
     @field_validator("name")
@@ -296,9 +297,19 @@ def train_defaults(
     """Return the effective one-phase Automagic3 plan for a run preview."""
     if type not in ("character", "style", "concept"):
         raise HTTPException(400, "type must be character, style or concept")
+    if batch_size < 1:
+        raise HTTPException(400, "batch_size must be at least 1")
+    if max_steps is not None and max_steps < 1:
+        raise HTTPException(400, "max_steps must be at least 1")
+    if learning_rate is not None and (
+        not math.isfinite(learning_rate) or learning_rate <= 0
+    ):
+        raise HTTPException(400, "learning_rate must be a finite positive number")
     from scripts.constants import CHARACTER_DEFAULTS, CONCEPT_DEFAULTS, STYLE_DEFAULTS
     from scripts.validation import build_training_phases, calculate_max_steps, calculate_repeats
 
+    if dataset:
+        _check_dataset_name(dataset)
     defaults = {
         "character": CHARACTER_DEFAULTS,
         "style": STYLE_DEFAULTS,
@@ -328,6 +339,7 @@ def train_defaults(
 
 @router.post("/train")
 def train_start(req: TrainRequest) -> dict:
+    _check_dataset_name(req.dataset)
     ds_dir = DATASETS_DIR / req.dataset
     if not ds_dir.is_dir():
         raise HTTPException(status_code=404, detail="dataset not found")
@@ -546,6 +558,7 @@ def _open_path(path: Path) -> None:
 
 @router.post("/prep")
 def prep_start(req: PrepRequest) -> dict:
+    _check_dataset_name(req.dataset)
     ds_dir = DATASETS_DIR / req.dataset
     if not ds_dir.is_dir():
         raise HTTPException(404, "dataset not found")

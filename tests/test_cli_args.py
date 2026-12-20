@@ -81,6 +81,26 @@ def test_nan_lr_rejected():
         _parse(["--lr", "nan"])
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--lr", "0"],
+        ["--lr", "-0.001"],
+        ["--lr", "inf"],
+        ["--alpha", "0"],
+        ["--alpha", "nan"],
+        ["--batch-size", "0"],
+        ["--network-dim", "0"],
+        ["--max-steps", "0"],
+        ["--max-steps", "-5"],
+        ["--repeats", "-1"],
+    ],
+)
+def test_nonpositive_or_nonfinite_training_numbers_rejected(argv):
+    with pytest.raises(SystemExit):
+        _parse(argv)
+
+
 def test_concept_uses_automagic3_default():
     parser = build_parser()
     args = parser.parse_args(["--type", "concept", "--dataset", "datasets/x"])

@@ -1,7 +1,17 @@
 """Tests for pyproject.toml generator (scripts/setup_env.py)."""
 
-import pytest
+from pathlib import Path
+
 from scripts.setup_env import generate_pyproject_toml
+
+CANONICAL_PYPROJECT = Path(__file__).resolve().parent.parent / "pyproject.toml"
+UNUSED_OPTIMIZERS = [
+    "lion-pytorch",
+    "pytorch-optimizer",
+    "prodigyopt",
+    "prodigy-plus-schedule-free",
+    "schedulefree",
+]
 
 
 class TestGeneratePyprojectToml:
@@ -33,36 +43,38 @@ class TestGeneratePyprojectToml:
                 break
         assert sources_found, "No torch source routing found"
 
-    def test_generated_toml_contains_all_required_dependencies(self, tmp_path):
+    def test_generated_dependencies_match_canonical_pyproject(self, tmp_path):
         output_path = tmp_path / "pyproject.toml"
         generate_pyproject_toml(str(output_path), "cu128")
 
-        content = output_path.read_text()
-        required_deps = [
-            "torch",
-            "torchvision",
-            "accelerate",
-            "transformers",
-            "diffusers",
-            "safetensors",
-            "bitsandbytes",
-            "lion-pytorch",
-            "pytorch-optimizer",
-            "prodigyopt",
-            "rich",
-            "numpy",
-            "einops",
-            "opencv-python",
-            "ftfy",
-            "huggingface-hub",
-            "tensorboard",
-            "voluptuous",
-            "imagesize",
-            "triton-windows",
-            "matplotlib",
-        ]
-        for dep in required_deps:
-            assert dep in content, f"Missing dependency: {dep}"
+        import toml
+
+        generated = toml.loads(output_path.read_text())
+        canonical = toml.loads(CANONICAL_PYPROJECT.read_text(encoding="utf-8"))
+        assert set(generated["project"]["dependencies"]) == set(
+            canonical["project"]["dependencies"]
+        )
+
+    def test_generated_dependencies_exclude_unused_optimizers(self, tmp_path):
+        output_path = tmp_path / "pyproject.toml"
+        generate_pyproject_toml(str(output_path), "cu130")
+
+        import toml
+
+        generated = toml.loads(output_path.read_text())
+        for package in UNUSED_OPTIMIZERS:
+            assert package not in generated["project"]["dependencies"]
+
+    def test_generated_tool_configs_match_canonical_pyproject(self, tmp_path):
+        output_path = tmp_path / "pyproject.toml"
+        generate_pyproject_toml(str(output_path), "cu128")
+
+        import toml
+
+        generated = toml.loads(output_path.read_text())
+        canonical = toml.loads(CANONICAL_PYPROJECT.read_text(encoding="utf-8"))
+        for section in ("ruff", "pytest"):
+            assert generated["tool"].get(section) == canonical["tool"].get(section)
 
     def test_generated_toml_has_cli_entry_points(self, tmp_path):
         """Generated toml must keep the registered CLI commands."""

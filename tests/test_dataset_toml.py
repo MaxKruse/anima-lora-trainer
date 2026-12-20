@@ -1,6 +1,5 @@
 """Tests for dataset TOML generator."""
 
-import os
 import pytest
 import toml
 from scripts.dataset_toml import generate_dataset_toml

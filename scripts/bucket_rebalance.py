@@ -174,16 +174,6 @@ def _find_crop_targets(dominant_bucket, dominant_members, all_buckets, reso_step
     by kohya's bucket_no_upscale logic.
     """
     dw, dh = dominant_bucket
-    avg_w, avg_h = dw, dh
-    if dominant_members:
-        sizes = []
-        for path in dominant_members[:20]:
-            img = _imread(path)
-            if img is not None:
-                sizes.append((img.shape[1], img.shape[0]))
-        if sizes:
-            avg_w = int(sum(s[0] for s in sizes) / len(sizes))
-            avg_h = int(sum(s[1] for s in sizes) / len(sizes))
 
     def _kohya_assigns_to(target):
         """Find which existing bucket kohya would assign an image to."""

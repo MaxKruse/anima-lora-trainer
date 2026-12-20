@@ -268,6 +268,30 @@ class TestDatasetNameGuard:
         for url in ("/api/datasets/a%5Cb", "/api/datasets/C%3A", "/api/datasets/c%3Ax"):
             assert studio.client.get(url).status_code == 400, url
 
+    def test_defaults_query_uses_the_same_name_guard(self, studio):
+        r = studio.client.get("/api/defaults", params={"dataset": "../outside"})
+
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"] == "invalid dataset name"
+
+    def test_train_body_uses_the_same_name_guard(self, studio):
+        r = studio.client.post(
+            "/api/train",
+            json={"dataset": "../missing", "type": "character"},
+        )
+
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"] == "invalid dataset name"
+
+    def test_prep_body_uses_the_same_name_guard(self, studio):
+        r = studio.client.post(
+            "/api/prep",
+            json={"dataset": "../missing", "stages": []},
+        )
+
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"] == "invalid dataset name"
+
 
 def test_caption_save_and_delete(studio):
     dataset = studio.datasets / "captioned"
@@ -293,6 +317,15 @@ def test_caption_save_and_delete(studio):
     assert response.status_code == 200, response.text
     assert response.json()["caption"] is None
     assert not (img / "one.txt").exists()
+
+
+def test_validate_rejects_nonpositive_batch_size(studio):
+    r = studio.client.post(
+        "/api/datasets/validate-guard/validate",
+        json={"batch_size": 0},
+    )
+
+    assert r.status_code == 422, r.text
 
 
 def test_non_eager_prep_preflight_failure_is_visible(studio):
@@ -359,6 +392,22 @@ class TestDefaults:
         assert body["phases"][0]["steps"] == 400
         assert body["phases"][0]["learning_rate"] == 0.0001
         assert body["phases"][0]["scheduler"] == "constant"
+
+    @pytest.mark.parametrize(
+        "params",
+        [
+            {"batch_size": 0},
+            {"batch_size": -1},
+            {"max_steps": 0},
+            {"max_steps": -10},
+            {"learning_rate": 0},
+            {"learning_rate": -0.0001},
+        ],
+    )
+    def test_defaults_reject_nonpositive_numbers(self, studio, params):
+        r = studio.client.get("/api/defaults", params={"type": "character", **params})
+
+        assert r.status_code == 400, r.text
 
 
 # ===========================================================================
@@ -507,6 +556,30 @@ class TestTrainRunPlan:
                 headers={"content-type": "application/json"},
             )
             assert r.status_code == 422, r.text
+
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"lr": 0},
+            {"lr": -0.0001},
+            {"alpha": 0},
+            {"alpha": -1},
+            {"batch_size": 0},
+            {"max_steps": 0},
+            {"network_dim": 0},
+            {"repeats": -1},
+            {"runs": [{"max_steps": 0}]},
+            {"runs": [{"learning_rate": 0}]},
+            {"runs": [{"learning_rate": -0.0001}]},
+        ],
+    )
+    def test_nonpositive_train_numbers_rejected(self, studio, fields):
+        r = studio.client.post(
+            "/api/train",
+            json={"dataset": "not-reached", "type": "character", **fields},
+        )
+
+        assert r.status_code == 422, r.text
 
 
 # ===========================================================================

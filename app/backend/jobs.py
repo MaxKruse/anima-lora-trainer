@@ -6,9 +6,9 @@ the training run writes (authoritative step/phase/loss, updated every 20
 steps) plus tensorboard events (live loss curve, read every 2s).
 
 All job state is in-memory. Across backend restarts, incomplete runs are
-re-surfaced from their manifests on disk (read-only); resuming one is just
-starting a new train job for the same dataset + name (the CLI auto-resumes
-completed phases).
+re-surfaced from their manifests on disk (read-only); restarting one is just
+starting a new train job for the same dataset + name (an incomplete run
+restarts its single Automagic3 run from the beginning).
 """
 
 import json
@@ -337,7 +337,7 @@ def _finalize(job: Job, cancelled: bool) -> None:
         except Exception:
             pass
     if job.kind == "train":
-        # Final manifest refresh: a fast run (every phase already complete,
+        # Final manifest refresh: a fast run (the run already complete,
         # an instant skip) can exit inside the poller's 1s tick window,
         # before the poller collected the final statuses. The manifests are
         # authoritative for training.

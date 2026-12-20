@@ -246,17 +246,27 @@ Examples:
     return parser
 
 
+def _parse_positive_float(raw: str, flag: str) -> float:
+    """Parse a finite, strictly positive float or exit with a readable error."""
+    value = float(raw)
+    if not math.isfinite(value) or value <= 0:
+        raise SystemExit(f"ERROR: {flag} must be a finite positive number.")
+    return value
+
+
+def _parse_int_at_least(raw: str, flag: str, minimum: int) -> int:
+    """Parse an integer at or above ``minimum`` or exit with a readable error."""
+    value = int(raw)
+    if value < minimum:
+        raise SystemExit(f"ERROR: {flag} must be an integer >= {minimum}.")
+    return value
+
+
 def _parse_learning_rate(args: argparse.Namespace, td: dict[str, Any]) -> float:
-    """LR with a finite guard: NaN/inf pass a <= 0 check and would flow
-    into the phase plan and training."""
-    lr = (
-        float(args.learning_rate)
-        if args.learning_rate is not None
-        else td["learning_rate"]
-    )
-    if not math.isfinite(lr):
-        raise SystemExit("ERROR: --lr must be a finite number.")
-    return lr
+    """Use the type default unless a positive, finite --lr override is given."""
+    if args.learning_rate is None:
+        return td["learning_rate"]
+    return _parse_positive_float(args.learning_rate, "--lr")
 
 
 def parse_params(
@@ -270,13 +280,24 @@ def parse_params(
     max_steps is always None so that run_single_training can auto-calculate from batch_size.
     """
     td = _type_defaults(training_type)
+    repeats = args.repeats
+    if repeats is not None and repeats < 0:
+        raise SystemExit("ERROR: --repeats must be zero or greater.")
 
     return {
-        "network_dim": int(args.network_dim) if args.network_dim is not None else td["network_dim"],
-        "network_alpha": float(args.alpha),
+        "network_dim": (
+            _parse_int_at_least(args.network_dim, "--network-dim", 1)
+            if args.network_dim is not None
+            else td["network_dim"]
+        ),
+        "network_alpha": _parse_positive_float(args.alpha, "--alpha"),
         "learning_rate": _parse_learning_rate(args, td),
-        "batch_size": int(args.batch_size),
-        "max_steps": int(args.max_steps) if args.max_steps is not None else None,
+        "batch_size": _parse_int_at_least(args.batch_size, "--batch-size", 1),
+        "max_steps": (
+            _parse_int_at_least(args.max_steps, "--max-steps", 1)
+            if args.max_steps is not None
+            else None
+        ),
         "optimizer": td["optimizer"],
         "scheduler": td["scheduler"],
         "resolution": int(args.resolution),
@@ -288,7 +309,7 @@ def parse_params(
         "cache_text_encoder": args.cache_text_encoder,
         "caption_tag_dropout_rate": args.caption_dropout,
         "keep_tokens": args.keep_tokens,
-        "repeats": args.repeats,
+        "repeats": repeats,
         "rebalance_buckets": args.rebalance_buckets,
         "bucket_dominance_threshold": args.bucket_dominance_threshold,
         "bucket_rebalance_max_aug": args.bucket_rebalance_max_aug,

@@ -5,6 +5,7 @@ training stack just to list datasets.
 """
 
 import json
+import re
 from pathlib import Path
 
 import imagesize
@@ -13,6 +14,7 @@ from app.backend.config import DATASETS_DIR
 from scripts.dataset_fingerprint import dataset_fingerprint
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".gif", ".jfif", ".tiff"}
+_CHECKPOINT_SUFFIX = re.compile(r"-step\d+$")
 
 
 def _count_files(directory: Path, exts: set[str]) -> int:
@@ -36,9 +38,10 @@ def _scan_loras(out: Path, dataset: Path) -> list[dict]:
     loras = []
     legacy_config = out / "training_config.json"
     for model in sorted(out.rglob("*.safetensors")):
-        # train.py copies the final model out of the run's .work dir; the
-        # copy left there is an intermediate, not a second result.
-        if ".work" in model.relative_to(out).parts:
+        is_checkpoint = _CHECKPOINT_SUFFIX.search(model.stem) is not None
+        # Kept checkpoints live under .work; the final model is copied out,
+        # so a final-shaped file there is only an intermediate.
+        if ".work" in model.relative_to(out).parts and not is_checkpoint:
             continue
         chart = model.parent / f"{model.stem}_training_chart.png"
         run_config = model.parent / f"{model.stem}_training_config.json"
@@ -49,7 +52,7 @@ def _scan_loras(out: Path, dataset: Path) -> list[dict]:
                 "name": model.stem,
                 "file": model.name,
                 "path": model.relative_to(dataset).as_posix(),
-                "is_checkpoint": "-step" in model.name,
+                "is_checkpoint": is_checkpoint,
                 "size_mb": round(model.stat().st_size / 1e6, 1),
                 "modified": model.stat().st_mtime,
                 "chart": chart.relative_to(dataset).as_posix() if chart.is_file() else None,

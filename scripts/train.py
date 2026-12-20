@@ -32,28 +32,27 @@ if sys.platform == "win32":
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
 
-from scripts.bucket_rebalance import (
+from scripts.bucket_rebalance import (  # noqa: E402
     maybe_build_bucket_rebalance_subset,
 )
-from scripts.cli_args import (
+from scripts.cli_args import (  # noqa: E402
     build_parser,
     derive_lora_name,
     ensure_dataset,
     parse_params,
 )
-from scripts.constants import (
+from scripts.constants import (  # noqa: E402
     IMAGE_EXTENSIONS,
     MODEL_PATHS,
     PLAN_RUN_LABELS,
-    PROJECT_ROOT,
 )
-from scripts.dataset_toml import (
+from scripts.dataset_toml import (  # noqa: E402
     discover_subsets,
     generate_dataset_toml,
 )
-from scripts.coverage_model import plan_for_repeats
-from scripts.util import write_json
-from scripts.validation import (
+from scripts.coverage_model import plan_for_repeats  # noqa: E402
+from scripts.util import write_json  # noqa: E402
+from scripts.validation import (  # noqa: E402
     build_training_phases,
     calculate_max_steps,
     calculate_repeats,
@@ -64,13 +63,13 @@ from scripts.validation import (
     relative_keep_points,
     validate_dataset,
 )
-from scripts.training_chart import (
+from scripts.training_chart import (  # noqa: E402
     generate_png_chart,
     parse_multi_phase_events,
     print_training_summary,
 )
-from scripts.swap_metadata import swap_metadata_on_all
-from scripts.zip_training_data import zip_training_data
+from scripts.swap_metadata import swap_metadata_on_all  # noqa: E402
+from scripts.zip_training_data import zip_training_data  # noqa: E402
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(
