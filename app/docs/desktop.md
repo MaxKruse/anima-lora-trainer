@@ -1,0 +1,94 @@
+# Desktop shell (`app/desktop/`)
+
+Tauri v2 shell under `src-tauri/`; the backend supervisor lives in
+`src-tauri/src/main.rs` (split into modules where practical - keep the
+lifecycle invariants below).
+
+## Startup and supervision
+
+1. Probe `/api/health` first. If a backend already listens on `:10200` (manual
+   run, or left over from a force-killed instance), the app **adopts** it
+   instead of fighting for the port; quitting then leaves that process alone.
+2. Otherwise resolve the runtime root, in order: `ANIMA_ROOT` env -> CWD if it
+   holds `scripts/train.py` + `pyproject.toml` + `uv.lock` -> bundled resources
+   -> `C:\Dev\anima-lora-trainer` last-resort dev fallback.
+3. Require **uv** (PATH scan, then `%USERPROFILE%\.local\bin` / `.cargo\bin`).
+   Missing uv shows a dedicated page with winget/PowerShell install
+   instructions + Retry; never a crash loop.
+4. Spawn the backend, wait for `/api/health` (child exit is detected via the
+   shell event stream closing), then navigate the window to
+   `http://127.0.0.1:10200`.
+5. Watch the child: a crash is respawned with 2/4/8s backoff, up to
+   `MAX_FAILED_STARTS` (3) starts that do not stay healthy >=30s. After that
+   the webview shows an error page with a **Retry** button (`retry_backend`
+   command; needs `withGlobalTauri: true` in `tauri.conf.json`).
+
+## Self-contained install
+
+`tauri.conf.json` bundles the runtime as resources (`scripts/`, `sd-scripts/`,
+`app/backend/`, `app/web/dist/`, `app/bin/`, `pyproject.toml`, `uv.lock`,
+placed under the resource dir; resource paths are relative to `src-tauri/`, so
+the repo root is `../../../`).
+
+- Bundled root: the shell owns the environment. It runs
+  `uv sync --project <root> --frozen` into `<app data>\venv`
+  (`UV_PROJECT_ENVIRONMENT`) before every start. First run downloads the
+  PyTorch/CUDA stack (~3-4 GB, one-time); the setup page streams uv output live,
+  log at `<app data>\logs\env-setup.log`, 30-minute cap, quit-safe via
+  `SYNC_CHILD` + taskkill. Then it runs
+  `uv run --frozen -m app.backend.main` (frozen: the installed lock is never
+  rewritten).
+- Dev roots (`ANIMA_ROOT` / CWD / default) keep the old behavior: plain
+  `uv run -m app.backend.main` maintains the repo's own `.venv`.
+- Gotcha: the install dir itself passes the CWD check (bundled resources
+  include all three markers), so an installed app launched from its own dir
+  takes the CWD branch and runs dev-style (`.venv` in the install dir), while
+  the bundled sync path (venv in the data dir) only applies when launched with
+  a different CWD. Both venvs stay inside the unified folder; keeping one
+  canonical venv means matching whichever branch real launches hit.
+- `build.ps1` preflights every resource source before `tauri build`.
+- The 5.4 GB base models are **not** bundled: `scripts/train.py`
+  (`missing_base_models`) fails fast listing the exact absolute paths that are
+  missing; the user places them per README Model Setup.
+
+## Logs and close behavior
+
+- Each backend generation's stdout/stderr plus supervisor lifecycle markers
+  (start/healthy/exit/respawn) are tee'd to
+  `%LOCALAPPDATA%\Anima Studio\logs\backend-<epoch>-gen<N>.log` (last 10 kept)
+  - the first place to look when the app misbehaves after a training run;
+  nothing else is persisted.
+- Window close **quits** the app (backend torn down via `RunEvent::Exit` ->
+  `teardown_child` -> `taskkill /F /T`, since a plain kill orphans the Python
+  child holding the port) - unless a job is starting/running, in which case
+  close is refused (`ExitRequested` -> `prevent_exit` + **minimize**): the
+  window stays in the taskbar, never in the tray. The tray icon (Show/Quit,
+  left-click restores a minimized window) exists only as the force-quit path
+  while jobs run.
+- Single instance; placeholder start page in `app/desktop/public/index.html`.
+- Build: `bunx @tauri-apps/cli build` (NSIS, per-user install); dev: `cargo run`
+  in `src-tauri/`.
+
+## Data locations
+
+- **Dataset location**: resolved from
+  `%LOCALAPPDATA%\Anima Studio\config.json` (key `dataset_dir`; relative paths
+  resolve against the config dir) and handed to the backend as
+  `ANIMA_DATASETS_DIR`; default `%LOCALAPPDATA%\Anima Studio\datasets`. The
+  backend (`config.py`) honors the variable and falls back to the repo's
+  `datasets/` when absent (manual runs).
+- **App data root**: everything the app writes lives under
+  `%LOCALAPPDATA%\Anima Studio` - the same folder the NSIS installer uses
+  (productName). Contents: `datasets/`, `logs/`, `config.json`, `venv/`,
+  `EBWebView/` (WebView2 cache; WebView2 appends its own `EBWebView` level
+  inside the webview's `data_directory`, so the live profile is
+  `EBWebView/EBWebView/`). The shell computes it in `app_data_dir()` from
+  `LOCALAPPDATA`; Tauri's identifier-based app data dir
+  (`%LOCALAPPDATA%\xyz.mkruse.anima-studio`) is deliberately unused.
+- The window is created programmatically in `main.rs` (`tauri.conf.json` has
+  `"windows": []`) so its webview can carry an absolute `data_directory`;
+  Tauri otherwise forces the WebView2 cache into the identifier's data dir,
+  and the config only accepts relative paths under `%LOCALAPPDATA%\<window
+  label>`.
+- The base models (`models/`, resolved by `scripts/train.py` relative to the
+  runtime root) also live in that folder for installed builds.

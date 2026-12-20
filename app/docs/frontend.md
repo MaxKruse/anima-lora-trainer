@@ -1,0 +1,76 @@
+# Studio frontend (`app/web/`)
+
+Vite + React 19 + TypeScript + Tailwind v4, bun toolchain. Build:
+
+    cd app/web && bun install && bun run build
+
+The backend serves `dist/` same-origin in production; the Vite dev server
+proxies `/api` to `127.0.0.1:10200`.
+
+## Pages
+
+- **Datasets** (`pages/Datasets.tsx`) - card grid polling every 3s via
+  `lib/usePolling` (paused while the tab is hidden). First-load failures show
+  a retry box; later poll failures stay a transient banner. Validation state
+  uses the shared `ValidationChip`. Empty state links to Download.
+- **Dataset detail** (`pages/DatasetDetail.tsx`) - header chips (images,
+  captions, .tags, validation chip), validation batch-size input and Validate,
+  Open folder, validation report (including marker max_steps/batch_size),
+  trained-LoRA section (`components/LorasSection.tsx`), prep panel
+  (`components/PrepPanel.tsx`), folder and caption-status filters (counts
+  scoped to the selected folder), image grid (`components/ImageGrid.tsx`) and
+  lightbox (`components/Lightbox.tsx`).
+- **Download** (`pages/Download.tsx`) - client-side dataset-name validation,
+  persisted draft, and explicit disclosure that the automatic post-download
+  dedupe stage deletes duplicates.
+- **Train** (`pages/Train.tsx`) - independent A/B/C run editor split into
+  `components/TrainRuns.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`; live
+  one-phase preview per run from `/api/defaults`; named presets persisted in
+  localStorage (`anima-studio:train-presets`); working draft persisted under
+  `anima-studio:train-draft`; Start is disabled until the selected dataset is
+  validated, with an inline link to open it. Errors render as a list.
+- **Jobs** (`pages/Jobs.tsx`) - status dot + status chip, elapsed time,
+  prep-chain stage position, collapsed progress, and an expandable detail with
+  per-run progress, loss/LR sparklines (live train jobs only), error panel and
+  log pane. Expanding a job opens its SSE stream at cursor 0 (server replays
+  the ring, then live); event ids dedupe replays (`classifyEventId`). The log
+  auto-follows until the user scrolls up ("Follow output" restores it); copy
+  log and cancel (shows "Cancelling...") are available. If the stream drops,
+  the detail falls back to the 2s list poll without letting stale snapshots
+  overwrite fresher state.
+
+## Shared behavior
+
+- `components/ValidationChip.tsx` + `lib/validation.ts` (`validationStatus`)
+  are the single source of validation wording/tone.
+- `lib/naming.ts` mirrors `scripts/naming.py` (`isValidLoraName`,
+  `isValidRunLabel`, `isValidDatasetName`, `freeLabel`, `deriveLoraName`).
+- `lib/train.ts` holds draft validation, request building, `cloneRun`,
+  `defaultAdvanced`, `planSummary`.
+- `lib/jobs.ts` holds status classifiers, `mergeJobView`, `appendLogLine`,
+  `classifyEventId`, `detectFinishedJobs`, `formatDuration`.
+- `lib/errors.ts` turns API/body errors into readable text; `lib/storage.ts`
+  provides safe localStorage JSON helpers; `lib/latest.ts` provides the
+  monotonic `LatestGate` used to discard stale async results.
+- `lib/usePolling.ts` runs immediately and every interval, paused while
+  `document.hidden`.
+- The App header polls `/api/jobs` and shows a running-job indicator (label,
+  extra count, elapsed) linking to Jobs; transitions from active to terminal
+  produce dismissible completion toasts. Nav buttons expose `aria-current`.
+- The lightbox caption editor keeps only the latest caption fetch
+  (`LatestGate` + abort), confirms before discarding unsaved edits, traps
+  focus, restores focus on close, and updates the grid's caption state
+  immediately after save (the empty string deletes the `.txt`; this makes
+  validation stale).
+- Design tokens are CSS custom properties in `index.css`; component classes
+  (`btn`, `input`, `chip`, `chip-ok/warn/danger/accent`, `panel`) are the
+  shared source of truth. Inline color styles should be avoided in new UI.
+
+## Tests and checks
+
+- `bunx tsc --noEmit`
+- `bun run build`
+- `bun test ./src` - pure helper tests in `lib/*.test.ts` and `api.test.ts`
+
+`tests/test_naming_parity.py` couples the frontend naming module to the Python
+source of truth, so change both together.
