@@ -36,6 +36,7 @@ def write(status, step, total=20):
 
 sleep = float(os.environ.get("STUB_SLEEP", "0"))
 fail = os.environ.get("STUB_FAIL", "0") == "1"
+oom = os.environ.get("STUB_OOM", "0") == "1"
 write("running", 0)
 print("stub: training started", flush=True)
 for i in range(1, 4):
@@ -43,6 +44,14 @@ for i in range(1, 4):
     if fail and i == 2:
         write("failed", i)
         print("stub: boom", file=sys.stderr, flush=True)
+        sys.exit(1)
+    if oom and i == 2:
+        write("failed", i)
+        print("stub: oom", file=sys.stderr, flush=True)
+        print(
+            "torch.cuda.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB",
+            file=sys.stderr, flush=True,
+        )
         sys.exit(1)
     write("running" if fail else "completed", i * 5)
 print("stub: done", flush=True)

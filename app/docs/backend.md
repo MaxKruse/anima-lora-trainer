@@ -44,11 +44,17 @@ Run from the repo root:
 - `dataset_delete.py` - the typed-name dataset delete: plan listing,
   trash-backed folder move, stale job-record purge.
 - `jobs.py` - job manager: spawn, poll, finalize, cancel, disk wrappers.
+  A failed spawn is finalized terminal failed at once; an unexpected
+  watcher error finalizes failed too, so no job stays starting/running.
 - `job_runtime.py` - `Job` record (event ring, log ring, condition
   variable, status transitions), stream reader, tree killer, JSON reader,
   curve decimation.
+- `job_errors.py` - failure classification shared by the retry route and
+  the Jobs UI: `is_oom_error` (CUDA/torch out-of-memory shapes) and
+  `JobSpawnError` (a process that could not start; the job is terminal).
 - `job_records.py` - persisted job records (0.13): every job writes
-  `<jobs>/<job-id>.json` (metadata, status transitions, final
+  `<jobs>/<job-id>.json` (metadata, the saved training `request` when
+  present, status transitions, final
   runs/curves, error tail, log file path); startup loads them into the
   registry (non-terminal records surface as interrupted); retention caps
   record count + jobs-dir size, oldest first, never live jobs.
@@ -141,6 +147,18 @@ Run from the repo root:
   instead of closing while any job reports starting/running.
 - Polling work is cached: known manifest paths are reused until a run finishes,
   and parsed TensorBoard curves are reused until the events file stat changes.
+- **Requests and spawn failures** (0.15): training jobs store their
+  `TrainRequest` payload as `request` on the job view and persisted record
+  (old records and non-dict values read back as `null`). When
+  `subprocess.Popen` raises, `_spawn` finalizes the job as failed at once
+  (`failed to start job: <e>`, status transitions, terminal snapshot,
+  `finished_at`, persisted record and retention), starts no
+  reader/watcher/poller thread, leaves `_process` unset and raises
+  `JobSpawnError`. `POST /api/train`, `/api/download` and
+  `/api/models/download` translate it into a 500 detail; the failed job
+  stays visible in `/api/jobs` and history. Prep chains catch it and fail
+  the chain without advancing stages. An unexpected exception in the
+  process watcher finalizes the job failed with the exception text.
 
 ## API routes
 
@@ -181,7 +199,20 @@ Run from the repo root:
   max_steps/learning_rate; flat/plan conflicts and duplicate labels are 400s.
   Also readiness-gated: missing/incomplete base models, an unusable
   environment or critically low disk answer 400 with the concrete
-  conditions before any job starts.
+  conditions before any job starts. The validated request is stored on the
+  job (`request` in the view and record) for OOM retry.
+- `POST /api/jobs/<id>/retry-lower` (0.15) - retry a failed OOM training
+  job with half the effective batch size (`max(1, effective // 2)`;
+  effective = saved request `batch_size` when positive, else the training
+  type default from `scripts.constants`). The saved request is reused and
+  validated through the same dataset-exists, validation-marker, readiness,
+  request-conflict and one-GPU gates as `POST /api/train`; validation is
+  not re-run and the marker is not rewritten. 404 for a missing job; 400
+  when the job is not a failed train job, did not fail with an
+  out-of-memory error, has no saved request, is already at batch size 1,
+  or fails the request/gates; 409 while another training job is active.
+  Response: `{"job_id", "batch_size", "previous_batch_size"}`. The new job
+  stores its request so repeated retries keep lowering.
 - `POST /api/download` - dataset name must match `DATASET_NAME_PATTERN` and have
   no existing data; chains prep on completion as described above.
 - `POST /api/prep` - chained stages, eager all-stage preflight. The `enhance`

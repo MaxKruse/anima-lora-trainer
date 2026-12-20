@@ -116,6 +116,8 @@ export interface JobChain {
   error: string | null;
 }
 
+export type JobRequest = Partial<TrainRequest>;
+
 export interface JobView {
   id: string;
   kind: string;
@@ -133,6 +135,14 @@ export interface JobView {
   disk_job: boolean;
   event_count: number;
   chain?: JobChain | null;
+  /** Saved training request (train jobs only; absent on old records). */
+  request?: JobRequest | null;
+}
+
+export interface RetryLowerResult {
+  job_id: string;
+  batch_size: number;
+  previous_batch_size: number;
 }
 
 export interface TrainDefaults {
@@ -463,6 +473,8 @@ export const api = {
     ),
   jobs: () => get<JobView[]>("/jobs"),
   cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
+  retryLowerBatch: (id: string) =>
+    post<RetryLowerResult>(`/jobs/${encodeURIComponent(id)}/retry-lower`, {}),
   jobLog: (id: string, tail?: number) =>
     get<{ lines: string[]; source: string; missing?: boolean }>(
       `/jobs/${encodeURIComponent(id)}/log${tail !== undefined ? `?tail=${tail}` : ""}`,

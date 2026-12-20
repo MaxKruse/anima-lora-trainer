@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 
 from app.backend import base_models, config
 from app.backend import jobs as jm
+from app.backend.job_errors import JobSpawnError
 from app.backend.job_runtime import Job
 
 router = APIRouter()
@@ -95,7 +96,10 @@ def models_download(req: ModelDownloadRequest) -> dict:
                 f"not enough disk space: ~{base_models.human_bytes(expected)} needed "
                 f"(+1 GB margin), {base_models.human_bytes(free)} free",
             )
-    job = _start_download_job(keys)
+    try:
+        job = _start_download_job(keys)
+    except JobSpawnError as exc:
+        raise HTTPException(500, str(exc)) from exc
     return {"job_id": job.id}
 
 

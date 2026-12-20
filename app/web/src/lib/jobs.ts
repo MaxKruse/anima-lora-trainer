@@ -77,6 +77,30 @@ export function formatDuration(seconds: number): string {
   return `${hours}h ${String(minutes).padStart(2, "0")}m`;
 }
 
+const DEFAULT_BATCH_SIZE = 4;
+
+/** Mirrors app/backend/job_errors.py `is_oom_error`. */
+export function isOomError(error: string | null): boolean {
+  return error != null && /out of memory|OutOfMemoryError|CUDA OOM/i.test(error);
+}
+
+/**
+ * The lowered batch size for a failed train job that can be retried, or
+ * null when there is nothing to lower (mirrors the retry-lower route).
+ */
+export function lowerBatchSize(job: JobView): number | null {
+  if (job.kind !== "train" || job.status !== "failed") return null;
+  const request = job.request;
+  if (!request || typeof request !== "object") return null;
+  const raw = request.batch_size;
+  const effective =
+    typeof raw === "number" && Number.isFinite(raw) && raw > 0
+      ? Math.floor(raw)
+      : DEFAULT_BATCH_SIZE;
+  if (effective <= 1) return null;
+  return Math.max(1, Math.floor(effective / 2));
+}
+
 /**
  * A short, actionable hint for the common failure shapes (0.13): the
  * raw error tail stays visible underneath. Order matters - the most
@@ -85,7 +109,7 @@ export function formatDuration(seconds: number): string {
  */
 export function errorHint(kind: string, error: string | null): string | null {
   if (!error) return null;
-  if (/out of memory|OutOfMemoryError|CUDA OOM/i.test(error)) {
+  if (isOomError(error)) {
     return "CUDA out of memory - lower the batch size and retry.";
   }
   if (/No space left|disk full|not enough space|ENOSPC/i.test(error)) {

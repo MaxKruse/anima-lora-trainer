@@ -330,8 +330,10 @@ paths, and rough edges are gone.
 
 #### Hardening and failure cases
 
-- [ ] OOM: surface the hint, let the user retry with a lower batch size
+- [x] OOM: surface the hint, let the user retry with a lower batch size
       without re-running validation; never leave a job stuck in running.
+      (0.15: `/api/jobs/<id>/retry-lower`, training request persisted on
+      the job record, spawn/watcher failures terminalize.)
 - [ ] Disk full mid-download, mid-prep, mid-train: clear error, no corrupt
       state, cleanup hints.
 - [ ] Paths with spaces, non-ASCII characters, and long paths on Windows;

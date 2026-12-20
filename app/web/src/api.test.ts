@@ -130,3 +130,36 @@ test("openUrl posts the release URL", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("retryLowerBatch posts to the job retry route", async () => {
+  const originalFetch = globalThis.fetch;
+  let requested = "";
+  let method = "";
+  let body = "";
+  const payload = {
+    job_id: "train-new",
+    batch_size: 2,
+    previous_batch_size: 4,
+  };
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    requested = String(input);
+    method = init?.method ?? "GET";
+    body = String(init?.body ?? "");
+    return new Response(JSON.stringify(payload), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const result = await api.retryLowerBatch("train-old");
+    expect(requested).toBe("/api/jobs/train-old/retry-lower");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body)).toEqual({});
+    expect(result).toEqual(payload);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
