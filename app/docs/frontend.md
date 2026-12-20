@@ -208,14 +208,53 @@ proxies `/api` to `127.0.0.1:10200`.
   shared source of truth. `.progress-indeterminate` is the shared
   indeterminate progress-bar animation (reduced-motion safe). Inline color
   styles should be avoided in new UI.
+- Shared feedback states live in `components/Feedback.tsx`: `LoadingState`
+  (`role="status"`, default copy "Loading…") replaces ad-hoc loading text
+  across pages and panels; `EmptyState`, `ErrorBox` and `ErrorBanner` stay
+  the shared empty/error blocks. Contextual inline form errors keep their
+  inline `role="alert"` placement. `.notice-warn` is the shared warning
+  notice class used by the Download sidecar notice and the Train readiness
+  gate.
+- Accessibility (0.15): `components/fields.tsx` (`TextField`, `NumField`,
+  `SelectField`) and the page forms associate labels via `useId` + `htmlFor`;
+  other controls carry `aria-label`, and grouped radios use
+  `role="radiogroup"` with an accessible name. `ConfirmDialog` focuses the
+  least destructive action (Cancel), traps Tab/Shift+Tab, cancels on Escape
+  or a backdrop click, restores focus on unmount and is the only
+  confirmation path (no native confirm prompts): cleanup, dataset delete, restore,
+  prep stages, job cancel, Lightbox caption discard and Train preset
+  replace/delete. The Lightbox disables its view shortcuts while the discard
+  confirmation is open. Dialogs are `role="dialog"` with `aria-modal` and a
+  title label. `index.css` gives bare links/buttons a base focus-visible
+  outline (shared `.btn`/`.input` keep their rings), and its reduced-motion
+  block disables animations, transitions and smooth scrolling globally while
+  the indeterminate progress bar stays a static full-width bar.
+  `lib/contrast.test.ts` parses the design tokens from `index.css` and
+  enforces WCAG 4.5:1 for all text tokens (fg, muted, accent, ok, warn,
+  danger, including chip tones) on `bg`, `panel` and `panel2`; the structural
+  `border`/`track` tokens are not used as text and are excluded from that
+  rule. `lib/styles.test.ts` guards the reduced-motion, focus-visible and
+  notice rules.
 
 ## Tests and checks
 
 - `bunx tsc --noEmit`
 - `bun run build`
 - `bun test ./src` - pure helper tests in `lib/*.test.ts` (including
-  `lib/capabilities.test.ts`, `lib/update.test.ts` and
-  `lib/jobStream.test.ts`) and `api.test.ts`
+  `lib/capabilities.test.ts`, `lib/update.test.ts`,
+  `lib/jobStream.test.ts`, `lib/contrast.test.ts` and `lib/styles.test.ts`),
+  `api.test.ts`, and component/page DOM tests (`components/*.test.tsx`,
+  `pages/*.test.tsx`). `bunfig.toml` preloads `src/test/setup.ts`, which
+  registers happy-dom globals before Testing Library loads and calls
+  `cleanup` after each test. `src/test/fakeApi.ts` holds the fixtures and
+  fake `api`; each test file mocks `../api` with `mock.module` so no request
+  reaches the network. The DOM tests cover the ConfirmDialog focus contract,
+  Lightbox focus/shortcuts/discard flow and caption load/save, Settings form
+  labels and tab order, Train preset confirmation dialogs, Download and
+  PrepPanel labels, the shared field components and the Feedback states.
+  Dev dependencies: `happy-dom`, `@happy-dom/global-registrator`,
+  `@testing-library/react`, `@testing-library/dom`,
+  `@testing-library/user-event`.
 
 `tests/test_naming_parity.py` couples the frontend naming module to the Python
 source of truth, so change both together.

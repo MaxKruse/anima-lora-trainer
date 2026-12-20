@@ -1,6 +1,11 @@
 import { useCallback, useState } from "react";
 import { api, type Dataset } from "../api";
-import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
+import {
+  EmptyState,
+  ErrorBanner,
+  ErrorBox,
+  LoadingState,
+} from "../components/Feedback";
 import ValidationChip from "../components/ValidationChip";
 import { readableError } from "../lib/errors";
 import { formatRelativeTime } from "../lib/time";
@@ -32,7 +37,7 @@ export default function Datasets({
   // Only a first-load failure replaces the page; once data exists a failed
   // poll (e.g. during a backend respawn window) stays a transient banner.
   if (error && datasets === null) return <ErrorBox message={error} onRetry={load} />;
-  if (!datasets) return <div className="text-muted">Loading…</div>;
+  if (!datasets) return <LoadingState />;
 
   return (
     <>

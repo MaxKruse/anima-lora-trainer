@@ -1,3 +1,5 @@
+import { useId } from "react";
+
 export function NumField({
   label,
   value,
@@ -9,10 +11,14 @@ export function NumField({
   onChange: (v: string) => void;
   placeholder?: string;
 }) {
+  const id = useId();
   return (
     <div>
-      <div className="label">{label}</div>
+      <label className="label block" htmlFor={id}>
+        {label}
+      </label>
       <input
+        id={id}
         className="input mt-1 w-full"
         type="number"
         value={value}
@@ -34,15 +40,52 @@ export function TextField({
   onChange: (v: string) => void;
   placeholder?: string;
 }) {
+  const id = useId();
   return (
     <div>
-      <div className="label">{label}</div>
+      <label className="label block" htmlFor={id}>
+        {label}
+      </label>
       <input
+        id={id}
         className="input mt-1 w-full"
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
       />
+    </div>
+  );
+}
+
+export function SelectField<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
+  const id = useId();
+  return (
+    <div>
+      <label className="label block" htmlFor={id}>
+        {label}
+      </label>
+      <select
+        id={id}
+        className="input mt-1 w-full"
+        value={value}
+        onChange={(e) => onChange(e.target.value as T)}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
     </div>
   );
 }

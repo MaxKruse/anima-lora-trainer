@@ -41,3 +41,12 @@ export function EmptyState({ children }: { children: ReactNode }) {
     <div className="panel p-6 text-center text-sm text-muted">{children}</div>
   );
 }
+
+/** Shared placeholder for pages and panels that are still loading. */
+export function LoadingState({ label = "Loading…" }: { label?: string }) {
+  return (
+    <div className="text-sm text-muted" role="status">
+      {label}
+    </div>
+  );
+}

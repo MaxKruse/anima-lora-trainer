@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Check, NumField } from "../components/fields";
 import {
   api,
@@ -46,6 +46,9 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  const datasetId = useId();
+  const queryId = useId();
+  const blockedTagsId = useId();
 
   useEffect(() => {
     saveStored(DRAFT_KEY, { dataset, query, opts });
@@ -131,17 +134,17 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
   return (
     <div className="mx-auto max-w-2xl">
       {unavailableNotice && (
-        <div
-          className="panel mb-3 border-warn/40 p-3 text-xs text-warn"
-          role="status"
-        >
+        <div className="notice-warn mb-3" role="status">
           {unavailableNotice}
         </div>
       )}
       <div className="panel space-y-3 p-4">
         <div>
-          <div className="label">Dataset folder name</div>
+          <label className="label block" htmlFor={datasetId}>
+            Dataset folder name
+          </label>
           <input
+            id={datasetId}
             className="input mt-1 w-full"
             value={dataset}
             placeholder="e.g. trevobutevil"
@@ -156,8 +159,11 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
         </div>
 
         <div>
-          <div className="label">Query</div>
+          <label className="label block" htmlFor={queryId}>
+            Query
+          </label>
           <input
+            id={queryId}
             className="input mt-1 w-full"
             value={query}
             placeholder={queryHint(settingsDownload?.default_query_mode ?? "auto")}
@@ -187,8 +193,11 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
             onChange={(v) => setOpts((o) => ({ ...o, max_files: v }))}
           />
           <div className="col-span-2">
-            <div className="label">blocked tags (comma-separated)</div>
+            <label className="label block" htmlFor={blockedTagsId}>
+              blocked tags (comma-separated)
+            </label>
             <input
+              id={blockedTagsId}
               className="input mt-1 w-full"
               value={opts.blocked_tags}
               onChange={(e) => setOpts((o) => ({ ...o, blocked_tags: e.target.value }))}

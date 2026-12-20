@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { api, type Capabilities, type Dataset } from "../api";
 import ConfirmDialog from "./ConfirmDialog";
 import {
@@ -55,6 +55,7 @@ export default function PrepPanel({
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<PrepConfirm | null>(null);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  const clusterId = useId();
 
   // Optional sidecars (0.14): fetch once. While loading or after a failed
   // request capabilities stays null, so enhance stays selectable and the
@@ -202,8 +203,11 @@ export default function PrepPanel({
       )}
       {selected.includes("cluster") && (
         <div className="mt-2 w-48">
-          <div className="label">cluster target count</div>
+          <label className="label block" htmlFor={clusterId}>
+            cluster target count
+          </label>
           <input
+            id={clusterId}
             className="input mt-1 w-full"
             type="number"
             min={10}
@@ -216,7 +220,11 @@ export default function PrepPanel({
         </div>
       )}
       {selected.includes("dedupe") && (
-        <div className="mt-2 flex flex-wrap items-center gap-4 text-xs">
+        <div
+          className="mt-2 flex flex-wrap items-center gap-4 text-xs"
+          role="radiogroup"
+          aria-label="Dedupe target"
+        >
           <label className="flex items-center gap-1.5">
             <input
               type="radio"

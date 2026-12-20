@@ -402,13 +402,19 @@ paths, and rough edges are gone.
       (0.15: `tests/test_api_route_coverage.py` pins an inventory of all 38
       `/api` routes to covering tests; missing file/open/cancel/models/health
       route tests were added; destructive ops stay covered.)
-- [ ] Frontend `bun test` coverage for new pure helpers; lightbox, dialogs
-      and settings form keyboard/focus behavior.
+- [x] Frontend `bun test` coverage for new pure helpers; lightbox, dialogs
+      and settings form keyboard/focus behavior. (0.15: happy-dom +
+      Testing Library harness preloaded by `bunfig.toml`/`src/test/setup.ts`;
+      component/page tests for ConfirmDialog, Lightbox, Settings, Train,
+      Download, PrepPanel, fields/Feedback and CSS/contrast helpers.)
 
 #### UX polish
 
-- [ ] Audit every empty state, error box and confirmation dialog for
-      consistent wording and the shared component classes.
+- [x] Audit every empty state, error box and confirmation dialog for
+      consistent wording and the shared component classes. (0.15: shared
+      `LoadingState` replaces ad-hoc loading text, `Notice` warning class is
+      shared, and every confirmation uses `ConfirmDialog` - no native
+      confirmation prompts remain.)
 - [x] Dataset cards show image count, validation state, last activity.
       (0.15: `scan_dataset` adds `last_activity` from the single `img/` walk
       plus downloads/out/.scratch/root mtimes; the cards render it via
@@ -422,8 +428,12 @@ paths, and rough edges are gone.
       for model download and train and a reduced-motion-safe indeterminate
       bar for other active jobs; `tests/test_job_progress.py`,
       `tests/test_backend_jobs.py`, `lib/jobs.test.ts`.)
-- [ ] Accessibility pass: labels for form controls, focus order in dialogs,
-      contrast of the color tokens, reduced-motion safe animations.
+- [x] Accessibility pass: labels for form controls, focus order in dialogs,
+      contrast of the color tokens, reduced-motion safe animations. (0.15:
+      `useId` + `htmlFor` fields/SelectField, aria-labels on remaining
+      controls, Cancel-focused trapped dialogs with focus restore, a token
+      contrast test (all text tokens >= 4.5:1, no token changes needed),
+      global reduced-motion CSS and base focus-visible outlines.)
 - [ ] In `README.md`: user-facing install/requirements/how to get help
       (no file layout or design rationale). Update `app/AGENTS.md` and
       `app/docs/*` for every new module, route and invariant.

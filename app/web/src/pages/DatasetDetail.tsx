@@ -1,6 +1,11 @@
 import { useCallback, useMemo, useState } from "react";
 import { api, type Dataset, type ImageEntry } from "../api";
-import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
+import {
+  EmptyState,
+  ErrorBanner,
+  ErrorBox,
+  LoadingState,
+} from "../components/Feedback";
 import ImageGrid from "../components/ImageGrid";
 import Lightbox from "../components/Lightbox";
 import LorasSection from "../components/LorasSection";
@@ -135,7 +140,7 @@ export default function DatasetDetail({
   if (error && !ds && !images) {
     return <ErrorBox message={error} onRetry={load} />;
   }
-  if (!ds && !images) return <div className="text-muted">Loading…</div>;
+  if (!ds && !images) return <LoadingState />;
 
   const validation = ds?.validation ?? null;
 
