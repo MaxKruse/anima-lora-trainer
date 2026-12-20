@@ -17,7 +17,7 @@ mod supervisor;
 
 use runtime::{app_data, has_active_jobs};
 use state::{Backend, FORCE_QUIT};
-use supervisor::{kill_sync_child, start, teardown_child};
+use supervisor::{export_diagnostics, kill_sync_child, start, teardown_child};
 
 /// Tray/menu retry entry point: a fresh full startup generation.
 #[tauri::command]
@@ -41,7 +41,7 @@ fn main() {
             child: Mutex::new(None),
             failed_starts: AtomicU32::new(0),
         })
-        .invoke_handler(tauri::generate_handler![retry_backend])
+        .invoke_handler(tauri::generate_handler![retry_backend, export_diagnostics])
         .on_window_event(|window, event| {
             // On Windows the app-level ExitRequested fires only after the
             // last window is already destroyed - too late to keep it.

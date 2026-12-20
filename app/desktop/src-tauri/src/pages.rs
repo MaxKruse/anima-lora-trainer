@@ -37,11 +37,17 @@ body{{display:flex;align-items:center;justify-content:center}}
 h1{{margin:0;font-size:16px;color:#f85149}}
 pre{{margin:0;white-space:pre-wrap;text-align:left;background:#161b22;border:1px solid #30363d;border-radius:6px;padding:10px 12px;font-size:12px;color:#8b949e}}
 button{{cursor:pointer;background:#238636;color:#fff;border:0;border-radius:6px;padding:8px 20px;font-size:14px}}
+.buttons{{display:flex;gap:10px;justify-content:center}}
 p{{margin:0;color:#8b949e;font-size:12px}}
+#diag-out{{word-break:break-all}}
 </style></head><body><div class="box">
 <h1>Anima Studio backend failed to start</h1>
 <pre>{escaped}</pre>
+<div class="buttons">
 <button onclick="if(window.__TAURI__){{window.__TAURI__.core.invoke('retry_backend').catch(function(e){{alert(e)}})}}">Retry</button>
+<button onclick="if(window.__TAURI__){{var b=this;b.disabled=true;b.textContent='Exporting…';window.__TAURI__.core.invoke('export_diagnostics').then(function(p){{document.getElementById('diag-out').textContent='Diagnostics saved: '+p;b.disabled=false;b.textContent='Export diagnostics'}}).catch(function(e){{alert(String(e));b.disabled=false;b.textContent='Export diagnostics'}})}}">Export diagnostics</button>
+</div>
+<p id="diag-out"></p>
 <p>Check the logs under %LOCALAPPDATA%\Anima Studio\logs (backend-*.log, env-setup.log), then Retry. You can also quit from the tray icon and restart the app.</p>
 </div></body></html>"#
     );
