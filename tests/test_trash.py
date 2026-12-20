@@ -5,8 +5,6 @@ moved under a .trash folder with a manifest instead of being unlinked,
 and restore_batch moves them back without ever overwriting.
 """
 
-import json
-
 import pytest
 
 from scripts.trash import (
