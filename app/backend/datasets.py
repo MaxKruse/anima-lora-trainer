@@ -12,7 +12,7 @@ from pathlib import Path
 import imagesize
 
 from app.backend.config import DATASETS_DIR
-from scripts.dataset_fingerprint import fingerprint_entries, img_tree_entries
+from scripts.dataset_fingerprint import fingerprint_entries, img_tree_scan
 from scripts.validation_marker import validation_state
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".gif", ".jfif", ".tiff"}
@@ -37,11 +37,11 @@ def _image_dimensions(path: Path, stat: os.stat_result) -> tuple[int | None, int
     return width, height
 
 
-def _img_summary(img: Path) -> tuple[str, int, int, int]:
-    """Fingerprint plus image/caption/tag counts from one walk of img/."""
+def _img_summary(img: Path) -> tuple[str, int, int, int, float]:
+    """Fingerprint, counts and newest mtime from one walk of img/."""
     if not img.is_dir():
-        return "", 0, 0, 0
-    entries = img_tree_entries(img)
+        return "", 0, 0, 0, 0.0
+    entries, newest_mtime = img_tree_scan(img)
     images = captions = tags = 0
     for relative, _size, _mtime_ns in entries:
         suffix = Path(relative).suffix.lower()
@@ -51,7 +51,57 @@ def _img_summary(img: Path) -> tuple[str, int, int, int]:
             captions += 1
         elif suffix == ".tags":
             tags += 1
-    return fingerprint_entries(entries), images, captions, tags
+    return fingerprint_entries(entries), images, captions, tags, newest_mtime
+
+
+def _mtime(path: Path) -> float | None:
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _dataset_last_activity(d: Path, img_mtime: float, loras: list[dict]) -> float:
+    """Newest mtime across the dataset's meaningful areas (epoch seconds).
+
+    img/ is covered by its single walk (files and directories). downloads/
+    contributes its directory mtime plus download_job.json instead of a
+    recursive walk of potentially huge download trees. out/ contributes its
+    directory, validation marker, training config and every LoRA (model,
+    chart, config). .scratch contributes its directory and key artifacts.
+    The dataset root dir is always a candidate, so an existing dataset
+    never reports None.
+    """
+    scratch = d / ".scratch"
+    out = d / "out"
+    downloads = d / "downloads"
+    candidates = [
+        d,
+        downloads,
+        downloads / "download_job.json",
+        out,
+        out / ".validation.json",
+        out / "training_config.json",
+        scratch,
+        scratch / "index.csv",
+        scratch / "survivors.csv",
+        scratch / "manifest.csv",
+        scratch / "crops.csv",
+        scratch / "fullres",
+        scratch / "frames",
+    ]
+    for lora in loras:
+        candidates.append(d / lora["path"])
+        if lora["chart"]:
+            candidates.append(d / lora["chart"])
+        if lora["config"]:
+            candidates.append(d / lora["config"])
+    newest = img_mtime
+    for path in candidates:
+        stamp = _mtime(path)
+        if stamp is not None and stamp > newest:
+            newest = stamp
+    return newest
 
 
 def _read_json(path: Path):
@@ -102,7 +152,9 @@ def scan_dataset(name: str) -> dict:
     d = DATASETS_DIR / name
     img = d / "img"
     out = d / "out"
-    fingerprint, image_count, caption_count, tag_count = _img_summary(img)
+    fingerprint, image_count, caption_count, tag_count, img_mtime = _img_summary(
+        img
+    )
     state = validation_state(d, fingerprint=fingerprint)
     loras = _scan_loras(out, d) if out.is_dir() else []
     latest_result = max(
@@ -138,6 +190,7 @@ def scan_dataset(name: str) -> dict:
         # Crop-sweep originals: the dataset page offers Restore-originals
         # only while .scratch/fullres still holds files.
         "originals_available": _has_files(scratch / "fullres"),
+        "last_activity": _dataset_last_activity(d, img_mtime, loras),
     }
 
 

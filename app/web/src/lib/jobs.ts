@@ -1,6 +1,23 @@
 import type { JobView } from "../api";
+import { formatBytes } from "./setup";
 
 export type JobStatusTone = "active" | "ok" | "warn" | "danger";
+
+/** Parsed progress of a base model download (mirrors job_progress.py). */
+export interface JobProgress {
+  label: string;
+  done_bytes: number;
+  total_bytes: number | null;
+  speed_bytes_per_s: number | null;
+  percent: number | null;
+}
+
+/** Collapsed-row progress summary: numeric percent or an indeterminate bar. */
+export interface JobProgressInfo {
+  percent: number | null;
+  indeterminate: boolean;
+  detail: string | null;
+}
 
 /** Job rows rendered per page; "Show more jobs" adds one page. */
 export const JOB_PAGE_SIZE = 50;
@@ -222,4 +239,104 @@ export function cancelConfirmTitle(job: JobView): string {
     default:
       return "Cancel job?";
   }
+}
+
+/** Short stage label for the collapsed job row. */
+export function jobStageLabel(job: JobView): string {
+  if (job.kind === "prep" && job.chain && job.chain.stages.length > 0) {
+    const last = job.chain.stages.length - 1;
+    const index = Math.min(Math.max(Math.floor(job.chain.index), 0), last);
+    return `stage ${index + 1}/${job.chain.stages.length}: ${job.chain.stages[index]}`;
+  }
+  switch (job.kind) {
+    case "prep":
+      return "prep";
+    case "models":
+      return "base model download";
+    case "download":
+      return "dataset download";
+    case "train": {
+      const active =
+        job.runs.find((run) => run.status === "running") ?? job.runs[0];
+      return active ? `run ${active.name}: ${active.status}` : "training";
+    }
+    default:
+      return job.kind || job.status;
+  }
+}
+
+const FAILURE_REASON_MAX = 160;
+
+/**
+ * First non-empty error line for failed and cancelled jobs (the chain
+ * summary wins over the raw tail); null for every other state.
+ */
+export function jobFailureReason(job: JobView): string | null {
+  if (job.status !== "failed" && job.status !== "cancelled") return null;
+  const raw = job.chain?.error || job.error;
+  if (!raw) return null;
+  const line = raw
+    .split(/\r?\n/)
+    .map((text) => text.trim())
+    .find((text) => text.length > 0);
+  if (!line) return null;
+  if (line.length <= FAILURE_REASON_MAX) return line;
+  return `${line.slice(0, FAILURE_REASON_MAX - 1).trimEnd()}…`;
+}
+
+const clampPercent = (value: number): number =>
+  Math.min(100, Math.max(0, value));
+
+function modelProgressDetail(progress: JobProgress): string {
+  const done = formatBytes(progress.done_bytes);
+  const amount =
+    progress.total_bytes !== null
+      ? `${done}/${formatBytes(progress.total_bytes)}`
+      : done;
+  const speed =
+    progress.speed_bytes_per_s !== null
+      ? ` · ${formatBytes(progress.speed_bytes_per_s)}/s`
+      : "";
+  return `${progress.label}: ${amount}${speed}`;
+}
+
+/**
+ * Progress bar state for a job row: numeric percent when known, an
+ * indeterminate bar for active jobs without a usable total, and nothing
+ * once the job is terminal.
+ */
+export function jobProgress(job: JobView): JobProgressInfo {
+  if (!isActiveStatus(job.status)) {
+    return { percent: null, indeterminate: false, detail: null };
+  }
+  if (job.kind === "models") {
+    const progress = job.progress;
+    if (!progress) {
+      return { percent: null, indeterminate: true, detail: null };
+    }
+    const detail = modelProgressDetail(progress);
+    if (
+      typeof progress.percent === "number" &&
+      Number.isFinite(progress.percent)
+    ) {
+      return {
+        percent: clampPercent(progress.percent),
+        indeterminate: false,
+        detail,
+      };
+    }
+    return { percent: null, indeterminate: true, detail };
+  }
+  if (job.kind === "train") {
+    const active =
+      job.runs.find((run) => run.status === "running") ?? job.runs[0];
+    if (active && active.total > 0) {
+      return {
+        percent: clampPercent(Math.round((active.step / active.total) * 100)),
+        indeterminate: false,
+        detail: null,
+      };
+    }
+  }
+  return { percent: null, indeterminate: true, detail: null };
 }

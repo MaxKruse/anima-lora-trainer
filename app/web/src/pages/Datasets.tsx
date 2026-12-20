@@ -3,6 +3,7 @@ import { api, type Dataset } from "../api";
 import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
 import ValidationChip from "../components/ValidationChip";
 import { readableError } from "../lib/errors";
+import { formatRelativeTime } from "../lib/time";
 import { usePolling } from "../lib/usePolling";
 
 export default function Datasets({
@@ -46,35 +47,50 @@ export default function Datasets({
         </EmptyState>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-          {datasets.map((d) => (
-            <button
-              key={d.name}
-              onClick={() => onOpen(d.name)}
-              className="panel cursor-pointer p-3 text-left transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="truncate font-mono text-sm">{d.name}</h2>
-                <ValidationChip dataset={d} />
-              </div>
-              <p className="mt-1 text-xs text-muted">
-                {d.images} images · {d.captions} captions · {d.tags} .tags
-                {d.training_type ? ` · ${d.training_type}` : ""}
-              </p>
-              <div className="mt-2 flex flex-wrap gap-1">
-                {d.loras
-                  .filter((l) => !l.is_checkpoint)
-                  .map((l) => (
-                    <span key={l.file} className="chip">
-                      {l.name}
-                    </span>
-                  ))}
-                {d.loras.filter((l) => !l.is_checkpoint).length === 0 && (
-                  <span className="chip">no LoRA yet</span>
+          {datasets.map((d) => {
+            const lastActivity =
+              typeof d.last_activity === "number" ? d.last_activity : null;
+            return (
+              <button
+                key={d.name}
+                onClick={() => onOpen(d.name)}
+                className="panel cursor-pointer p-3 text-left transition-colors hover:border-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="truncate font-mono text-sm">{d.name}</h2>
+                  <ValidationChip dataset={d} />
+                </div>
+                <p className="mt-1 text-xs text-muted">
+                  {d.images} images · {d.captions} captions · {d.tags} .tags
+                  {d.training_type ? ` · ${d.training_type}` : ""}
+                </p>
+                {lastActivity !== null && (
+                  <p className="mt-0.5 text-xs text-muted">
+                    last activity{" "}
+                    <time
+                      dateTime={new Date(lastActivity * 1000).toISOString()}
+                      title={new Date(lastActivity * 1000).toLocaleString()}
+                    >
+                      {formatRelativeTime(lastActivity, Date.now() / 1000)}
+                    </time>
+                  </p>
                 )}
-                {d.has_downloads && <span className="chip">downloads/</span>}
-              </div>
-            </button>
-          ))}
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {d.loras
+                    .filter((l) => !l.is_checkpoint)
+                    .map((l) => (
+                      <span key={l.file} className="chip">
+                        {l.name}
+                      </span>
+                    ))}
+                  {d.loras.filter((l) => !l.is_checkpoint).length === 0 && (
+                    <span className="chip">no LoRA yet</span>
+                  )}
+                  {d.has_downloads && <span className="chip">downloads/</span>}
+                </div>
+              </button>
+            );
+          })}
         </div>
       )}
     </>

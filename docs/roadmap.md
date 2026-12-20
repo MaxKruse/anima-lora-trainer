@@ -409,9 +409,19 @@ paths, and rough edges are gone.
 
 - [ ] Audit every empty state, error box and confirmation dialog for
       consistent wording and the shared component classes.
-- [ ] Dataset cards show image count, validation state, last activity.
-- [ ] Job rows show stage, elapsed and failure reason without expanding;
+- [x] Dataset cards show image count, validation state, last activity.
+      (0.15: `scan_dataset` adds `last_activity` from the single `img/` walk
+      plus downloads/out/.scratch/root mtimes; the cards render it via
+      `lib/time.ts` `formatRelativeTime` in a `<time>` with full datetime
+      title; `tests/test_backend_datasets.py`, `lib/time.test.ts`.)
+- [x] Job rows show stage, elapsed and failure reason without expanding;
       progress visibility during model download and long prep stages.
+      (0.15: `job_progress.py` parses `[models]` progress lines into
+      `Job.progress` (view, record, SSE snapshots); Jobs rows use
+      `jobStageLabel`/`jobFailureReason`/`jobProgress`, with numeric progress
+      for model download and train and a reduced-motion-safe indeterminate
+      bar for other active jobs; `tests/test_job_progress.py`,
+      `tests/test_backend_jobs.py`, `lib/jobs.test.ts`.)
 - [ ] Accessibility pass: labels for form controls, focus order in dialogs,
       contrast of the color tokens, reduced-motion safe animations.
 - [ ] In `README.md`: user-facing install/requirements/how to get help

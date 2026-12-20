@@ -12,7 +12,11 @@ proxies `/api` to `127.0.0.1:10200`.
 - **Datasets** (`pages/Datasets.tsx`) - card grid polling every 3s via
   `lib/usePolling` (paused while the tab is hidden). First-load failures show
   a retry box; later poll failures stay a transient banner. Validation state
-  uses the shared `ValidationChip`. Empty state links to Download.
+  uses the shared `ValidationChip`. Cards show the image/caption/.tags
+  counts, the validation chip and last activity: `last_activity` is
+  rendered through `formatRelativeTime` (`lib/time.ts`) inside a `<time>`
+  whose `dateTime` is the ISO timestamp and whose `title` is the full local
+  datetime. Empty state links to Download.
 - **Dataset detail** (`pages/DatasetDetail.tsx`) - header chips (images,
   captions, .tags, validation chip), validation batch-size input and Validate,
   Open folder, validation report (including marker max_steps/batch_size),
@@ -54,9 +58,19 @@ proxies `/api` to `127.0.0.1:10200`.
   explains a moved folder, changed content, or an invalid/legacy marker via
   `staleReasonText`. Errors render as a list.
 - **Jobs** (`pages/Jobs.tsx`) - status dot + status chip, elapsed time,
-  prep-chain stage position, collapsed progress, and an expandable detail with
+  stage label (`jobStageLabel`: prep-chain stage position, base model
+  download, dataset download, the active train run or `training`), an
+  inline failure reason for failed/cancelled jobs (`jobFailureReason`: first
+  non-empty line of `chain.error` or `error`, truncated; full text in the
+  title), collapsed progress (`jobProgress`), and an expandable detail with
   per-run progress, loss/LR sparklines (live train jobs only), error panel and
-  log pane. The list renders the first 50 rows with a "Show more jobs (N
+  log pane. A running model download with a numeric `progress.percent` shows
+  that percent and its detail line (label, done/total, speed); a running
+  train job uses its active run step/total; other running jobs
+  (prep/download/enhance/models without a line yet) show an indeterminate
+  bar (`.progress-indeterminate` in `index.css`, disabled under
+  `prefers-reduced-motion`); terminal jobs show no bar. The expanded header
+  repeats the model progress detail when present. The list renders the first 50 rows with a "Show more jobs (N
   remaining)" button and extends the window to include the open job even
   when it sits beyond the current page (`jobIndex`/`jobWindowSize` in
   `lib/jobs.ts`). `api.jobs()` polls `GET /api/jobs?include_curves=false`,
@@ -136,10 +150,14 @@ proxies `/api` to `127.0.0.1:10200`.
   (0.13), the list pagination helpers `JOB_PAGE_SIZE`, `jobIndex` and
   `jobWindowSize` (0.15), and the 0.15 OOM helpers `isOomError` and
   `lowerBatchSize` (mirrors `app/backend/job_errors.py` and the
-  retry-lower route), plus the
+  retry-lower route), the 0.15 row helpers `jobStageLabel`,
+  `jobFailureReason` and `jobProgress` (with the `JobProgress` type
+  re-exported by `api.ts`), plus the
   cancel confirmation copy `cancelJobCopy` and `cancelConfirmTitle`.
   `lib/grid.ts` holds the image grid window helpers `GRID_PAGE_SIZE`,
   `gridWindowSize` and `sameImageList` (`lib/grid.test.ts`).
+  `lib/time.ts` holds `formatRelativeTime` / `formatAbsoluteDate` for
+  dataset last activity (`lib/time.test.ts`).
   `lib/jobStream.ts` is the cursor-based SSE reconnect client (tested with a
   fake EventSource in `lib/jobStream.test.ts`) and `lib/useJobStream.ts`
   wires it and the log batching into the Jobs page.
@@ -187,7 +205,9 @@ proxies `/api` to `127.0.0.1:10200`.
   validation stale).
 - Design tokens are CSS custom properties in `index.css`; component classes
   (`btn`, `input`, `chip`, `chip-ok/warn/danger/accent`, `panel`) are the
-  shared source of truth. Inline color styles should be avoided in new UI.
+  shared source of truth. `.progress-indeterminate` is the shared
+  indeterminate progress-bar animation (reduced-motion safe). Inline color
+  styles should be avoided in new UI.
 
 ## Tests and checks
 

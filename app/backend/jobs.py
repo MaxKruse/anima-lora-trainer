@@ -25,6 +25,7 @@ from app.backend import job_records
 from app.backend import job_scan
 from app.backend.config import DATASETS_DIR, JOBS_DIR, PROJECT_ROOT
 from app.backend.job_errors import JobSpawnError
+from app.backend.job_progress import parse_model_progress
 from app.backend.job_runtime import (
     Job,
     kill_tree,
@@ -436,6 +437,12 @@ def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
     def sink(line: str) -> None:
         job.add_line(line)
         writer.write(line)
+        if job.kind == "models":
+            progress = parse_model_progress(line)
+            if progress is not None:
+                with job._cond:
+                    job.progress = progress
+                job.emit("status", view=job.view(include_loss=False))
 
     reader = threading.Thread(
         target=stream_lines,

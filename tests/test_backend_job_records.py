@@ -95,6 +95,43 @@ def test_load_records_tolerates_missing_or_invalid_request(tmp_path):
     }
 
 
+def test_record_round_trips_job_progress(tmp_path):
+    progress = {
+        "label": "Diffusion model",
+        "done_bytes": 1024**2,
+        "total_bytes": 10 * 1024**2,
+        "speed_bytes_per_s": 524288.0,
+        "percent": 10,
+    }
+    job = _job(kind="models", lora_names=[], progress=progress)
+    job.status = "running"
+    path = job_records.write_record(job, tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["progress"] == progress
+    jobs, _ = job_records.load_records(tmp_path)
+    assert jobs[0].progress == progress
+    assert jobs[0].view()["progress"] == progress
+
+
+def test_load_records_tolerates_missing_or_invalid_progress(tmp_path):
+    for i, mode in enumerate(("absent", "not-a-dict")):
+        job = _job(id=f"models-prog-{i}", kind="models", label=f"L{i}")
+        job.status = "completed"
+        job.finished_at = 2.0
+        path = job_records.write_record(job, tmp_path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if mode == "absent":
+            data.pop("progress", None)
+        else:
+            data["progress"] = "not a dict"
+        path.write_text(json.dumps(data), encoding="utf-8")
+    jobs, _ = job_records.load_records(tmp_path)
+    assert {j.id: j.progress for j in jobs} == {
+        "models-prog-0": None,
+        "models-prog-1": None,
+    }
+
+
 def test_load_records_restore_jobs_and_mark_interrupted(tmp_path):
     done = _job()
     done.status = "completed"

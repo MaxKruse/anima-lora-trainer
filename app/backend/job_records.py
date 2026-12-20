@@ -66,6 +66,9 @@ def write_record(job: Job, jobs_dir: Path, log_file: str | None = None) -> Path:
         "request": (
             dict(job.request) if isinstance(job.request, dict) else None
         ),
+        "progress": (
+            dict(job.progress) if isinstance(job.progress, dict) else None
+        ),
         "status": job.status,
         "started_at": job.started_at,
         "finished_at": job.finished_at,
@@ -128,6 +131,11 @@ def _to_job(data: dict) -> Job | None:
         request=(
             dict(data["request"])
             if isinstance(data.get("request"), dict)
+            else None
+        ),
+        progress=(
+            dict(data["progress"])
+            if isinstance(data.get("progress"), dict)
             else None
         ),
         disk_job=True,
