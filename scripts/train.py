@@ -28,6 +28,17 @@ _project_root = Path(__file__).resolve().parent.parent
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
+
+def _jobs_dir() -> Path:
+    """Cancel-file directory; must match app/backend/config.JOBS_DIR:
+    the app data root when ANIMA_DATA_DIR is set (the shell hands it to
+    the backend, which passes it to job children), else the repo's jobs/
+    for dev - installed builds must not write into their install dir."""
+    data = os.environ.get("ANIMA_DATA_DIR")
+    if data:
+        return Path(data) / "jobs"
+    return _project_root / "jobs"
+
 if sys.platform == "win32":
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
@@ -541,7 +552,7 @@ def run_single_training(
     avg_loss: float | None = None
     error_message: str | None = None
     exit_code = 0
-    cancel_path = _project_root / "jobs" / f"{job_id}.cancel"
+    cancel_path = _jobs_dir() / f"{job_id}.cancel"
     _clear_cancel_file(cancel_path)
     tb_logs_dir = output_dir / ".tb_logs"
     phase_tb_dir = tb_logs_dir / "phase1"
@@ -821,7 +832,7 @@ def _run_single(
         "job_id": lora_name,
         "training_type": training_type,
     })
-    (_project_root / "jobs").mkdir(exist_ok=True)
+    _jobs_dir().mkdir(parents=True, exist_ok=True)
 
     # An incomplete run restarts from its beginning; completed models are
     # handled by the output-overwrite check above.

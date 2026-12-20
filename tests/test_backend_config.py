@@ -57,3 +57,30 @@ def test_datasets_dir_falls_back_to_settings(tmp_path):
         if old_datasets is not None:
             os.environ["ANIMA_DATASETS_DIR"] = old_datasets
         importlib.reload(config)
+
+
+def test_jobs_dir_follows_the_data_root(tmp_path):
+    """ANIMA_DATA_DIR (handed over by the desktop shell) moves job
+    artifacts - cancel files, stale job JSON - out of the install dir
+    into <data root>/jobs; without it the repo's jobs/ stays the dev
+    default. Bound once at startup, like DATASETS_DIR."""
+    old_data = os.environ.get("ANIMA_DATA_DIR")
+    old_config = os.environ.get("ANIMA_CONFIG")
+    os.environ["ANIMA_CONFIG"] = str(tmp_path / "absent-config.json")
+    os.environ["ANIMA_DATA_DIR"] = str(tmp_path / "data")
+    importlib.reload(config)
+    try:
+        assert config.JOBS_DIR == tmp_path / "data" / "jobs"
+        del os.environ["ANIMA_DATA_DIR"]
+        importlib.reload(config)
+        assert config.JOBS_DIR == config.PROJECT_ROOT / "jobs"
+    finally:
+        if old_data is not None:
+            os.environ["ANIMA_DATA_DIR"] = old_data
+        else:
+            os.environ.pop("ANIMA_DATA_DIR", None)
+        if old_config is not None:
+            os.environ["ANIMA_CONFIG"] = old_config
+        else:
+            del os.environ["ANIMA_CONFIG"]
+        importlib.reload(config)

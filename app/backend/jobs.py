@@ -474,6 +474,13 @@ def cancel_job(job_id: str) -> bool:
     if job.kind == "models":
         # The downloader polls jobs/<job-id>.cancel (ADR 0002).
         names.append(job.id)
+    # A fresh install may not have the jobs dir yet (the data root's
+    # jobs/ only appears on first use): create it instead of letting the
+    # touch fail silently and dropping the cancel request.
+    try:
+        JOBS_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
     for name in names:
         try:
             (JOBS_DIR / f"{name}.cancel").touch()

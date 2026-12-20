@@ -59,6 +59,9 @@ def _validation_error(request: Request, exc: RequestValidationError) -> JSONResp
 
 
 # Surface runs interrupted by a previous backend restart (read-only entries).
+# Job artifacts (cancel files, stale job JSON) live under the data root
+# when the shell hands it over, else the repo's jobs/ (config.JOBS_DIR).
+config.JOBS_DIR.mkdir(parents=True, exist_ok=True)
 jm.scan_disk_jobs()
 # Clear dead job-*.json artifacts of the old manifest scheme; .cancel files
 # and everything else in the jobs dir survive.

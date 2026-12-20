@@ -10,7 +10,6 @@ import os
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-JOBS_DIR = PROJECT_ROOT / "jobs"
 FRONTEND_DIST = PROJECT_ROOT / "app" / "web" / "dist"
 BIN_DIR = PROJECT_ROOT / "app" / "bin"
 
@@ -39,6 +38,21 @@ def _initial_datasets_dir() -> Path:
 
 
 DATASETS_DIR = _initial_datasets_dir()
+
+
+def _initial_jobs_dir() -> Path:
+    """Jobs dir at startup: ANIMA_DATA_DIR/jobs when the desktop shell
+    hands over the data root - installed builds must never write cancel
+    files or job artifacts into their install dir - else the repo's own
+    jobs/ for dev. Fixed for the process lifetime, like DATASETS_DIR;
+    scripts/train.py resolves the same rule for its cancel files."""
+    data = os.environ.get("ANIMA_DATA_DIR")
+    if data:
+        return Path(data) / "jobs"
+    return PROJECT_ROOT / "jobs"
+
+
+JOBS_DIR = _initial_jobs_dir()
 
 
 def models_dir() -> Path:
