@@ -233,6 +233,17 @@ class TestGateAndView:
         assert view["train_ready"] is False
         assert any(b["id"] == "env" for b in view["train_blockers"])
 
+    def test_train_gate_blockers_skips_the_non_gate_probes(self, isolated, monkeypatch):
+        """The gate runs only disk/env/models: a broken GPU probe (which
+        the gate never asks about) must not slow down or block a start."""
+        def boom():
+            raise AssertionError("gpu probe must not run for the gate")
+
+        monkeypatch.setattr(preflight, "_run_nvidia_smi", boom)
+        assert preflight.train_gate_blockers() == []
+        (isolated.models / MODEL_FILES[0]).unlink()
+        assert [b.id for b in preflight.train_gate_blockers()] == ["models"]
+
     def test_view_shape(self, isolated):
         view = preflight.view()
         assert set(view) == {"checks", "ready", "train_ready", "train_blockers"}

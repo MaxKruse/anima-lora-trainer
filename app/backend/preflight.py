@@ -294,10 +294,21 @@ _CHECKS = (
 # run fail immediately or corrupt state. GPU/driver problems stay warnings
 # (the user may know better), and WebView2 only affects the shell.
 TRAIN_GATE_IDS = ("disk", "env", "models")
+GATE_CHECKS = (disk_check, env_check, models_check)
 
 
 def run_checks() -> list[Check]:
     return [check() for check in _CHECKS]
+
+
+def train_gate_blockers() -> list[Check]:
+    """Blocking conditions for starting a training run, without the
+    non-gate probes (POST /api/train and the Train page both use this)."""
+    return [
+        result
+        for result in (probe() for probe in GATE_CHECKS)
+        if result.status == BLOCKING
+    ]
 
 
 def view(checks: list[Check] | None = None) -> dict:

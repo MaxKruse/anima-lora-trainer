@@ -11,6 +11,7 @@ module-scoped; each test uses its own dataset name.
 """
 
 import json
+import os
 import threading
 import time
 from pathlib import Path
@@ -37,6 +38,7 @@ def studio(tmp_path_factory):
     import app.backend.jobs as jm
     from app.backend import config
     from app.backend import datasets as ds
+    from app.backend import preflight
 
     originals = {
         "jm": {n: getattr(jm, n) for n in ("PROJECT_ROOT", "DATASETS_DIR", "JOBS_DIR", "_JOBS")},
@@ -55,6 +57,27 @@ def studio(tmp_path_factory):
     ds.DATASETS_DIR = datasets
     config.DATASETS_DIR = datasets
     config.PROJECT_ROOT = root
+    # The training readiness gate (models + env + disk) passes by default
+    # so the lifecycle tests exercise the job path, not the gate: stub
+    # base models, a venv python, and a neutral disk probe.
+    models = root / "models"
+    for rel in (
+        "models/diffusion_model/anima-base-v1.0.safetensors",
+        "models/text_encoder/qwen_3_06b_base.safetensors",
+        "models/vae/qwen_image_vae.safetensors",
+    ):
+        target = root / rel  # rel already carries the models/ prefix
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"stub-model")
+    venv_scripts = root / ".venv" / "Scripts"
+    venv_scripts.mkdir(parents=True, exist_ok=True)
+    (venv_scripts / "python.exe").write_bytes(b"")
+    originals["preflight_disk_usage"] = preflight._disk_usage
+    preflight._disk_usage = lambda path: SimpleNamespace(
+        total=500 * 1024**3, free=100 * 1024**3
+    )
+    old_models_env = os.environ.get("ANIMA_MODELS_DIR")
+    os.environ["ANIMA_MODELS_DIR"] = str(models)
     # First import of main runs scan_disk_jobs() - against the tmp tree.
     from app.backend import main
 
@@ -71,6 +94,11 @@ def studio(tmp_path_factory):
             setattr(ds, name, value)
         for name, value in originals["config"].items():
             setattr(config, name, value)
+        preflight._disk_usage = originals["preflight_disk_usage"]
+        if old_models_env is None:
+            os.environ.pop("ANIMA_MODELS_DIR", None)
+        else:
+            os.environ["ANIMA_MODELS_DIR"] = old_models_env
 
 
 def make_dataset(studio, name: str) -> Path:
@@ -666,4 +694,47 @@ def test_run_plan_lora_names_and_cancel_cleanup(studio):
         assert not (studio.jobs_dir / f"{n}.cancel").exists(), n
     # Only this job's names are cleared; anything else in the jobs dir stays.
     assert (studio.jobs_dir / "unrelated.cancel").exists()
+    wait_terminal(studio, job_id)
+
+
+# ===========================================================================
+# Training readiness gate (models + environment + disk)
+# ===========================================================================
+
+
+def test_train_blocked_when_models_missing(studio, monkeypatch):
+    """A missing base model is a setup problem: the gate must answer 400
+    with the setup action before any job starts, instead of surfacing as a
+    failure buried in the job log."""
+    empty_models = studio.root / "empty-models"
+    empty_models.mkdir()
+    monkeypatch.setenv("ANIMA_MODELS_DIR", str(empty_models))
+    make_dataset(studio, "e2e-gate-models")
+    before = len(studio.client.get("/api/jobs").json())
+    r = studio.client.post(
+        "/api/train", json={"dataset": "e2e-gate-models", "type": "character"}
+    )
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert "not ready to train" in detail
+    assert "Base models" in detail
+    # No job was created for the rejected request.
+    assert len(studio.client.get("/api/jobs").json()) == before
+
+
+def test_train_blocked_when_env_missing(studio, monkeypatch):
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", str(studio.root / "no-venv"))
+    make_dataset(studio, "e2e-gate-env")
+    r = studio.client.post(
+        "/api/train", json={"dataset": "e2e-gate-env", "type": "character"}
+    )
+    assert r.status_code == 400, r.text
+    assert "Python environment" in r.json()["detail"]
+
+
+def test_train_gate_passes_with_stub_models(studio):
+    """The fixture's stub models + venv let the normal lifecycle proceed -
+    the gate only blocks on genuine blocking conditions."""
+    make_dataset(studio, "e2e-gate-ok")
+    job_id = train(studio, "e2e-gate-ok")
     wait_terminal(studio, job_id)

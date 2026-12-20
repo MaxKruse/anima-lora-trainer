@@ -8,6 +8,7 @@ from fastapi import APIRouter, HTTPException
 from app.backend import config
 from app.backend import datasets as ds
 from app.backend import jobs as jm
+from app.backend import preflight
 from app.backend.paths import check_dataset_name
 from app.backend.schemas import TrainRequest
 from scripts.naming import PLAN_RUN_LABELS
@@ -156,6 +157,15 @@ def train_start(req: TrainRequest) -> dict:
         raise HTTPException(
             status_code=400,
             detail="dataset not validated - run Validate on the dataset first",
+        )
+    # Readiness gate: missing base models or environment are setup problems
+    # the user must see here (with the setup action), not as a failure that
+    # only shows up in the job log.
+    blockers = preflight.train_gate_blockers()
+    if blockers:
+        detail = "; ".join(f"{b.label}: {b.detail}" for b in blockers)
+        raise HTTPException(
+            400, f"not ready to train - {detail} (open Settings to fix this)"
         )
     lora_name = req.name or derive_lora_name(req.dataset, req.type)
     args = _build_train_args(req)  # 400s on invalid plans before the slot is touched
