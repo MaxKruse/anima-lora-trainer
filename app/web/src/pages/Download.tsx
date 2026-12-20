@@ -187,8 +187,9 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
         </button>
         <p className="text-xs text-muted">
           When the download finishes, the prep pipeline runs automatically (extract -
-          cluster - materialize - dedupe). That dedupe stage is applied and deletes
-          duplicate images from img/; the result folder then opens.
+          cluster - materialize - dedupe). That dedupe stage is applied and moves
+          duplicate images from img/ to .trash/ (restorable); the result folder then
+          opens.
           {desktop &&
             " Closing the window keeps the job running in the tray; quit it only via the tray menu."}
         </p>

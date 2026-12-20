@@ -135,6 +135,19 @@ def test_scan_recognizes_checkpoint_only_at_numeric_suffix(dataset_root: Path):
     }
 
 
+def test_scan_reports_crop_sweep_originals(dataset_root: Path):
+    """originals_available drives the dataset page's Restore-originals
+    action: true only while .scratch/fullres holds files."""
+    dataset = dataset_root / "sample"
+    (dataset / "img").mkdir(parents=True)
+    (dataset / ".scratch" / "fullres").mkdir(parents=True)
+
+    assert ds.scan_dataset("sample")["originals_available"] is False
+
+    (dataset / ".scratch" / "fullres" / "0001.jpg").write_bytes(b"x")
+    assert ds.scan_dataset("sample")["originals_available"] is True
+
+
 def test_list_images_caches_dimensions(dataset_root: Path, monkeypatch):
     """The grid polls every 3s: unchanged images must not be re-opened just
     to read their dimensions again."""

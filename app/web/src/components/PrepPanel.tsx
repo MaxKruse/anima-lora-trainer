@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, type Dataset } from "../api";
+import ConfirmDialog from "./ConfirmDialog";
 import { readableError } from "../lib/errors";
+import { needsPrepConfirmation } from "../lib/lifecycle";
+import { formatBytes } from "../lib/setup";
 
 const PREP_STAGES = [
   { id: "extract", label: "extract - 1fps thumbnails + stills → .scratch/" },
@@ -16,6 +19,17 @@ const PREP_STAGES = [
 ] as const;
 
 type PrepStageId = (typeof PREP_STAGES)[number]["id"];
+
+/** Confirmation state for destructive stages (0.12): the crop sweep and
+ * an applied dedupe must show counts/bytes + what happens to the files
+ * before anything runs. The dedupe numbers come from a plan scan. */
+type PrepConfirm =
+  | { phase: "loading" }
+  | {
+      phase: "ready";
+      crop: { images: number; bytes: number } | null;
+      dedupe: { drops: number; bytes: number } | null;
+    };
 
 export default function PrepPanel({
   ds,
@@ -35,6 +49,7 @@ export default function PrepPanel({
   const [clusterTarget, setClusterTarget] = useState("500");
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<PrepConfirm | null>(null);
 
   const available = (id: PrepStageId): boolean => {
     switch (id) {
@@ -61,15 +76,15 @@ export default function PrepPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ds.has_downloads, ds.scratch_index, ds.scratch.clustered, ds.images]);
 
-  const run = async () => {
-    if (selected.length === 0 || running) return;
+  const stages = PREP_STAGES.filter((s) => selected.includes(s.id)).map((s) => s.id);
+
+  const start = async (stagesToRun: string[]) => {
     setRunning(true);
     setError(null);
     try {
-      const stages = PREP_STAGES.filter((s) => selected.includes(s.id)).map((s) => s.id);
       const r = await api.startPrep({
         dataset: ds.name,
-        stages,
+        stages: stagesToRun,
         dedupe_target: dedupeTarget,
         dedupe_apply: dedupeApply,
         cluster_target: clusterTarget === "" ? undefined : Number(clusterTarget),
@@ -78,6 +93,45 @@ export default function PrepPanel({
     } catch (e) {
       setError(readableError(e));
       setRunning(false);
+    }
+  };
+
+  const run = async () => {
+    if (selected.length === 0 || running || confirm !== null) return;
+    const cropSelected = stages.includes("crop");
+    const dedupeSelected = stages.includes("dedupe") && dedupeApply;
+    if (!needsPrepConfirmation(stages, dedupeApply)) {
+      void start(stages);
+      return;
+    }
+    setConfirm({ phase: "loading" });
+    setError(null);
+    try {
+      const [storage, dedupePlan] = await Promise.all([
+        cropSelected ? api.datasetStorage(ds.name) : Promise.resolve(null),
+        dedupeSelected ? api.dedupePlan(ds.name, dedupeTarget) : Promise.resolve(null),
+      ]);
+      const dedupeDestructive = dedupePlan !== null && dedupePlan.drops > 0;
+      if (!cropSelected && !dedupeDestructive) {
+        // The scan found no duplicates and no crop stage: nothing moves.
+        setConfirm(null);
+        void start(stages);
+        return;
+      }
+      setConfirm({
+        phase: "ready",
+        crop:
+          cropSelected && storage
+            ? {
+                images: storage.areas.img?.files ?? ds.images,
+                bytes: storage.areas.img?.bytes ?? 0,
+              }
+            : null,
+        dedupe: dedupePlan,
+      });
+    } catch (e) {
+      setError(readableError(e));
+      setConfirm(null);
     }
   };
 
@@ -151,7 +205,7 @@ export default function PrepPanel({
               checked={dedupeApply}
               onChange={(e) => setDedupeApply(e.target.checked)}
             />
-            apply (delete lower-quality copies)
+            apply (move duplicates to .trash/)
           </label>
         </div>
       )}
@@ -163,7 +217,7 @@ export default function PrepPanel({
       <button
         className="btn btn-sm btn-primary mt-3"
         onClick={() => void run()}
-        disabled={running || selected.length === 0}
+        disabled={running || confirm !== null || selected.length === 0}
       >
         {running
           ? "Starting…"
@@ -171,6 +225,40 @@ export default function PrepPanel({
             ? "Run selected stages"
             : `Run ${selected.length} stage(s)`}
       </button>
+      {confirm && (
+        <ConfirmDialog
+          title="Run prep stages"
+          confirmLabel={confirm.phase === "loading" ? "Scanning…" : "Run stages"}
+          confirmDisabled={confirm.phase === "loading"}
+          onConfirm={() => {
+            setConfirm(null);
+            void start(stages);
+          }}
+          onCancel={() => setConfirm(null)}
+        >
+          {confirm.phase === "loading" ? (
+            <p>Scanning for duplicates…</p>
+          ) : (
+            <>
+              {confirm.crop && (
+                <p>
+                  crop sweep replaces {confirm.crop.images} image(s) (
+                  {formatBytes(confirm.crop.bytes)}) in img/ with
+                  aspect-mixed crops. The originals move to .scratch/fullres/
+                  and can be restored later from the dataset page.
+                </p>
+              )}
+              {confirm.dedupe && confirm.dedupe.drops > 0 && (
+                <p>
+                  dedupe moves {confirm.dedupe.drops} duplicate(s) (
+                  {formatBytes(confirm.dedupe.bytes)}) from {dedupeTarget}/ to
+                  .trash/ - restorable from there.
+                </p>
+              )}
+            </>
+          )}
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

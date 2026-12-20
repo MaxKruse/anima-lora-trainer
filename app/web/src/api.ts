@@ -52,6 +52,8 @@ export interface Dataset {
   has_downloads: boolean;
   scratch: { frames: boolean; clustered: boolean };
   scratch_index: boolean;
+  /** Crop-sweep originals in .scratch/fullres (the restore path). */
+  originals_available: boolean;
 }
 
 // Same-origin in production (backend serves dist/); the Vite dev server
@@ -75,6 +77,16 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 async function put<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new ApiError(res.status, await res.text());
+  return res.json() as Promise<T>;
+}
+
+async function del<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: "DELETE",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -272,6 +284,91 @@ export interface AboutView {
   uv_lock: string | null;
 }
 
+// ── Storage, cleanup and dataset lifecycle (0.12) ────────────────────────
+
+export interface AreaStats {
+  bytes: number;
+  files: number;
+}
+
+export interface StorageAreas {
+  img: AreaStats | null;
+  downloads: AreaStats | null;
+  out_results: AreaStats | null;
+  out_work: AreaStats | null;
+  scratch: AreaStats | null;
+  trash: AreaStats | null;
+}
+
+export interface StorageView {
+  areas: StorageAreas;
+  /** The crop-sweep originals in .scratch/fullres (the restore path). */
+  originals: AreaStats | null;
+  total_bytes: number;
+  disk_free_bytes: number;
+}
+
+export type CleanupTarget =
+  | "downloads"
+  | "scratch"
+  | "checkpoints"
+  | "work"
+  | "all-work";
+
+export interface CleanupRun {
+  dir: string;
+  status: string | null;
+  finished: boolean;
+  bytes: number;
+  files: number;
+}
+
+export interface CleanupPlan {
+  target: CleanupTarget;
+  exists: boolean;
+  files: number;
+  bytes: number;
+  warnings: string[];
+  blocked: string | null;
+  /** Per-run work dirs (work / all-work targets only). */
+  runs: CleanupRun[] | null;
+}
+
+export interface CleanupResult {
+  target: CleanupTarget;
+  freed_bytes: number;
+  files_removed: number;
+}
+
+export interface DeletePlan {
+  name: string;
+  bytes: number;
+  areas: StorageAreas;
+  disk_free_bytes: number;
+  /** Job records referencing the dataset; they are dropped with it. */
+  jobs: number;
+  blocked: string | null;
+  trash_dir: string;
+}
+
+export interface DeleteResult {
+  deleted: string;
+  trash_dir: string;
+  bytes: number;
+  jobs_removed: number;
+}
+
+export interface DedupePlan {
+  drops: number;
+  bytes: number;
+  trash_dir: string;
+}
+
+export interface RestoreResult {
+  restored: number;
+  trashed: number;
+}
+
 export const api = {
   datasets: () => get<Dataset[]>("/datasets"),
   dataset: (name: string) => get<Dataset>(`/datasets/${encodeURIComponent(name)}`),
@@ -322,6 +419,26 @@ export const api = {
     ),
   startPrep: (body: PrepRequest) =>
     post<{ job_id: string; stages: string[] }>("/prep", body),
+  datasetStorage: (name: string) =>
+    get<StorageView>(`/datasets/${encodeURIComponent(name)}/storage`),
+  cleanupPlan: (name: string, target: CleanupTarget) =>
+    get<CleanupPlan>(
+      `/datasets/${encodeURIComponent(name)}/cleanup-plan?target=${encodeURIComponent(target)}`,
+    ),
+  runCleanup: (name: string, target: CleanupTarget) =>
+    post<CleanupResult>(`/datasets/${encodeURIComponent(name)}/cleanup`, { target }),
+  deletePlan: (name: string) =>
+    get<DeletePlan>(`/datasets/${encodeURIComponent(name)}/delete-plan`),
+  deleteDataset: (name: string, confirmName: string) =>
+    del<DeleteResult>(`/datasets/${encodeURIComponent(name)}`, {
+      confirm_name: confirmName,
+    }),
+  restoreOriginals: (name: string) =>
+    post<RestoreResult>(`/datasets/${encodeURIComponent(name)}/restore-originals`, {}),
+  dedupePlan: (name: string, target: "downloads" | "img") =>
+    get<DedupePlan>(
+      `/datasets/${encodeURIComponent(name)}/dedupe-plan?target=${encodeURIComponent(target)}`,
+    ),
   jobs: () => get<JobView[]>("/jobs"),
   cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
   settings: () => get<SettingsView>("/settings"),

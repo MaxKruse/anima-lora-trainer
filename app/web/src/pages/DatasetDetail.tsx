@@ -5,6 +5,7 @@ import ImageGrid from "../components/ImageGrid";
 import Lightbox from "../components/Lightbox";
 import LorasSection from "../components/LorasSection";
 import PrepPanel from "../components/PrepPanel";
+import StoragePanel from "../components/StoragePanel";
 import ValidationChip from "../components/ValidationChip";
 import ValidationReport from "../components/ValidationReport";
 import { readableError } from "../lib/errors";
@@ -198,6 +199,9 @@ export default function DatasetDetail({
       )}
       {ds && <LorasSection ds={ds} />}
       {ds && <PrepPanel ds={ds} onStarted={onStarted} />}
+      {ds && (
+        <StoragePanel ds={ds} onChanged={refresh} onDeleted={onBack} />
+      )}
       {ds?.training_type && (
         <p className="mb-2 text-xs text-muted">last training type: {ds.training_type}</p>
       )}

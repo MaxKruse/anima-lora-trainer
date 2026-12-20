@@ -53,6 +53,13 @@ def _read_json(path: Path):
         return None
 
 
+def _has_files(path: Path) -> bool:
+    try:
+        return any(path.iterdir())
+    except OSError:
+        return False
+
+
 def _scan_loras(out: Path, dataset: Path) -> list[dict]:
     loras = []
     legacy_config = out / "training_config.json"
@@ -121,6 +128,9 @@ def scan_dataset(name: str) -> dict:
             "clustered": (scratch / "survivors.csv").is_file(),
         },
         "scratch_index": (scratch / "index.csv").is_file(),
+        # Crop-sweep originals: the dataset page offers Restore-originals
+        # only while .scratch/fullres still holds files.
+        "originals_available": _has_files(scratch / "fullres"),
     }
 
 
