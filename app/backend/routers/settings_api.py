@@ -9,8 +9,10 @@ change only takes effect after an app restart are flagged in the reply.
 from fastapi import APIRouter, HTTPException, Request
 
 from app.backend import about as about_info
-from app.backend import config, preflight
+from app.backend import config, preflight, update_check
 from app.backend import settings as store
+from app.backend.platform_open import open_url
+from app.backend.schemas import OpenUrlRequest
 
 router = APIRouter()
 
@@ -26,6 +28,22 @@ def get_preflight() -> dict:
 def get_about() -> dict:
     """App version, engine commit, Python and torch/CUDA facts."""
     return about_info.about()
+
+
+@router.get("/update-check")
+def get_update_check() -> dict:
+    """Latest public GitHub release vs the running app version (cached)."""
+    return update_check.check_update()
+
+
+@router.post("/open-url")
+def post_open_url(body: OpenUrlRequest) -> dict:
+    """Open an allowlisted release page in the default browser."""
+    try:
+        open_url(body.url)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"opened": body.url}
 
 
 def _view() -> dict:

@@ -12,9 +12,9 @@ Run from the repo root:
   echoed as strings so 422 responses stay serializable), startup disk
   reconciliation, static mount, and `/api/health`.
 - `schemas.py` - Pydantic request bodies (`ValidateRequest`, `CaptionRequest`,
-  `RunSpec`, `TrainRequest`, `DownloadRequest`, `PrepRequest`). Numeric fields
-  reject non-finite / non-positive values; name and label patterns come from
-  `scripts/naming.py`.
+  `RunSpec`, `TrainRequest`, `DownloadRequest`, `PrepRequest`,
+  `OpenUrlRequest`). Numeric fields reject non-finite / non-positive values;
+  name and label patterns come from `scripts/naming.py`.
 - `paths.py` - `check_dataset_name` (traversal guard used by every route that
   accepts a dataset name) and `dataset_dir` (guard + 404).
 - `routers/datasets_api.py` - dataset list/status/images/file/caption/validate/open.
@@ -64,7 +64,9 @@ Run from the repo root:
   recent backend logs, newest job records + log tails; also a CLI
   (`python -m app.backend.diagnostics`) for when the backend will not
   start.
-- `platform_open.py` - open a folder in Explorer/Finder/xdg-open.
+- `platform_open.py` - open a folder in Explorer/Finder/xdg-open; `open_url`
+  opens an allowlisted Anima Studio release page in the default browser
+  (`browser_open` is module-level and injectable for tests).
 - `stdio.py` - `force_utf8_stdio()` called at `main.py` import for consoles
   coding mismatches; also sets `PYTHONIOENCODING=utf-8` for job children.
 - `settings.py` - the versioned `config.json` store (schema_version, strict
@@ -80,6 +82,15 @@ Run from the repo root:
   torch/CUDA, uv.lock hash, and the `licenses` block: `app`, `engine`,
   `sidecars` identifiers, the `licenses/` folder and its files), computed
   once and cached.
+- `update_check.py` - manual update notice (0.14, docs/adr/0005): compares
+  `about.about()["app_version"]` with the latest GitHub release of
+  `MaxKruse/anima-lora-trainer` via the GitHub releases API (module-level
+  `http_get_json`, short timeout, `User-Agent: Anima-Studio`). Semver with
+  optional leading `v`, prerelease below release, build metadata ignored;
+  unparsable versions never report an update. Results (including failures)
+  are cached for 10 minutes (`reset_cache` for tests). Release notes truncate
+  at 4000 chars; network/HTTP/JSON/payload failures become an `error` string
+  with the releases page as the URL fallback. Read-only, no auto-updater.
 - `capabilities.py` - optional sidecar capability detection (0.14): maps the
   component ids `download` -> `rust34-downloader` and `enhance` ->
   `rust-image-resizer` to platform-aware files in `config.BIN_DIR`, and builds
@@ -191,6 +202,15 @@ Run from the repo root:
   one next action each) plus `ready`, `train_ready` and `train_blockers`.
 - `GET /api/about` - app version (`ANIMA_APP_VERSION`, injected by the
   shell), sd-scripts engine commit, Python, torch/CUDA, uv.lock hash.
+- `GET /api/update-check` - manual update notice (0.14): JSON with
+  `current_version`, `latest_version`, `update_available`, `url`,
+  `published_at`, `notes`, `checked_at`, `error`. Dev/unparsable current
+  versions never offer an update; offline or malformed responses answer 200
+  with `error` set (never a 500). Cached for 10 minutes.
+- `POST /api/open-url` - body `OpenUrlRequest {url}` (strict); opens only
+  allowlisted `https://github.com/MaxKruse/anima-lora-trainer/releases...`
+  URLs in the default browser and returns `{"opened": url}`. Any other URL
+  (http, other hosts, traversal) answers 400 without calling the opener.
 - `GET /api/models` - the three base files under the resolved models dir
   (`present`/`incomplete`/`missing`, sizes, `downloading` flag);
   `GET /api/models/hub` - expected sizes/sha256 from the hub API (cached

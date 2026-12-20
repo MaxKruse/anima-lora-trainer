@@ -16,8 +16,11 @@ invariants below when touching them.
    run, or left over from a force-killed instance), the app **adopts** it
    instead of fighting for the port; quitting then leaves that process alone.
 2. Otherwise resolve the runtime root, in order: `ANIMA_ROOT` env -> CWD if it
-   holds `scripts/train.py` + `pyproject.toml` + `uv.lock` -> bundled resources
-   -> `C:\Dev\anima-lora-trainer` last-resort dev fallback.
+   holds `scripts/train.py` + `pyproject.toml` + `uv.lock` and is not one of
+   the bundled resource candidates (compared canonically) -> bundled resources
+   -> debug-only `C:\Dev\anima-lora-trainer` fallback (not compiled into
+   release builds) -> none, which shows the existing backend error page.
+   Release builds never resolve the build machine's checkout path.
 3. Require **uv** (PATH scan, then `%USERPROFILE%\.local\bin` / `.cargo\bin`).
    Missing uv shows a dedicated page with winget/PowerShell install
    instructions + Retry; never a crash loop.
@@ -59,14 +62,16 @@ dataset download and the enhance prep stage (docs/sidecars.md).
   `runtime.rs`); the backend's env preflight compares it against the
   current lock to flag a stale environment. A stamp-less venv (dev
   checkouts) is checked by existence only.
-- Dev roots (`ANIMA_ROOT` / CWD / default) keep the old behavior: plain
-  `uv run -m app.backend.main` maintains the repo's own `.venv`.
+- Dev roots (`ANIMA_ROOT` / CWD / debug-only default) keep the old behavior:
+  plain `uv run -m app.backend.main` maintains the repo's own `.venv`.
 - Gotcha: the install dir itself passes the CWD check (bundled resources
-  include all three markers), so an installed app launched from its own dir
-  takes the CWD branch and runs dev-style (`.venv` in the install dir), while
-  the bundled sync path (venv in the data dir) only applies when launched with
-  a different CWD. Both venvs stay inside the unified folder; keeping one
-  canonical venv means matching whichever branch real launches hit.
+  include all three markers), so resolution compares CWD with the bundled
+  candidates. When CWD is the install/resource dir (same canonical path) the
+  app takes the bundled path: the shell owns the venv under app data and runs
+  `uv sync` before start, even when launched from its own dir. A release exe
+  run from a checkout with a different runtime-root CWD keeps the dev-style
+  `.venv`. Release builds have no compiled-in default checkout path; when no
+  source resolves, the existing error page is shown.
 - `build.ps1` preflights the build inputs before doing anything:
   - Required runtime sources: `scripts/train.py`,
     `sd-scripts/anima_train_network.py`, `app/backend/main.py`,
@@ -87,7 +92,9 @@ dataset download and the enhance prep stage (docs/sidecars.md).
     and continues with that feature disabled. `app/bin/` is created even when
     empty. The resource preflight then requires the runtime sources, the
     license texts and `app/web/dist/index.html` but not sidecar exes,
-    followed by `tauri build`; the installer path is printed at the end.
+   followed by `tauri build`. A non-zero `tauri build` exit fails the script
+   (a stale installer is never reported as done); the installer path is
+   printed at the end.
 - The 5.4 GB base models are **not** bundled: `scripts/train.py`
   (`missing_base_models`) fails fast listing the exact absolute paths that are
   missing; the user places them per README Model Setup.

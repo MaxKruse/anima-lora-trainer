@@ -11,6 +11,7 @@ import {
   type TrainTypeSetting,
 } from "../api";
 import SetupChecklist from "../components/SetupChecklist";
+import UpdateNotice from "../components/UpdateNotice";
 import { NumField, TextField } from "../components/fields";
 import { readableError } from "../lib/errors";
 import { checkTone, formatBytes, missingModelKeys } from "../lib/setup";
@@ -401,6 +402,7 @@ export default function Settings({
         ) : (
           <div className="text-xs text-muted">Loading…</div>
         )}
+        <UpdateNotice />
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
           <button
             className="btn btn-sm"

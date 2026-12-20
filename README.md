@@ -162,6 +162,8 @@ CI (`.github/workflows/ci.yml`), the tag-triggered release workflow, code signin
 
 Running from a repo checkout instead of the installer: the app uses the checkout's own `.venv` (via `uv run`) and finds it through the `ANIMA_ROOT` env var or the current working directory.
 
+Settings > About checks the public GitHub releases and tells you when a newer version is available, with a button to open the release page. Updates install by running the new setup exe; there is no in-app auto-updater.
+
 **Workflow in the UI**
 
 1. **Download** tab - dataset name + query (usually the poster username), rate limit, max files → lands in `datasets/<name>/downloads/`
