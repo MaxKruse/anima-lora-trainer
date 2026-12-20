@@ -5,18 +5,16 @@ import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
 import Sparkline from "../components/Sparkline";
 import { readableError } from "../lib/errors";
 import {
-  appendLogLine,
   cancelConfirmTitle,
   cancelJobCopy,
-  classifyEventId,
   errorHint,
   formatDuration,
   isActiveStatus,
   isOomError,
   isTerminalStatus,
   lowerBatchSize,
-  mergeJobView,
 } from "../lib/jobs";
+import { useJobStream } from "../lib/useJobStream";
 import { usePolling } from "../lib/usePolling";
 
 export default function Jobs({
@@ -181,9 +179,7 @@ function JobDetail({
   job: JobView;
   onOpenJob: (id: string) => void;
 }) {
-  const [live, setLive] = useState<JobView>(job);
-  const [logs, setLogs] = useState<string[]>([]);
-  const [streamClosed, setStreamClosed] = useState(false);
+  const { live, logs, streamClosed } = useJobStream(job);
   const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -193,71 +189,6 @@ function JobDetail({
   const [autoScroll, setAutoScroll] = useState(true);
   const [now, setNow] = useState(() => Date.now());
   const logRef = useRef<HTMLPreElement>(null);
-
-  // Open the stream at cursor 0: the server replays the retained ring
-  // (logs + statuses), then continues live. Events carry `id: <seq>`, so a
-  // dropped connection reconnects with Last-Event-ID and does not replay.
-  useEffect(() => {
-    setLive(job);
-    setLogs([]);
-    setStreamClosed(false);
-    let lastSeq = 0;
-    const es = new EventSource(api.jobStreamUrl(job.id));
-    es.onmessage = (e) => {
-      const gate = classifyEventId(lastSeq, e.lastEventId);
-      lastSeq = gate.seq;
-      if (!gate.accept) return;
-      let ev: { type?: string; line?: string; view?: JobView };
-      try {
-        ev = JSON.parse(e.data);
-      } catch {
-        return;
-      }
-      if (ev.type === "log" && typeof ev.line === "string") {
-        const line = ev.line;
-        setLogs((prev) => appendLogLine(prev, line, 2000));
-      } else if (ev.type === "status" && ev.view) {
-        const view = ev.view;
-        setLive((prev) => mergeJobView(prev, view));
-      } else if (ev.type === "done") {
-        es.close();
-        setStreamClosed(true);
-      }
-    };
-    es.onerror = () => {
-      // Fall back to the 2s list poll instead of an EventSource retry loop
-      // that would replay the same cursor forever against a dead backend.
-      es.close();
-      setStreamClosed(true);
-    };
-    return () => es.close();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [job.id]);
-
-  // Disk-rebuilt jobs (history from a previous backend lifetime) have no
-  // live ring to replay: seed the log pane from the persisted log file.
-  useEffect(() => {
-    if (!job.disk_job) return;
-    let stale = false;
-    api
-      .jobLog(job.id)
-      .then((r) => {
-        if (!stale && r.lines.length > 0) setLogs(r.lines);
-      })
-      .catch(() => {});
-    return () => {
-      stale = true;
-    };
-  }, [job.id, job.disk_job]);
-
-  // While the stream is down the poll snapshot keeps the detail current,
-  // but never let an older poll overwrite fresher SSE state.
-  useEffect(() => {
-    if (!streamClosed) return;
-    setLive((prev) =>
-      job.event_count >= prev.event_count ? mergeJobView(prev, job) : prev,
-    );
-  }, [job, streamClosed]);
 
   useEffect(() => {
     const el = logRef.current;

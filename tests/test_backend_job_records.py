@@ -123,6 +123,40 @@ def test_load_records_restore_jobs_and_mark_interrupted(tmp_path):
     assert ("sample", "Sample-Anima") in coverage.pairs
 
 
+def test_load_records_rewrites_interrupted_record_as_terminal(tmp_path):
+    """A record left non-terminal by a dead backend is rewritten as the
+    interrupted failed job on load, preserving its request and log_file: the
+    disk state agrees with the surface state and a later restart keeps the
+    same terminal timestamp instead of re-detecting the interruption."""
+    request = {"dataset": "sample", "type": "character", "runs": []}
+    stuck = _job(id="train-killed", label="Killed (character)", request=request)
+    stuck.note_transition("running")
+    path = job_records.write_record(
+        stuck, tmp_path, log_file="logs/train-killed.log"
+    )
+
+    jobs, _ = job_records.load_records(tmp_path)
+    interrupted = next(j for j in jobs if j.id == "train-killed")
+    assert interrupted.status == "failed"
+    assert "interrupted" in interrupted.error
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["status"] == "failed"
+    assert raw["finished_at"] == interrupted.finished_at
+    assert "interrupted" in raw["error"]
+    assert raw["label"] == "Killed (character) (interrupted)"
+    assert raw["transitions"][-1][0] == "interrupted"
+    assert raw["request"] == request
+    assert raw["log_file"] == "logs/train-killed.log"
+
+    # A second load sees a terminal record: no new timestamp, no rewrite.
+    again, _ = job_records.load_records(tmp_path)
+    reinterrupted = next(j for j in again if j.id == "train-killed")
+    assert reinterrupted.finished_at == interrupted.finished_at
+    assert reinterrupted.error == interrupted.error
+    assert json.loads(path.read_text(encoding="utf-8")) == raw
+
+
 def test_coverage_covers_download_datasets(tmp_path):
     dl = _job(id="download-1", kind="download", dataset="sample", lora_names=[])
     dl.status = "failed"

@@ -153,6 +153,25 @@ def _to_job(data: dict) -> Job | None:
     return job
 
 
+def _persist_interrupted(path: Path, data: dict, job: Job) -> None:
+    """Write the interrupted terminal state back over a non-terminal
+    record. Every other field (request, log_file, runs, ...) stays as
+    stored; a failed write must not block startup - the in-memory entry
+    still surfaces the interruption."""
+    updated = {
+        **data,
+        "status": job.status,
+        "finished_at": job.finished_at,
+        "error": job.error,
+        "label": job.label,
+        "transitions": [list(t) for t in job._transitions],
+    }
+    try:
+        write_json(path, updated)
+    except OSError:
+        pass
+
+
 def load_records(jobs_dir: Path) -> tuple[list[Job], Coverage]:
     """All readable records as read-only Jobs + the coverage the manifest
     scan needs to avoid duplicating them."""
@@ -168,6 +187,8 @@ def load_records(jobs_dir: Path) -> tuple[list[Job], Coverage]:
         job = _to_job(data)
         if job is None:
             continue
+        if data.get("status") not in TERMINAL:
+            _persist_interrupted(path, data, job)
         jobs.append(job)
         coverage.ids.add(job.id)
         for name in job.lora_names:

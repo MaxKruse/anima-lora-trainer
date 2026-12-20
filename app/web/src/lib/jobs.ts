@@ -8,9 +8,18 @@ export const isActiveStatus = (status: string): boolean =>
 export const isTerminalStatus = (status: string): boolean =>
   status === "completed" || status === "failed" || status === "cancelled";
 
-export function appendLogLine(prev: string[], line: string, cap = 600): string[] {
-  const next = [...prev, line];
+export function appendLogLines(
+  prev: string[],
+  lines: string[],
+  cap = 600,
+): string[] {
+  if (lines.length === 0) return prev;
+  const next = prev.concat(lines);
   return next.length > cap ? next.slice(-cap) : next;
+}
+
+export function appendLogLine(prev: string[], line: string, cap = 600): string[] {
+  return appendLogLines(prev, [line], cap);
 }
 
 /** Status snapshot events may omit curves (sent every 4th tick); keep them. */
@@ -34,6 +43,15 @@ export function classifyEventId(
   const seq = Number(eventId);
   if (!Number.isFinite(seq)) return { accept: true, seq: lastSeq };
   return { accept: seq > lastSeq, seq: Math.max(lastSeq, seq) };
+}
+
+const STREAM_RETRY_DELAYS = [500, 1000, 2000, 5000];
+
+/** Bounded reconnect backoff for a dropped job SSE stream (milliseconds). */
+export function streamReconnectDelay(attempt: number): number {
+  if (!Number.isFinite(attempt) || attempt < 0) return STREAM_RETRY_DELAYS[0];
+  const index = Math.min(Math.floor(attempt), STREAM_RETRY_DELAYS.length - 1);
+  return STREAM_RETRY_DELAYS[index];
 }
 
 export interface FinishedJobToast {

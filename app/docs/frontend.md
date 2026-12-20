@@ -52,7 +52,18 @@ proxies `/api` to `127.0.0.1:10200`.
   prep-chain stage position, collapsed progress, and an expandable detail with
   per-run progress, loss/LR sparklines (live train jobs only), error panel and
   log pane. Expanding a job opens its SSE stream at cursor 0 (server replays
-  the ring, then live); event ids dedupe replays (`classifyEventId`). Disk-rebuilt
+  the ring, then live); event ids dedupe replays (`classifyEventId`). If the
+  stream drops while the job is still active, the page closes that
+  EventSource and reconnects with `?after=<last seq>` on a bounded backoff
+  (`streamReconnectDelay`: 500ms, 1s, 2s, 5s max; reset on open and on
+  message), so the server replays only missed events; retries stop on done,
+  on a terminal status and on unmount, and while disconnected the 2s list
+  poll keeps the detail current without letting stale snapshots overwrite
+  fresher state. Log lines are buffered in a ref and flushed every 50ms
+  through `appendLogLines` (2000-line cap) instead of re-rendering per line;
+  the buffer is flushed on done/terminal and cleared on job change and
+  unmount. `lib/jobStream.ts` holds the reconnect client and
+  `lib/useJobStream.ts` the React hook. Disk-rebuilt
   jobs (history from a previous backend lifetime, 0.13) seed their log pane
   from `GET /api/jobs/<id>/log` instead. The error panel shows one short
   actionable hint above the raw tail (`errorHint` in `lib/jobs.ts`: CUDA OOM,
@@ -110,10 +121,14 @@ proxies `/api` to `127.0.0.1:10200`.
 - `lib/train.ts` holds draft validation, request building, `cloneRun`,
   `defaultAdvanced`, `planSummary`.
 - `lib/jobs.ts` holds status classifiers, `mergeJobView`, `appendLogLine`,
-  `classifyEventId`, `detectFinishedJobs`, `formatDuration`, `errorHint`
+  `appendLogLines`, `classifyEventId`, `streamReconnectDelay`,
+  `detectFinishedJobs`, `formatDuration`, `errorHint`
   (0.13), and the 0.15 OOM helpers `isOomError` and `lowerBatchSize`
   (mirrors `app/backend/job_errors.py` and the retry-lower route), plus the
   cancel confirmation copy `cancelJobCopy` and `cancelConfirmTitle`.
+  `lib/jobStream.ts` is the cursor-based SSE reconnect client (tested with a
+  fake EventSource in `lib/jobStream.test.ts`) and `lib/useJobStream.ts`
+  wires it and the log batching into the Jobs page.
 - `lib/errors.ts` turns API/body errors into readable text; `lib/storage.ts`
   provides safe localStorage JSON helpers; `lib/latest.ts` provides the
   monotonic `LatestGate` used to discard stale async results.
@@ -165,7 +180,8 @@ proxies `/api` to `127.0.0.1:10200`.
 - `bunx tsc --noEmit`
 - `bun run build`
 - `bun test ./src` - pure helper tests in `lib/*.test.ts` (including
-  `lib/capabilities.test.ts` and `lib/update.test.ts`) and `api.test.ts`
+  `lib/capabilities.test.ts`, `lib/update.test.ts` and
+  `lib/jobStream.test.ts`) and `api.test.ts`
 
 `tests/test_naming_parity.py` couples the frontend naming module to the Python
 source of truth, so change both together.
