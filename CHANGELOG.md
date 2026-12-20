@@ -6,6 +6,55 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-20
+
+Release engineering and distribution: the app builds from a clean public
+clone, releases can be signed and published from a tag, licenses ship with
+the installer, and the About page can check for updates.
+
+### Added
+
+- **Optional sidecars** (`GET /api/capabilities`): the download and enhance
+  components depend on private `tools/` submodules and are optional. When
+  absent, `POST /api/download` and the `enhance` prep stage answer 503
+  with actionable copy instead of 500, and the UI disables only those
+  features. `build.ps1` skips missing sidecar sources and gains
+  `-PreflightOnly` for CI.
+- **License bundle** (`licenses/`): MIT for Anima Studio, Apache-2.0 for
+  `sd-scripts`, MIT for the first-party sidecars. Bundled as installer
+  resources, required by build preflight, and reported by `GET /api/about`
+  and Settings > About.
+- **CI and release workflows**: `.github/workflows/ci.yml` runs ruff,
+  pytest, frontend typecheck/build/tests, desktop `cargo test`, version
+  sync, and the build preflight on Windows. `.github/workflows/release.yml`
+  builds the installer on a version tag, signs it with Authenticode
+  (`app/desktop/sign.ps1`, PFX from secrets), writes `SHA256SUMS.txt` and
+  release notes, and publishes the GitHub release. `docs/release.md`
+  documents the secrets and process.
+- **Version tooling**: `scripts/version.py` checks and bumps
+  `Cargo.toml`, `Cargo.lock` and `tauri.conf.json` atomically and extracts
+  changelog sections for release notes; `tests/test_version_sync.py`
+  enforces sync.
+- **Manual update check**: `GET /api/update-check` compares the app
+  version with the latest GitHub release (cached 10 minutes, failures
+  degrade to a readable error), and Settings > About shows the result
+  with an Open release page action backed by allowlisted
+  `POST /api/open-url`. There is no auto-updater (ADR 0005).
+- **Release decisions** ([ADR 0005](docs/adr/0005-release-scope-and-decisions.md)):
+  Windows 10/11 x64 only for 1.0, optional private sidecars, manual update
+  notice, and frozen app and CLI contracts.
+
+### Changed
+
+- Release builds no longer fall back to `C:\Dev\anima-lora-trainer`.
+  Resolution is `ANIMA_ROOT` -> CWD unless it is itself a bundled resource
+  candidate -> bundled resources -> debug-only default; an installed app
+  launched from its own folder stays on the self-contained bundled path.
+- `build.ps1` now fails when the Tauri build exits non-zero instead of
+  reporting a possibly stale installer.
+- The signing integration test is opt-in (`ANIMA_RUN_SIGN_TEST=1`) so
+  default test runs do not raise Windows certificate-trust prompts.
+
 ## [0.13.0] - 2026-12-20
 
 Persistent state, history and diagnostics: nothing important is lost on
@@ -135,7 +184,8 @@ ready" entirely in the app. Decisions recorded as ADRs under `docs/adr/`.
   install, self-contained runtime resources, uv-managed venv, tray, close
   gate while a job runs, backend crash respawn.
 
-[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.10.0...v0.11.0

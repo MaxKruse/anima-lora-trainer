@@ -265,6 +265,10 @@ can be answered with a zip file.
 
 ### 0.14 - Release engineering and distribution (L)
 
+> **DONE** - implemented as 0.14.0 (2026-12-20). Remaining for the release:
+> the acceptance item below needs a clean public clone build and a signed
+> tag release (signing certificate secrets must be provisioned first).
+
 Goal: 1.0 can be released from a tag, signed, reproducible, and legally
 distributable.
 
