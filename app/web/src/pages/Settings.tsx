@@ -88,6 +88,11 @@ export default function Settings({
   const [models, setModels] = useState<ModelsView | null>(null);
   const [hub, setHub] = useState<ModelsHubView | null>(null);
   const [about, setAbout] = useState<AboutView | null>(null);
+  // Diagnostics export (0.13): the bundle path stays selectable text -
+  // the webview has no external-link permission.
+  const [diag, setDiag] = useState<{ path: string; bytes: number } | null>(null);
+  const [diagBusy, setDiagBusy] = useState(false);
+  const [diagError, setDiagError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [restartRequired, setRestartRequired] = useState<string[]>([]);
@@ -112,6 +117,19 @@ export default function Settings({
   useEffect(() => {
     refresh();
   }, [refresh]);
+
+  const exportDiagnostics = async () => {
+    if (diagBusy) return;
+    setDiagBusy(true);
+    setDiagError(null);
+    try {
+      setDiag(await api.exportDiagnostics());
+    } catch (e) {
+      setDiagError(readableError(e));
+    } finally {
+      setDiagBusy(false);
+    }
+  };
 
   const save = async () => {
     if (!settings || !form) return;
@@ -372,6 +390,27 @@ export default function Settings({
         ) : (
           <div className="text-xs text-muted">Loading…</div>
         )}
+        <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">
+          <button
+            className="btn btn-sm"
+            onClick={() => void exportDiagnostics()}
+            disabled={diagBusy}
+          >
+            {diagBusy ? "Exporting…" : "Export diagnostics"}
+          </button>
+          {diag && (
+            <span className="text-xs text-muted">
+              Bundle written to{" "}
+              <span className="select-all font-mono">{diag.path}</span> - send
+              this file with the support request.
+            </span>
+          )}
+          {diagError && (
+            <span className="text-xs text-danger" role="alert">
+              {diagError}
+            </span>
+          )}
+        </div>
       </section>
     </div>
   );

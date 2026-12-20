@@ -455,6 +455,8 @@ export const api = {
   savePresets: (presets: TrainPreset[]) =>
     put<{ presets: TrainPreset[] }>("/presets", { presets }),
   preflight: () => get<PreflightView>("/preflight"),
+  exportDiagnostics: () =>
+    post<{ path: string; bytes: number }>("/diagnostics/export", {}),
   models: () => get<ModelsView>("/models"),
   modelsHub: () => get<ModelsHubView>("/models/hub"),
   startModelDownload: (keys: string[] | null) =>

@@ -20,6 +20,7 @@ from app.backend import jobs as jm
 from app.backend.config import FRONTEND_DIST, HOST, PORT
 from app.backend.routers import (
     datasets_api,
+    diagnostics_api,
     download,
     jobs_api,
     models_api,
@@ -93,6 +94,7 @@ for area in (
     settings_api.router,
     models_api.router,
     presets_api.router,
+    diagnostics_api.router,
 ):
     app.include_router(area, prefix="/api")
 
