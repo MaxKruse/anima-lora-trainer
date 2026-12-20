@@ -81,9 +81,16 @@ Run from the repo root:
 - `preflight.py` - the seven setup checks (gpu/disk/uv/webview2/env/models/
   datasets) and the training gate (`train_gate_blockers`).
 - `base_models.py` - the base model registry, hub metadata (cached), and
-  the error classification shared by the downloader.
+  the error classification shared by the downloader. `classify_error`
+  recognizes disk full via `errno 28`, Windows `winerror 112`
+  (`ERROR_DISK_FULL`) and the disk-full message shapes; the copy tells the
+  user to free space and notes that partial downloads are kept for resume.
 - `model_download.py` - the resumable downloader CLI run as a job
-  (`python -m app.backend.model_download`; docs/adr/0002).
+  (`python -m app.backend.model_download`; docs/adr/0002). A failed write to
+  `<target>.part` (for example ENOSPC) leaves the existing target untouched,
+  keeps the partial for resume and exits non-zero with the classified
+  disk-full error. The target is replaced only after size and hash
+  verification; verification failures still delete the partial.
 - `about.py` - the About facts (app version, engine commit, Python,
   torch/CUDA, uv.lock hash, and the `licenses` block: `app`, `engine`,
   `sidecars` identifiers, the `licenses/` folder and its files), computed
@@ -159,6 +166,10 @@ Run from the repo root:
   stays visible in `/api/jobs` and history. Prep chains catch it and fail
   the chain without advancing stages. An unexpected exception in the
   process watcher finalizes the job failed with the exception text.
+- Failure tails are the last stdout/stderr lines of the process, so a
+  disk-full message printed by training or a prep CLI reaches `error`
+  unchanged; the Jobs page `errorHint` matches the same shapes
+  (docs/frontend.md).
 
 ## API routes
 

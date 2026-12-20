@@ -50,6 +50,14 @@ def _tree_bytes(path: Path) -> int:
     return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
 
 
+def _discard_partial(path: Path) -> None:
+    """Remove a partially moved destination without touching the source."""
+    if path.is_dir():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        path.unlink(missing_ok=True)
+
+
 def read_manifest(batch_dir: Path) -> dict | None:
     """The batch manifest, or None when the directory is not a batch."""
     manifest_path = Path(batch_dir) / MANIFEST_NAME
@@ -90,7 +98,13 @@ class TrashBatch:
             raise ValueError("one trash batch takes one base directory")
         dst = self.dir / rel
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.move(str(src), str(dst))
+        existed = dst.exists()
+        try:
+            shutil.move(str(src), str(dst))
+        except BaseException:
+            if not existed:
+                _discard_partial(dst)
+            raise
         entry = TrashEntry(rel.as_posix(), _tree_bytes(dst), dst.is_dir())
         self._entries.append(entry)
         return entry
@@ -118,8 +132,12 @@ class TrashBatch:
         }
         manifest_path = self.dir / MANIFEST_NAME
         tmp = manifest_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(payload), encoding="utf-8")
-        os.replace(tmp, manifest_path)
+        try:
+            tmp.write_text(json.dumps(payload), encoding="utf-8")
+            os.replace(tmp, manifest_path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
         return self.dir
 
 

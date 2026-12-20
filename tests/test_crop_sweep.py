@@ -6,10 +6,13 @@ the sweep stays reversible.
 """
 
 import json
+import os
+from pathlib import Path
 
 import pytest
 from PIL import Image
 
+import scripts.crop_sweep as crop_mod
 from scripts.crop_sweep import restore_originals, sweep
 
 
@@ -99,3 +102,80 @@ def test_restore_without_originals_raises(tmp_path):
     img.mkdir(parents=True)
     with pytest.raises(ValueError, match="no originals"):
         restore_originals(img)
+
+
+def _dataset_with_one_image(tmp_path):
+    img = tmp_path / "ds" / "img"
+    img.mkdir(parents=True)
+    image = img / "0001.jpg"
+    Image.new("RGB", (900, 900), (10, 20, 30)).save(image, quality=90)
+    return img, image.read_bytes()
+
+
+def _fail_image_save(monkeypatch):
+    def fail(self, fp, format=None, **params):
+        Path(fp).write_bytes(b"partial")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Image.Image, "save", fail)
+
+
+def test_sweep_save_enospc_keeps_original_and_no_temp(tmp_path, monkeypatch):
+    img, original = _dataset_with_one_image(tmp_path)
+    _fail_image_save(monkeypatch)
+
+    with pytest.raises(OSError):
+        sweep(img, seed=42, dims=[768, 1024])
+
+    assert (img / "0001.jpg").read_bytes() == original
+    assert list(img.iterdir()) == [img / "0001.jpg"]
+    fullres = tmp_path / "ds" / ".scratch" / "fullres"
+    assert not list(fullres.iterdir())
+
+
+def test_sweep_final_replace_failure_restores_original(tmp_path, monkeypatch):
+    img, original = _dataset_with_one_image(tmp_path)
+    real_replace = os.replace
+    calls = []
+
+    def flaky_replace(src, dst):
+        calls.append((src, dst))
+        if len(calls) == 2:
+            raise OSError(28, "No space left on device")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(crop_mod.os, "replace", flaky_replace)
+
+    with pytest.raises(OSError):
+        sweep(img, seed=42, dims=[768, 1024])
+
+    assert (img / "0001.jpg").read_bytes() == original
+    assert list(img.iterdir()) == [img / "0001.jpg"]
+    fullres = tmp_path / "ds" / ".scratch" / "fullres"
+    assert not (fullres / "0001.jpg").exists()
+
+
+def test_sweep_failure_keeps_existing_crops_csv(tmp_path, monkeypatch):
+    img, _original = _dataset_with_one_image(tmp_path)
+    scratch = img.parent / ".scratch"
+    scratch.mkdir()
+    sentinel = b"old-csv"
+    (scratch / "crops.csv").write_bytes(sentinel)
+    _fail_image_save(monkeypatch)
+
+    with pytest.raises(OSError):
+        sweep(img, seed=42, dims=[768, 1024])
+
+    assert (scratch / "crops.csv").read_bytes() == sentinel
+
+
+def test_main_enospc_prints_clear_error_and_returns_nonzero(
+    tmp_path, monkeypatch, capsys
+):
+    img, original = _dataset_with_one_image(tmp_path)
+    _fail_image_save(monkeypatch)
+
+    assert crop_mod.main([str(img)]) == 1
+
+    assert "error: disk full - free space and retry" in capsys.readouterr().err
+    assert (img / "0001.jpg").read_bytes() == original

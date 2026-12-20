@@ -15,6 +15,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
+import scripts.unique_frames as uf
 from scripts.unique_frames import cluster, extract, materialize
 
 # Luminance-rule defaults, passed explicitly so the tests do not drift with
@@ -156,3 +157,172 @@ def test_materialize_short_survivor_writes_full_res(tmp_path):
         assert im.size == (800, 800)
     with (scratch / "manifest.csv").open(encoding="utf-8") as f:
         assert sum(1 for _ in csv.DictReader(f)) == 1
+
+
+def _materialize_setup(tmp_path, kind):
+    root = tmp_path / "ds"
+    scratch = root / ".scratch"
+    frames = scratch / "frames"
+    frames.mkdir(parents=True)
+    source = root / "downloads" / ("clip.gif" if kind != "still" else "clip.jpg")
+    source.parent.mkdir()
+    if kind == "still":
+        _bright_jpeg(source, (800, 800))
+    else:
+        source.write_bytes(b"clip")
+        _bright_jpeg(frames / "clip_f001.jpg", (800, 800))
+    with (scratch / "index.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "kind", "src", "w", "h", "dur_s", "t_s"])
+        w.writerow(["clip_f001", kind, str(source), 800, 800, 2.0, 0.0])
+    with (scratch / "survivors.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id"])
+        w.writerow(["clip_f001"])
+    return scratch, root / "img", source
+
+
+def _fail_save_with_enospc(monkeypatch):
+    def fail(self, fp, format=None, **params):
+        Path(fp).write_bytes(b"partial")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Image.Image, "save", fail)
+
+
+def test_materialize_still_save_enospc_leaves_no_output_or_temps(
+    tmp_path, monkeypatch
+):
+    scratch, out, _source = _materialize_setup(tmp_path, "still")
+    out.mkdir()
+    old = out / "0001.jpg"
+    old.write_bytes(b"old-output")
+    _fail_save_with_enospc(monkeypatch)
+
+    with pytest.raises(OSError):
+        materialize(scratch, out, 2, 4, *LUMA)
+
+    assert old.read_bytes() == b"old-output"
+    assert list(out.iterdir()) == [old]
+    assert not (scratch / "manifest.csv").exists()
+    assert not (scratch / "contact_sheet.png").exists()
+
+
+def test_materialize_ffmpeg_failure_leaves_no_output_or_temps(
+    tmp_path, monkeypatch
+):
+    scratch, out, _source = _materialize_setup(tmp_path, "gif")
+    out.mkdir()
+    old = out / "0001.jpg"
+    old.write_bytes(b"old-output")
+
+    def fail_run(cmd, *args, **kwargs):
+        Path(cmd[-1]).write_bytes(b"partial")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(uf.subprocess, "run", fail_run)
+
+    with pytest.raises(OSError):
+        materialize(scratch, out, 2, 4, *LUMA)
+
+    assert old.read_bytes() == b"old-output"
+    assert list(out.iterdir()) == [old]
+    assert not (scratch / "manifest.csv").exists()
+
+
+def test_extract_thumbs_ffmpeg_failure_removes_partial_frames(
+    tmp_path, monkeypatch
+):
+    frames_dir = tmp_path / "frames"
+    frames_dir.mkdir()
+    other = frames_dir / "other_f001.jpg"
+    other.write_bytes(b"other")
+
+    def fail_run(cmd, *args, **kwargs):
+        Path(str(cmd[-1]).replace("%03d", "001")).write_bytes(b"partial")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(uf.subprocess, "run", fail_run)
+
+    with pytest.raises(OSError):
+        uf.extract_thumbs(tmp_path / "clip.mp4", frames_dir, 384, "clip", 2.0)
+
+    assert not list(frames_dir.glob("clip_f*.jpg"))
+    assert other.read_bytes() == b"other"
+
+
+def test_write_index_failure_keeps_existing_index_and_removes_temp(
+    tmp_path, monkeypatch
+):
+    target = tmp_path / "index.csv"
+    target.write_text("old-index", encoding="utf-8")
+
+    def fail_replace(src, dst):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(uf.os, "replace", fail_replace)
+    rows = [{
+        "id": "a", "kind": "still", "src": tmp_path / "a.jpg",
+        "w": 1, "h": 1, "dur": 0.0, "t": 0.0,
+    }]
+
+    with pytest.raises(OSError):
+        uf._write_index(target, rows)
+
+    assert target.read_text(encoding="utf-8") == "old-index"
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_contact_sheet_failure_keeps_old_sheet_and_removes_temp(
+    tmp_path, monkeypatch
+):
+    out = tmp_path / "img"
+    out.mkdir()
+    _bright_jpeg(out / "0001.jpg", (400, 400))
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    old = scratch / "contact_sheet.png"
+    old.write_bytes(b"old-sheet")
+    _fail_save_with_enospc(monkeypatch)
+
+    with pytest.raises(OSError):
+        uf._contact_sheet(scratch, out, [0], 4, names=["0001.jpg"])
+
+    assert old.read_bytes() == b"old-sheet"
+    assert list(scratch.iterdir()) == [old]
+
+
+def test_cluster_failure_keeps_existing_survivors_csv(tmp_path, monkeypatch):
+    root = tmp_path / "ds"
+    scratch = root / ".scratch"
+    (scratch / "frames").mkdir(parents=True)
+    (root / "downloads").mkdir()
+    _bright_jpeg(root / "downloads" / "a.jpg", (800, 800))
+    with (scratch / "index.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "kind", "src", "w", "h", "dur_s", "t_s"])
+        w.writerow(["a_f0", "still", "downloads/a.jpg", 800, 800, 0.0, 0.0])
+    survivors = scratch / "survivors.csv"
+    survivors.write_text("old-survivors", encoding="utf-8")
+
+    def fail_replace(src, dst):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(uf.os, "replace", fail_replace)
+
+    with pytest.raises(OSError):
+        cluster(scratch, 1, [8], *LUMA)
+
+    assert survivors.read_text(encoding="utf-8") == "old-survivors"
+    assert not list(scratch.glob("*.tmp"))
+
+
+def test_main_materialize_enospc_prints_clear_error(tmp_path, monkeypatch, capsys):
+    scratch, out, _source = _materialize_setup(tmp_path, "still")
+    _fail_save_with_enospc(monkeypatch)
+
+    rc = uf.main(["materialize", "--scratch", str(scratch), "--out", str(out)])
+
+    assert rc == 1
+    assert "error: disk full - free space and retry" in capsys.readouterr().err
+    assert not out.exists() or list(out.iterdir()) == []

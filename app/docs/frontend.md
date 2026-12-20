@@ -59,6 +59,11 @@ proxies `/api` to `127.0.0.1:10200`.
   log and cancel (shows "Cancelling...") are available. If the stream drops,
   the detail falls back to the 2s list poll without letting stale snapshots
   overwrite fresher state.
+  The disk-full hint matches the cross-platform shapes
+  (`No space left on device`, `disk full`, `not enough space`, `ENOSPC`,
+  `ERROR_DISK_FULL`, `Disk quota exceeded`, including the Windows
+  `There is not enough space on the disk` wording) and says to free space
+  and retry.
 - **Settings** (`pages/Settings.tsx`) - the setup checklist (shared
   `components/SetupChecklist.tsx`), dataset/models folder settings with
   resolved paths and the restart notice, the base model manager (per-file

@@ -334,8 +334,11 @@ paths, and rough edges are gone.
       without re-running validation; never leave a job stuck in running.
       (0.15: `/api/jobs/<id>/retry-lower`, training request persisted on
       the job record, spawn/watcher failures terminalize.)
-- [ ] Disk full mid-download, mid-prep, mid-train: clear error, no corrupt
-      state, cleanup hints.
+- [x] Disk full mid-download, mid-prep, mid-train: clear error, no corrupt
+      state, cleanup hints. (0.15: ENOSPC/winerror 112/text shapes classified
+      everywhere; downloader keeps `.part` and the previous verified target;
+      validation, crop sweep, unique frames, trash manifests and `write_json`
+      write via temp + replace with cleanup; prep CLIs print a disk-full hint.)
 - [ ] Paths with spaces, non-ASCII characters, and long paths on Windows;
       dataset folder moved externally while the app runs (marker becomes
       stale, UI explains and offers re-validate).

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from app.backend import config
 from scripts.constants import MODEL_PATHS
+from scripts.util import is_disk_full_error
 
 HF_REPO = "circlestone-labs/Anima"
 HF_TREE_API = "https://huggingface.co/api/models/{repo}/tree/main/{path}"
@@ -197,6 +198,9 @@ def classify_error(exc: BaseException) -> str:
             f"network error ({exc.reason}) - check your internet connection "
             "and proxy settings"
         )
-    if isinstance(exc, OSError) and getattr(exc, "errno", None) == 28:  # ENOSPC
-        return "disk full - free space on the models drive and retry"
+    if is_disk_full_error(exc):
+        return (
+            "disk full - free space on the models drive and retry; "
+            "partial downloads are kept for resume"
+        )
     return str(exc) or exc.__class__.__name__

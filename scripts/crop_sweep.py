@@ -37,6 +37,7 @@ if str(_project_root) not in sys.path:
 sys.path.insert(0, str(Path(__file__).parent))
 from unique_frames import _contact_sheet  # noqa: E402
 from scripts.trash import TRASH_DIRNAME, TrashBatch  # noqa: E402
+from scripts.util import atomic_open, atomic_temp, report_disk_full  # noqa: E402
 
 JPEG_QUALITY = 90
 UPSAMPLE_TOL = 1.10  # allow up to 10% per-axis upscale when a cell "fits"
@@ -92,6 +93,65 @@ def pick_cell(sw: int, sh: int, assigned: tuple[int, int],
     return cell, _scale_factor(sw, sh, cell) > 1.0
 
 
+def _replace_with_crop(src: Path, backup: Path, out_im: Image.Image) -> None:
+    """Swap *out_im* in for *src*; on failure restore *src* from backup."""
+    backup_path = backup / src.name
+    with atomic_temp(src) as tmp:
+        out_im.save(tmp, format="JPEG", quality=JPEG_QUALITY)
+        os.replace(src, backup_path)
+        try:
+            os.replace(tmp, src)
+        except BaseException:
+            os.replace(backup_path, src)
+            raise
+
+
+def _process_image(
+    p: Path,
+    backup: Path,
+    dropped_dir: Path,
+    assigned: tuple[int, int],
+    cells: list[tuple[int, int]],
+    rng: random.Random,
+) -> tuple[list | None, str | None]:
+    """Crop one image; returns (crops.csv row, dropped label)."""
+    with ImageOps.exif_transpose(Image.open(p)) as im:
+        sw, sh = im.size
+        res = pick_cell(sw, sh, assigned, cells)
+        if res is None:
+            dropped_dir.mkdir(exist_ok=True)
+            os.replace(p, dropped_dir / p.name)
+            return None, f"{p.name} ({sw}x{sh})"
+        cell, up = res
+        ww, wh = max_window(sw, sh, *cell)
+        x = 0 if sw == ww else rng.randrange(0, sw - ww + 1, 2)
+        y = 0 if sh == wh else rng.randrange(0, sh - wh + 1, 2)
+        out_im = (
+            im.crop((x, y, x + ww, y + wh))
+            .convert("RGB")
+            .resize(cell, Image.LANCZOS)
+        )
+    _replace_with_crop(p, backup, out_im)
+    return [p.name, *cell, x, y, ww, wh, sw, sh, up], None
+
+
+def _sweep_plan(
+    files: list[Path], cells: list[tuple[int, int]], rng: random.Random
+) -> dict[Path, tuple[int, int]]:
+    order = files[:]
+    rng.shuffle(order)
+    return {p: cells[i % len(cells)] for i, p in enumerate(order)}
+
+
+def _cell_counts(crops_path: Path) -> dict[tuple[int, int], int]:
+    counts: dict[tuple[int, int], int] = {}
+    with crops_path.open(encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            c = (int(r["tw"]), int(r["th"]))
+            counts[c] = counts.get(c, 0) + 1
+    return counts
+
+
 def sweep(img: Path, seed: int, dims: list[int]) -> None:
     scratch = img.parent / ".scratch"
     backup = scratch / "fullres"
@@ -105,48 +165,30 @@ def sweep(img: Path, seed: int, dims: list[int]) -> None:
         raise SystemExit(f"no images in {img}")
     cells = [(w, h) for w in dims for h in dims]
     rng = random.Random(seed)
-    order = files[:]
-    rng.shuffle(order)
-    plan = {p: cells[i % len(cells)] for i, p in enumerate(order)}
+    plan = _sweep_plan(files, cells, rng)
 
     scratch.mkdir(exist_ok=True)
     dropped_dir = scratch / "dropped"
     cropped_names: list[str] = []
     upscaled: list[str] = []
     dropped: list[str] = []
-    with (scratch / "crops.csv").open("w", newline="", encoding="utf-8") as f:
+    crops_path = scratch / "crops.csv"
+    with atomic_open(crops_path, newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["file", "tw", "th", "x", "y", "ww", "wh", "src_w", "src_h", "upscaled"])
         for p in files:
-            with ImageOps.exif_transpose(Image.open(p)) as im:
-                sw, sh = im.size
-                res = pick_cell(sw, sh, plan[p], cells)
-                if res is None:
-                    dropped_dir.mkdir(exist_ok=True)
-                    os.replace(p, dropped_dir / p.name)
-                    dropped.append(f"{p.name} ({sw}x{sh})")
-                    continue
-                cell, up = res
-                ww, wh = max_window(sw, sh, *cell)
-                x = 0 if sw == ww else rng.randrange(0, sw - ww + 1, 2)
-                y = 0 if sh == wh else rng.randrange(0, sh - wh + 1, 2)
-                out_im = im.crop((x, y, x + ww, y + wh)).convert("RGB").resize(cell, Image.LANCZOS)
-            tmp = img / f"{p.stem}.tmp.jpg"
-            out_im.save(tmp, quality=JPEG_QUALITY)
-            os.replace(p, backup / p.name)
-            os.replace(tmp, p)
-            w.writerow([p.name, *cell, x, y, ww, wh, sw, sh, up])
+            row, drop = _process_image(p, backup, dropped_dir, plan[p], cells, rng)
+            if drop is not None:
+                dropped.append(drop)
+                continue
+            w.writerow(row)
             cropped_names.append(p.name)
-            if up:
+            if row[-1]:
                 upscaled.append(p.name)
 
     _contact_sheet(scratch, img, list(range(len(cropped_names))), 20,
                    names=cropped_names)
-    counts: dict[tuple[int, int], int] = {}
-    with (scratch / "crops.csv").open(encoding="utf-8") as f:
-        for r in csv.DictReader(f):
-            c = (int(r["tw"]), int(r["th"]))
-            counts[c] = counts.get(c, 0) + 1
+    counts = _cell_counts(crops_path)
     print(f" Cropped {len(cropped_names)} images in place; originals in {backup}")
     for c in cells:
         print(f"   {c[0]}x{c[1]}: {counts.get(c, 0)}")
@@ -200,7 +242,12 @@ def main(argv: list[str] | None = None) -> int:
                     help="comma list of cell dimensions (64-aligned); grid is the cartesian product")
     args = ap.parse_args(argv)
     dims = sorted(int(d) for d in args.dims.split(","))
-    sweep(args.img, args.seed, dims)
+    try:
+        sweep(args.img, args.seed, dims)
+    except OSError as exc:
+        if report_disk_full(exc):
+            return 1
+        raise
     return 0
 
 

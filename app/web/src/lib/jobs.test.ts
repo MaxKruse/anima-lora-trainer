@@ -114,6 +114,20 @@ describe("errorHint", () => {
     ).toContain("full");
   });
 
+  test("disk full hint matches Windows and cross-platform shapes", () => {
+    const texts = [
+      "OSError: [WinError 112] There is not enough space on the disk",
+      "There is not enough space on the disk",
+      "Disk quota exceeded",
+      "ERROR_DISK_FULL",
+    ];
+    for (const text of texts) {
+      expect(errorHint("train", text)).toBe(
+        "The disk is full - free space and retry.",
+      );
+    }
+  });
+
   test("missing base models point at Settings", () => {
     expect(
       errorHint("train", "ERROR: Base model files are missing:\n  C:\\models\\x"),

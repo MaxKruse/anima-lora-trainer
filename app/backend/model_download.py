@@ -83,7 +83,9 @@ def download_file(spec, root: Path, meta: dict | None, cancel_path: Path | None,
             f"[models] {spec.label}: size mismatch (have {_fmt(size)}, "
             f"expected {_fmt(expected_size)}) - re-downloading"
         )
-        target.unlink()
+        # Keep the existing target until the verified replacement is ready:
+        # part.replace(target) is atomic, so a failed re-download (disk full,
+        # network error) leaves the previous file untouched.
 
     if _cancelled(cancel_path):
         raise Cancelled()

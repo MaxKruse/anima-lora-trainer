@@ -37,10 +37,18 @@ def write(status, step, total=20):
 sleep = float(os.environ.get("STUB_SLEEP", "0"))
 fail = os.environ.get("STUB_FAIL", "0") == "1"
 oom = os.environ.get("STUB_OOM", "0") == "1"
+disk_full = os.environ.get("STUB_DISK_FULL", "0") == "1"
 write("running", 0)
 print("stub: training started", flush=True)
 for i in range(1, 4):
     time.sleep(sleep / 3 if sleep else 0.05)
+    if disk_full and i == 2:
+        write("failed", i)
+        print(
+            "OSError: [WinError 112] There is not enough space on the disk",
+            file=sys.stderr, flush=True,
+        )
+        sys.exit(1)
     if fail and i == 2:
         write("failed", i)
         print("stub: boom", file=sys.stderr, flush=True)
