@@ -6,6 +6,7 @@ import { readableError } from "../lib/errors";
 import {
   appendLogLine,
   classifyEventId,
+  errorHint,
   formatDuration,
   isActiveStatus,
   isTerminalStatus,
@@ -247,6 +248,7 @@ function JobDetail({ job }: { job: JobView }) {
   }, [logs, autoScroll]);
 
   const running = isActiveStatus(live.status);
+  const hint = errorHint(live.kind, live.error);
 
   useEffect(() => {
     if (!running) return;
@@ -359,6 +361,9 @@ function JobDetail({ job }: { job: JobView }) {
           {live.error && (
             <div className="panel p-3">
               <div className="label">Error</div>
+              {hint && (
+                <p className="mt-1 text-xs text-warn">{hint}</p>
+              )}
               <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs text-danger">
                 {live.error}
               </pre>

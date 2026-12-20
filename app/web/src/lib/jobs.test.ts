@@ -4,6 +4,7 @@ import {
   appendLogLine,
   classifyEventId,
   detectFinishedJobs,
+  errorHint,
   formatDuration,
   isActiveStatus,
   isTerminalStatus,
@@ -95,5 +96,40 @@ describe("formatDuration", () => {
     expect(formatDuration(45)).toBe("45s");
     expect(formatDuration(125)).toBe("2m 05s");
     expect(formatDuration(7380)).toBe("2h 03m");
+  });
+});
+
+describe("errorHint", () => {
+  test("CUDA OOM hints a lower batch size", () => {
+    expect(
+      errorHint("train", "torch.cuda.OutOfMemoryError: CUDA out of memory"),
+    ).toBe("CUDA out of memory - lower the batch size and retry.");
+  });
+
+  test("disk full hints freeing space", () => {
+    expect(
+      errorHint("prep", "OSError: [Errno 28] No space left on device"),
+    ).toContain("full");
+  });
+
+  test("missing base models point at Settings", () => {
+    expect(
+      errorHint("train", "ERROR: Base model files are missing:\n  C:\\models\\x"),
+    ).toContain("Settings");
+    expect(errorHint("train", "Missing or incomplete: 3 files")).toContain(
+      "Settings",
+    );
+  });
+
+  test("download failures hint a retry", () => {
+    expect(
+      errorHint("download", "error sending request for url (https://...)"),
+    ).toContain("retry");
+  });
+
+  test("unknown errors and clean jobs get no hint", () => {
+    expect(errorHint("train", "exit code 1")).toBeNull();
+    expect(errorHint("train", null)).toBeNull();
+    expect(errorHint("download", null)).toBeNull();
   });
 });

@@ -76,3 +76,26 @@ export function formatDuration(seconds: number): string {
   const minutes = Math.floor((total % 3600) / 60);
   return `${hours}h ${String(minutes).padStart(2, "0")}m`;
 }
+
+/**
+ * A short, actionable hint for the common failure shapes (0.13): the
+ * raw error tail stays visible underneath. Order matters - the most
+ * specific match wins; a download's own failures get the generic retry
+ * hint last.
+ */
+export function errorHint(kind: string, error: string | null): string | null {
+  if (!error) return null;
+  if (/out of memory|OutOfMemoryError|CUDA OOM/i.test(error)) {
+    return "CUDA out of memory - lower the batch size and retry.";
+  }
+  if (/No space left|disk full|not enough space|ENOSPC/i.test(error)) {
+    return "The disk is full - free space and retry.";
+  }
+  if (/base model|Missing or incomplete/i.test(error)) {
+    return "Base models missing or incomplete - open Settings to finish setup.";
+  }
+  if (kind === "download") {
+    return "Download failed - check the network/proxy and retry.";
+  }
+  return null;
+}
