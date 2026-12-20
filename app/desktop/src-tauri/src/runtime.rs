@@ -12,6 +12,10 @@ use crate::health;
 pub(crate) const BACKEND_HOST: &str = "127.0.0.1";
 pub(crate) const BACKEND_PORT: u16 = 10200;
 pub(crate) const BACKEND_URL: &str = "http://127.0.0.1:10200/";
+/// Health probe timeout. On Windows an unbound loopback port can take about
+/// two seconds to refuse a connection; a shorter timeout would misclassify
+/// "nothing is listening" as a hung foreign listener and block startup.
+pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// Debug-only last-resort root for dev machines that keep the repo at the
 /// historical location. Release builds resolve only ANIMA_ROOT, bundled
 /// resources or a runtime-root CWD - never the build machine's checkout.
@@ -98,8 +102,8 @@ fn active_jobs_via_jobs_route(client: &reqwest::blocking::Client) -> bool {
     let response = match client.get(&url).send() {
         Ok(response) => response,
         Err(e) if e.is_timeout() => {
-            // The Anima backend is listening but too slow to answer in 1s: it
-            // may well have a training job in flight. Stay conservative.
+            // The Anima backend is listening but too slow to answer: it may
+            // well have a training job in flight. Stay conservative.
             return true;
         }
         Err(_) => return false,
@@ -118,7 +122,7 @@ fn active_jobs_via_jobs_route(client: &reqwest::blocking::Client) -> bool {
 /// Studio health identity leads to the jobs check (0.15).
 pub(crate) fn has_active_jobs() -> bool {
     let Ok(client) = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(1))
+        .timeout(PROBE_TIMEOUT)
         .build()
     else {
         return false;

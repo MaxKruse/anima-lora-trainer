@@ -34,6 +34,9 @@ invariants below when touching them.
    HTTP error, or a timeout) shows the port-conflict page with what answered
    and **Retry** (plus the diagnostics export); a timeout never fights for
    the port. With nothing listening, startup continues at step 2.
+   The probe timeout is 3 seconds: Windows can take about 2 seconds to
+   refuse an unbound loopback port, and a shorter timeout would mistake
+   "nothing is listening" for a hung foreign listener and block startup.
 2. Otherwise use the runtime root resolved before the probe, in order: `ANIMA_ROOT` env -> CWD if it
    holds `scripts/train.py` + `pyproject.toml` + `uv.lock` and is not one of
    the bundled resource candidates (compared canonically) -> bundled resources

@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::Value;
 use tauri_plugin_shell::process::CommandEvent;
 
-use crate::runtime::{backend_base, tee_event, BACKEND_PORT};
+use crate::runtime::{backend_base, tee_event, BACKEND_PORT, PROBE_TIMEOUT};
 
 /// Cap for a foreign response snippet shown on the port-conflict page.
 const MAX_DETAIL_CHARS: usize = 200;
@@ -166,13 +166,14 @@ pub(crate) fn health_body_matches_backend(
 
 fn timeout_detail() -> String {
     format!(
-        "something is listening on port {BACKEND_PORT} but did not answer /api/health within 1s"
+        "something is listening on port {BACKEND_PORT} but did not answer /api/health within {}s",
+        PROBE_TIMEOUT.as_secs()
     )
 }
 
 pub(crate) async fn probe_backend() -> BackendProbe {
     let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(1))
+        .timeout(PROBE_TIMEOUT)
         .build()
     else {
         return BackendProbe::Foreign("could not create the health probe client".to_string());
