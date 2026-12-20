@@ -26,6 +26,7 @@ determinism.
 Usage:
     uv run python scripts/dedupe_images.py <directory>            # dry run
     uv run python scripts/dedupe_images.py <directory> --apply    # delete drops
+    uv run python scripts/dedupe_images.py <directory> --apply --trash  # trash drops
 """
 
 from __future__ import annotations
@@ -39,6 +40,12 @@ from pathlib import Path
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 from PIL import Image, ImageOps
+
+_project_root = Path(__file__).resolve().parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
+
+from scripts.trash import TRASH_DIRNAME, TrashBatch  # noqa: E402
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 DHASH_W, DHASH_H = 17, 16  # 17x16 gray grid -> 256-bit difference hash
@@ -285,8 +292,16 @@ def pick_keeper(paths: list[Path]) -> Path:
 
 
 def discover_images(root: Path) -> list[Path]:
-    """All image files under root (recursive), sorted by name."""
-    files = [p for p in root.rglob("*") if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES]
+    """All image files under root (recursive), sorted by name.
+
+    Trash batches (.trash/) are never part of a scan: a previous
+    --trash run must not feed its own drops back into detection."""
+    files = [
+        p for p in root.rglob("*")
+        if p.is_file()
+        and p.suffix.lower() in IMAGE_SUFFIXES
+        and TRASH_DIRNAME not in p.parts
+    ]
     files.sort(key=lambda p: p.name)
     return files
 
@@ -344,6 +359,13 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("directory", help="folder to scan (recursive)")
     ap.add_argument("--apply", action="store_true",
                     help="delete the lower-quality duplicates (default: dry run)")
+    ap.add_argument("--trash", action="store_true",
+                    help="with --apply, move the duplicates to a .trash folder "
+                         "instead of deleting (restorable; default location: "
+                         "the folder next to the scanned one)")
+    ap.add_argument("--trash-dir", default=None,
+                    help="trash folder used by --trash "
+                         "(default: <directory>/../.trash)")
     ap.add_argument("--hash-threshold", type=int, default=Options().hash_threshold,
                     help="max dHash hamming distance for a candidate pair (default %(default)s)")
     ap.add_argument("--mad", type=float, default=Options().max_mad,
@@ -366,7 +388,8 @@ def main(argv: list[str] | None = None) -> int:
 
     images = discover_images(root)
     skipped = sum(1 for p in root.rglob("*")
-                  if p.is_file() and p.suffix.lower() not in IMAGE_SUFFIXES)
+                  if p.is_file() and p.suffix.lower() not in IMAGE_SUFFIXES
+                  and TRASH_DIRNAME not in p.parts)
     opts = Options(
         hash_threshold=args.hash_threshold,
         aspect_tol=args.aspect_tol,
@@ -380,8 +403,28 @@ def main(argv: list[str] | None = None) -> int:
     drops = [(p, g) for g in groups for p in g.paths if p != pick_keeper(g.paths)]
     if not args.apply:
         freed = sum(p.stat().st_size for p, _ in drops)
-        print(f"\n{len(drops)} file(s) to delete, frees {_human(freed)}.")
-        print("Dry run - re-run with --apply to delete.")
+        if args.trash:
+            print(f"\n{len(drops)} file(s) would be moved to trash, "
+                  f"freeing {_human(freed)}.")
+            print("Dry run - re-run with --apply --trash to move them.")
+        else:
+            print(f"\n{len(drops)} file(s) to delete, frees {_human(freed)}.")
+            print("Dry run - re-run with --apply to delete.")
+        return 0
+
+    if args.trash:
+        trash_root = (
+            Path(args.trash_dir) if args.trash_dir else root.parent / TRASH_DIRNAME
+        )
+        batch = TrashBatch(trash_root)
+        for p, _ in drops:
+            batch.add(p, root)
+            print(f"trashed {p.name}")
+        if drops:
+            batch.finish()
+            print(f"Moved {len(drops)} file(s) to {batch.dir}")
+        else:
+            print("Nothing to trash.")
         return 0
 
     for p, _ in drops:

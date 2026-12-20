@@ -190,3 +190,88 @@ class TestPickKeeper:
         b = tmp_path / "a.png"
         b.write_bytes(a.read_bytes())
         assert pick_keeper([a, b]) == b
+
+
+class TestTrashMode:
+    """`--apply --trash` moves duplicates to a .trash batch instead of
+    unlinking them (the app's safe mode; plain --apply stays destructive)."""
+
+    @staticmethod
+    def _duplicate_pair(directory):
+        """A full-size PNG plus a downscaled copy of the same content."""
+        full = _write(_make_image(256), directory / "full.png")
+        drop = _write(
+            _make_image(256).resize((128, 128), Image.LANCZOS),
+            directory / "drop.png",
+        )
+        return full, drop
+
+    def test_apply_trash_moves_drops_into_a_restorable_batch(self, tmp_path):
+        from scripts.dedupe_images import main
+        from scripts.trash import TRASH_DIRNAME, read_manifest, restore_batch
+
+        scan = tmp_path / "downloads"
+        scan.mkdir()
+        full, drop = self._duplicate_pair(scan)
+        rc = main([str(scan), "--apply", "--trash"])
+        assert rc == 0
+        # The keeper stays, the drop left the tree...
+        assert full.exists()
+        assert not drop.exists()
+        # ...and sits in a batch under the folder next to the scan root.
+        trash_root = tmp_path / TRASH_DIRNAME
+        batches = [p for p in trash_root.glob("batch-*") if p.is_dir()]
+        assert len(batches) == 1
+        manifest = read_manifest(batches[0])
+        assert [e["rel"] for e in manifest["entries"]] == ["drop.png"]
+        # Restoring puts the duplicate back next to the keeper.
+        result = restore_batch(batches[0])
+        assert result["restored"] == ["drop.png"]
+        assert drop.exists()
+
+    def test_apply_trash_dir_override(self, tmp_path):
+        from scripts.dedupe_images import main
+
+        scan = tmp_path / "img"
+        scan.mkdir()
+        self._duplicate_pair(scan)
+        custom = tmp_path / "elsewhere" / "my-trash"
+        rc = main([str(scan), "--apply", "--trash", "--trash-dir", str(custom)])
+        assert rc == 0
+        batches = [p for p in custom.glob("batch-*") if p.is_dir()]
+        assert len(batches) == 1
+        assert not (tmp_path / ".trash").exists()
+
+    def test_apply_without_trash_still_unlinks(self, tmp_path):
+        from scripts.dedupe_images import main
+
+        scan = tmp_path / "downloads"
+        scan.mkdir()
+        full, drop = self._duplicate_pair(scan)
+        rc = main([str(scan), "--apply"])
+        assert rc == 0
+        assert full.exists()
+        assert not drop.exists()
+        assert not (tmp_path / ".trash").exists()
+
+    def test_dry_run_with_trash_reports_the_move_not_the_delete(self, tmp_path, capsys):
+        from scripts.dedupe_images import main
+
+        scan = tmp_path / "downloads"
+        scan.mkdir()
+        self._duplicate_pair(scan)
+        rc = main([str(scan), "--trash"])
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "would be moved to trash" in out
+        assert (tmp_path / ".trash").exists() is False  # dry run moves nothing
+
+    def test_discover_images_skips_trash_folders(self, tmp_path):
+        from scripts.dedupe_images import discover_images
+
+        scan = tmp_path / "img"
+        (scan / ".trash" / "batch-x").mkdir(parents=True)
+        keep = _write(_make_image(256), scan / "a.png")
+        buried = _write(_make_image(256), scan / ".trash" / "batch-x" / "b.png")
+        assert discover_images(scan) == [keep]
+        assert buried.exists()
