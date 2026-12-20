@@ -12,6 +12,7 @@ from app.backend import config
 from app.backend import jobs as jm
 from app.backend.paths import dataset_dir
 from app.backend.schemas import PrepRequest
+from scripts.trash import TRASH_DIRNAME
 
 router = APIRouter()
 _PY = sys.executable
@@ -46,6 +47,10 @@ def _stage_command(req: PrepRequest, ds_dir: Path, stage: str) -> list[str] | No
         cmd = [_PY, str(scripts / "dedupe_images.py"), str(ds_dir / req.dedupe_target)]
         if req.dedupe_apply:
             cmd.append("--apply")
+        # The app never unlinks duplicates (0.12 data safety): drops go
+        # to the dataset .trash batch. Even the dry run gets the flag so
+        # its report matches what applying will do.
+        cmd += ["--trash", "--trash-dir", str(ds_dir / TRASH_DIRNAME)]
         return cmd
     if stage == "crop":
         return [_PY, str(scripts / "crop_sweep.py"), str(img), "--seed", str(req.seed)]

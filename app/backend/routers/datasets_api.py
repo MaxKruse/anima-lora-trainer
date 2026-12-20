@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from app.backend import config
 from app.backend import dataset_delete
 from app.backend import datasets as ds
+from app.backend import jobs as jm
 from app.backend import storage
 from app.backend.paths import check_dataset_name, dataset_dir
 from app.backend.platform_open import open_path
@@ -15,6 +16,7 @@ from app.backend.schemas import (
     DeleteDatasetRequest,
     ValidateRequest,
 )
+from scripts.trash import TRASH_DIRNAME
 
 router = APIRouter()
 
@@ -112,6 +114,49 @@ def dataset_delete_route(name: str, req: DeleteDatasetRequest) -> dict:
     """Trash-backed dataset delete; 400 unless the typed name matches,
     409 while a job references the dataset."""
     return dataset_delete.delete_dataset(name, req.confirm_name)
+
+
+@router.get("/datasets/{name}/dedupe-plan")
+def dataset_dedupe_plan(name: str, target: str) -> dict:
+    """Duplicate count + bytes for the dedupe confirmation - the same
+    detection the stage runs (the stage re-scans when it applies; this
+    is the read-only preview the dialog shows)."""
+    ds_dir = dataset_dir(name)
+    if target not in ("downloads", "img"):
+        raise HTTPException(400, "dedupe target must be downloads or img")
+    scan_root = ds_dir / target
+    if not scan_root.is_dir():
+        raise HTTPException(404, f"{target}/ not found")
+    # Lazy import: PIL + numpy only when a plan is actually requested.
+    from scripts.dedupe_images import (
+        discover_images,
+        find_duplicate_groups,
+        pick_keeper,
+    )
+
+    groups = find_duplicate_groups(discover_images(scan_root))
+    drops = [p for g in groups for p in g.paths if p != pick_keeper(g.paths)]
+    return {
+        "drops": len(drops),
+        "bytes": sum(p.stat().st_size for p in drops),
+        "trash_dir": str(ds_dir / TRASH_DIRNAME),
+    }
+
+
+@router.post("/datasets/{name}/restore-originals")
+def dataset_restore_originals(name: str) -> dict:
+    """Move the crop-sweep originals from .scratch/fullres back into
+    img/; the crops they replace go to .trash (restorable)."""
+    ds_dir = dataset_dir(name)
+    if jm.active_jobs_for_dataset(name):
+        raise HTTPException(409, "a job is running for this dataset")
+    # Lazy import: PIL only when the action is actually requested.
+    from scripts.crop_sweep import restore_originals
+
+    try:
+        return restore_originals(ds_dir / "img")
+    except ValueError as e:
+        raise HTTPException(400, str(e))
 
 
 @router.post("/datasets/{name}/open")
