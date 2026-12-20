@@ -19,6 +19,12 @@ commands are built in `app/backend/routers/prep.py`:
 - `enhance` - `rust-image-resizer` on `img/` with
   `--codec jpeg --jpeg-quality 8` (JPEG, not the tool's AVIF default: training
   wants JPG and an AVIF pass would force a second conversion at validate time).
+  Optional component (0.14): when the resizer binary is not in the build,
+  `POST /api/prep` answers 503 with copy saying `enhance` is not included and
+  other prep stages, validation and training still work; no job starts. The
+  prep panel consumes `GET /api/capabilities` and disables the enhance stage
+  with the same explanation, while loading or a failed capabilities request
+  leaves it selectable (the backend still gives the clear 503).
 
 ## Chaining and preflight
 
@@ -37,6 +43,10 @@ commands are built in `app/backend/routers/prep.py`:
   discloses that.
 - Manual dedupe from the Dataset detail panel defaults to `dedupe_apply=false`
   (dry run) so the destructive run is an explicit opt-in.
+- Optional sidecar stages (`enhance`, and `download` outside prep) answer 503
+  instead of 500 when the component is absent; the check happens before any
+  job is created and the same copy points at the release build including the
+  sidecar when its sources are available (docs/sidecars.md).
 
 ## Confirmations (0.12 data safety)
 

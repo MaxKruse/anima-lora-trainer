@@ -196,6 +196,16 @@ export interface PrepRequest {
   seed?: number;
 }
 
+// Optional sidecar capabilities (0.14): the backend is the source of truth
+// for whether this build includes the download/enhance sidecars.
+export type SidecarComponent = "download" | "enhance";
+
+export interface Capabilities {
+  sidecars: Record<SidecarComponent, boolean>;
+  missing: SidecarComponent[];
+  sidecars_dir: string;
+}
+
 // ── Settings / setup / models / about (0.11) ────────────────────────────
 
 export type QueryMode = "auto" | "user" | "query" | "file";
@@ -455,6 +465,7 @@ export const api = {
   savePresets: (presets: TrainPreset[]) =>
     put<{ presets: TrainPreset[] }>("/presets", { presets }),
   preflight: () => get<PreflightView>("/preflight"),
+  capabilities: () => get<Capabilities>("/capabilities"),
   exportDiagnostics: () =>
     post<{ path: string; bytes: number }>("/diagnostics/export", {}),
   models: () => get<ModelsView>("/models"),

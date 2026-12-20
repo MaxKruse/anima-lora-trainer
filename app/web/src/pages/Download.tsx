@@ -1,6 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, NumField } from "../components/fields";
-import { api, type DownloadRequest, type SettingsEffective } from "../api";
+import {
+  api,
+  type Capabilities,
+  type DownloadRequest,
+  type SettingsEffective,
+} from "../api";
+import {
+  downloadUnavailableNotice,
+  sidecarAvailable,
+} from "../lib/capabilities";
 import { readableError } from "../lib/errors";
 import { isValidDatasetName } from "../lib/naming";
 import { queryHint } from "../lib/setup";
@@ -36,10 +45,26 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
   const [opts, setOpts] = useState({ ...DEFAULT_OPTS, ...(initial.opts ?? {}) });
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
 
   useEffect(() => {
     saveStored(DRAFT_KEY, { dataset, query, opts });
   }, [dataset, query, opts]);
+
+  // Optional sidecars (0.14): fetch once. A failed request leaves the page
+  // usable (capabilities stays null, so nothing is falsely disabled).
+  useEffect(() => {
+    let alive = true;
+    api
+      .capabilities()
+      .then((c) => {
+        if (alive) setCapabilities(c);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   // Settings defaults (0.11): fill the rate/max-files fields the saved
   // draft does not override, and guide the query input by the configured
@@ -71,9 +96,12 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
   const desktop =
     typeof window !== "undefined" &&
     ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+  const downloadAvailable = sidecarAvailable(capabilities, "download");
+  const unavailableNotice = downloadUnavailableNotice(capabilities);
 
   const start = async () => {
-    if (!trimmedName || !query.trim() || starting || nameError) return;
+    if (!trimmedName || !query.trim() || starting || nameError || !downloadAvailable)
+      return;
     setStarting(true);
     setError(null);
     const num = (v: string) => (v === "" ? undefined : Number(v));
@@ -102,6 +130,14 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
 
   return (
     <div className="mx-auto max-w-2xl">
+      {unavailableNotice && (
+        <div
+          className="panel mb-3 border-warn/40 p-3 text-xs text-warn"
+          role="status"
+        >
+          {unavailableNotice}
+        </div>
+      )}
       <div className="panel space-y-3 p-4">
         <div>
           <div className="label">Dataset folder name</div>
@@ -180,7 +216,11 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
           className="btn btn-primary w-full"
           onClick={() => void start()}
           disabled={
-            starting || !trimmedName || !query.trim() || nameError !== null
+            starting ||
+            !downloadAvailable ||
+            !trimmedName ||
+            !query.trim() ||
+            nameError !== null
           }
         >
           {starting ? "Starting…" : opts.dryrun ? "Plan download (dry run)" : "Start download"}

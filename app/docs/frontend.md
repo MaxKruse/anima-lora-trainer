@@ -17,7 +17,10 @@ proxies `/api` to `127.0.0.1:10200`.
   captions, .tags, validation chip), validation batch-size input and Validate,
   Open folder, validation report (including marker max_steps/batch_size),
   trained-LoRA section (`components/LorasSection.tsx`), prep panel
-  (`components/PrepPanel.tsx`), storage and lifecycle panel
+  (`components/PrepPanel.tsx` - fetches `GET /api/capabilities`; the enhance
+  stage is disabled with a notice when the resizer sidecar is absent, while
+  loading or a failed capabilities request leaves it selectable and the
+  backend answers 503), storage and lifecycle panel
   (`components/StoragePanel.tsx`: per-area disk usage + drive free space,
   cleanup actions, Restore originals, typed-name Delete dataset), folder
   and caption-status filters (counts
@@ -25,7 +28,11 @@ proxies `/api` to `127.0.0.1:10200`.
   lightbox (`components/Lightbox.tsx`).
 - **Download** (`pages/Download.tsx`) - client-side dataset-name validation,
   persisted draft, and explicit disclosure that the automatic post-download
-  dedupe stage deletes duplicates.
+  dedupe stage deletes duplicates. Fetches `GET /api/capabilities` once on
+  mount; when the download sidecar is absent it shows an unavailable notice
+  (dataset prep from existing downloads/, validation and training still work)
+  and disables the Download action. Loading or a failed capabilities request
+  leaves the page usable and the action enabled.
 - **Train** (`pages/Train.tsx`) - independent A/B/C run editor split into
   `components/TrainRuns.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`; live
   one-phase preview per run from `/api/defaults`; named presets persisted
@@ -84,6 +91,11 @@ proxies `/api` to `127.0.0.1:10200`.
   destructive action in the app (cleanup, dataset delete, restore, prep
   confirms) shows counts/bytes and what happens to the files before it
   runs (0.12 data safety, docs/adr/0004).
+- `lib/capabilities.ts` holds the 0.14 optional-sidecar helpers
+  (`sidecarAvailable`, `downloadUnavailableNotice`,
+  `enhanceUnavailableNotice`): only an explicit `false` from
+  `GET /api/capabilities` disables a feature; null (loading or failed request)
+  leaves it enabled so the backend's 503 copy is the fallback.
 - First run: while the backend owns no config file and the models are
   missing, the Datasets page shows the setup checklist above the grid -
   dismissible (sticky `anima-studio:setup-dismissed`), resumable (state
@@ -109,7 +121,8 @@ proxies `/api` to `127.0.0.1:10200`.
 
 - `bunx tsc --noEmit`
 - `bun run build`
-- `bun test ./src` - pure helper tests in `lib/*.test.ts` and `api.test.ts`
+- `bun test ./src` - pure helper tests in `lib/*.test.ts` (including
+  `lib/capabilities.test.ts`) and `api.test.ts`
 
 `tests/test_naming_parity.py` couples the frontend naming module to the Python
 source of truth, so change both together.

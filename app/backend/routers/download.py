@@ -17,7 +17,7 @@ def download_start(req: DownloadRequest) -> dict:
     if (ds_dir / "img").is_dir() or (ds_dir / "downloads").is_dir() or (ds_dir / ".scratch").is_dir():
         raise HTTPException(409, "dataset already has data - pick another name")
     out = ds_dir / "downloads"
-    exe = _sidecar("rust34-downloader")
+    exe = _sidecar("download")
     args = [
         exe, req.query,
         "-o", str(out),

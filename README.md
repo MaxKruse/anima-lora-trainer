@@ -123,7 +123,8 @@ A standalone GUI for the full workflow: download datasets from rule34, run the p
 # One-time: build the frontend (the backend serves it from app/web/dist)
 cd app/web && bun install && bun run build && cd ../..
 
-# One-time: build the sidecar binaries into app/bin/
+# Optional: build the sidecar binaries into app/bin/ (needs the private tools/ submodules).
+# Without them the app still runs; dataset download and the enhance prep stage are disabled.
 cargo build --release --manifest-path tools/rust34-downloader/Cargo.toml
 cargo build --release --manifest-path tools/rust-image-resizer/Cargo.toml
 copy tools\rust34-downloader\target\release\rust34-downloader.exe app\bin\
@@ -137,15 +138,21 @@ Then open <http://127.0.0.1:10200>.
 
 ### Desktop app (Tauri)
 
-`app/desktop/build.ps1` builds the frontend, the two sidecars, and the desktop app, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / quit).
+`app/desktop/build.ps1` builds the frontend and the desktop app, bundles the two sidecars when their optional `tools/` sources are available, and produces an NSIS installer in `app/desktop/src-tauri/target/release/bundle/nsis/`. The app launches the backend itself, opens the same UI in a WebView2 window, and adds a tray icon (show / quit).
 
-**Building the setup exe from source.** Prerequisites: [Rust](https://rustup.rs) (cargo), [bun](https://bun.sh), [uv](https://docs.astral.sh/uv/), and the WebView2 runtime (ships with Edge on Windows 10/11). The two sidecars build from the private `tools/` submodules - clone the repo with access to those repos (see the limitations below). Then, from the repo root:
+**Building the setup exe from source.** Prerequisites: [bun](https://bun.sh), [Rust](https://rustup.rs) (cargo, needed only when the optional sidecar sources are present), [uv](https://docs.astral.sh/uv/), and the WebView2 runtime (ships with Edge on Windows 10/11). The two sidecars live in private `tools/` submodules; a clone without access to those repos still builds and runs, with dataset download and the enhance prep stage disabled (see the limitations below). Then, from the repo root:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File app/desktop/build.ps1
 ```
 
-The script builds the frontend, both sidecars, and the desktop shell, then bundles `Anima Studio_<version>_x64-setup.exe`. It preflights every bundled resource first, so a missing source fails with a clear error instead of a broken installer.
+To validate the build inputs without building anything (exits 0 or 1):
+
+```powershell
+pwsh -File app/desktop/build.ps1 -PreflightOnly
+```
+
+The script builds the frontend, the optional sidecars, and the desktop shell, then bundles `Anima Studio_<version>_x64-setup.exe`. It preflights the required sources first, so a missing source fails with a clear error instead of a broken installer; absent sidecar sources only print a warning and disable that feature in the build.
 
 **Requirement: [uv](https://docs.astral.sh/uv/).** The installer is self-contained - it ships the whole app runtime - and sets up its own Python environment with uv. The first launch downloads the PyTorch/CUDA stack (~3-4 GB, one-time; the app shows live progress). If uv is missing, the app tells you how to install it instead of failing obscurely. Everything the app writes lives under `%LOCALAPPDATA%\Anima Studio` - the same folder as the install: datasets (root configurable in the app's Settings), logs, the Python environment, and the WebView2 cache. On first start a setup checklist walks you through the rest (GPU, disk, environment, base models) - the base models are *not* part of the installer, but the app downloads them for you (resumable, hash-verified); see [Model Setup](#model-setup). Training is gated on this readiness, so it never fails on missing models without the app saying so first.
 
@@ -163,7 +170,7 @@ Running from a repo checkout instead of the installer: the app uses the checkout
 - Single machine, one GPU at a time: the backend rejects a second training job while one runs.
 - Jobs are tracked in the backend's memory: restarting it loses live tracking, but the backend re-surfaces runs that were left on disk as read-only failed entries.
 - Downloads need network access to rule34; the rate limit and file cap are configurable (2400/min and 1000 files by default).
-- The `tools/` submodules are **private** GitHub repos (`MaxKruse/rust34-downloader`, `MaxKruse/rust-image-resizer`) - cloning them needs an SSH key or token with access to your account.
+- The `tools/` submodules are **private** GitHub repos (`MaxKruse/rust34-downloader`, `MaxKruse/rust-image-resizer`) and optional components: a clone without access to them builds and runs with dataset download and the enhance prep stage disabled. A release build with the submodules checked out bundles both sidecars.
 - Desktop mode: quitting from the tray kills the backend tree, including any in-flight job. Closing the window while a job is starting or running is refused (the window minimizes instead), so jobs survive accidental closes.
 
 ## Dataset Requirements
@@ -467,10 +474,10 @@ app/                        ← Anima Studio GUI (backend + web frontend + Tauri
   backend/                  ← FastAPI job/data server (uv run -m app.backend.main, port 10200)
   web/                      ← React + Vite + Tailwind frontend served by the backend
   desktop/                  ← Tauri v2 shell (build.ps1: frontend + sidecars + NSIS installer)
-  bin/                      ← sidecar binaries (rust34-downloader, rust-image-resizer)
+  bin/                      ← optional sidecar binaries (rust34-downloader, rust-image-resizer; built when tools/ sources are present)
 tools/
-  rust34-downloader/        ← rule34 dataset downloader (Rust binary; local submodule)
-  rust-image-resizer/       ← quality enhancer: resize oversize images to AVIF/JPEG (Rust binary; local submodule)
+  rust34-downloader/        ← rule34 dataset downloader (Rust binary; optional private submodule)
+  rust-image-resizer/       ← quality enhancer: resize oversize images to AVIF/JPEG (Rust binary; optional private submodule)
 sd-scripts/                 ← kohya-ss/sd-scripts (training engine)
 models/                     ← downloaded base models
 datasets/                   ← training datasets

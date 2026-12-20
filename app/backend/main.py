@@ -19,6 +19,7 @@ from app.backend import config
 from app.backend import jobs as jm
 from app.backend.config import FRONTEND_DIST, HOST, PORT
 from app.backend.routers import (
+    capabilities_api,
     datasets_api,
     diagnostics_api,
     download,
@@ -86,6 +87,7 @@ app.add_middleware(
 )
 for area in (
     router,
+    capabilities_api.router,
     datasets_api.router,
     training.router,
     prep.router,

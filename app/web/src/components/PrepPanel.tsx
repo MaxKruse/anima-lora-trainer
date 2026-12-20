@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, type Dataset } from "../api";
+import { api, type Capabilities, type Dataset } from "../api";
 import ConfirmDialog from "./ConfirmDialog";
+import {
+  enhanceUnavailableNotice,
+  sidecarAvailable,
+} from "../lib/capabilities";
 import { readableError } from "../lib/errors";
 import { needsPrepConfirmation } from "../lib/lifecycle";
 import { formatBytes } from "../lib/setup";
@@ -50,6 +54,23 @@ export default function PrepPanel({
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<PrepConfirm | null>(null);
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+
+  // Optional sidecars (0.14): fetch once. While loading or after a failed
+  // request capabilities stays null, so enhance stays selectable and the
+  // backend answers with a clear 503.
+  useEffect(() => {
+    let alive = true;
+    api
+      .capabilities()
+      .then((c) => {
+        if (alive) setCapabilities(c);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const available = (id: PrepStageId): boolean => {
     switch (id) {
@@ -64,19 +85,29 @@ export default function PrepPanel({
       case "dedupe":
         return ds.has_downloads || ds.images > 0;
       case "crop":
-      case "enhance":
         return ds.images > 0;
+      case "enhance":
+        return ds.images > 0 && sidecarAvailable(capabilities, "enhance");
     }
   };
 
-  // Stages become (un)available as the dataset changes shape - keep the
-  // selection limited to what the backend would accept.
+  // Stages become (un)available as the dataset changes shape or capabilities
+  // arrive - keep the selection limited to what the backend would accept.
   useEffect(() => {
     setSelected((sel) => sel.filter((s) => available(s)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ds.has_downloads, ds.scratch_index, ds.scratch.clustered, ds.images]);
+  }, [
+    ds.has_downloads,
+    ds.scratch_index,
+    ds.scratch.clustered,
+    ds.images,
+    capabilities,
+  ]);
 
-  const stages = PREP_STAGES.filter((s) => selected.includes(s.id)).map((s) => s.id);
+  const stages = PREP_STAGES.filter(
+    (s) => selected.includes(s.id) && available(s.id),
+  ).map((s) => s.id);
+  const enhanceNoticeText = enhanceUnavailableNotice(capabilities);
 
   const start = async (stagesToRun: string[]) => {
     setRunning(true);
@@ -97,7 +128,7 @@ export default function PrepPanel({
   };
 
   const run = async () => {
-    if (selected.length === 0 || running || confirm !== null) return;
+    if (stages.length === 0 || running || confirm !== null) return;
     const cropSelected = stages.includes("crop");
     const dedupeSelected = stages.includes("dedupe") && dedupeApply;
     if (!needsPrepConfirmation(stages, dedupeApply)) {
@@ -164,6 +195,11 @@ export default function PrepPanel({
           </label>
         ))}
       </div>
+      {enhanceNoticeText && (
+        <p className="mt-2 text-xs text-warn" role="status">
+          {enhanceNoticeText}
+        </p>
+      )}
       {selected.includes("cluster") && (
         <div className="mt-2 w-48">
           <div className="label">cluster target count</div>
@@ -217,13 +253,13 @@ export default function PrepPanel({
       <button
         className="btn btn-sm btn-primary mt-3"
         onClick={() => void run()}
-        disabled={running || confirm !== null || selected.length === 0}
+        disabled={running || confirm !== null || stages.length === 0}
       >
         {running
           ? "Starting…"
-          : selected.length === 0
+          : stages.length === 0
             ? "Run selected stages"
-            : `Run ${selected.length} stage(s)`}
+            : `Run ${stages.length} stage(s)`}
       </button>
       {confirm && (
         <ConfirmDialog
