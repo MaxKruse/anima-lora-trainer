@@ -1,22 +1,28 @@
-import { useRef, useState } from "react";
-import { api, type JobView } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import SetupChecklist from "./components/SetupChecklist";
+import { api, type JobView, type PreflightView, type SettingsView } from "./api";
 import {
   detectFinishedJobs,
   formatDuration,
   isActiveStatus,
   type FinishedJobToast,
 } from "./lib/jobs";
+import { isFirstRun } from "./lib/setup";
+import { loadStored, saveStored } from "./lib/storage";
 import { usePolling } from "./lib/usePolling";
 import DatasetDetail from "./pages/DatasetDetail";
 import Datasets from "./pages/Datasets";
 import Download from "./pages/Download";
 import Jobs from "./pages/Jobs";
+import Settings from "./pages/Settings";
 import Train from "./pages/Train";
 
 type View = { name: "datasets" } | { name: "dataset"; dataset: string };
 
-const TABS = ["Datasets", "Download", "Train", "Jobs"] as const;
+const TABS = ["Datasets", "Download", "Train", "Jobs", "Settings"] as const;
 type Tab = (typeof TABS)[number];
+
+const SETUP_DISMISSED_KEY = "anima-studio:setup-dismissed";
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("Datasets");
@@ -25,6 +31,23 @@ export default function App() {
   const [jobs, setJobs] = useState<JobView[]>([]);
   const [toasts, setToasts] = useState<FinishedJobToast[]>([]);
   const previousStatuses = useRef<Record<string, string>>({});
+
+  // First-run state: the setup checklist replaces the empty Datasets page
+  // until the app owns a config file or the models are in place. Dismissed
+  // is sticky (localStorage); the checklist itself is always live from the
+  // backend, so it is resumable from Settings at any time.
+  const [settingsView, setSettingsView] = useState<SettingsView | null>(null);
+  const [preflightView, setPreflightView] = useState<PreflightView | null>(null);
+  const [setupDismissed, setSetupDismissed] = useState(
+    () => loadStored<boolean>(SETUP_DISMISSED_KEY, false) === true,
+  );
+  const refreshSetup = useCallback(() => {
+    api.settings().then(setSettingsView).catch(() => {});
+    api.preflight().then(setPreflightView).catch(() => {});
+  }, []);
+  useEffect(() => {
+    refreshSetup();
+  }, [refreshSetup]);
 
   // Header job indicator + completion toasts: a running job is visible from
   // every tab, not only the Jobs tab.
@@ -52,6 +75,11 @@ export default function App() {
   }, 2000);
 
   const activeJobs = jobs.filter((job) => isActiveStatus(job.status));
+  const showSetup =
+    tab === "Datasets" &&
+    view.name === "datasets" &&
+    !setupDismissed &&
+    isFirstRun(settingsView, preflightView);
 
   return (
     <div className="flex h-full flex-col bg-bg text-fg">
@@ -113,14 +141,55 @@ export default function App() {
               setTab("Datasets");
             }}
             onGoDownload={() => setTab("Download")}
+            onOpenSettings={() => setTab("Settings")}
           />
         ) : tab === "Jobs" ? (
           <Jobs openJob={openJob} onOpenChange={setOpenJob} />
-        ) : view.name === "datasets" ? (
-          <Datasets
-            onOpen={(name) => setView({ name: "dataset", dataset: name })}
-            onGoDownload={() => setTab("Download")}
+        ) : tab === "Settings" ? (
+          <Settings
+            onStarted={(jobId) => {
+              setOpenJob(jobId);
+              setTab("Jobs");
+            }}
           />
+        ) : view.name === "datasets" ? (
+          <>
+            {showSetup && (
+              <div className="mx-auto mb-4 max-w-2xl">
+                <div className="panel space-y-3 p-4">
+                  <div className="flex items-center gap-3">
+                    <h2 className="text-sm font-semibold">
+                      Welcome to Anima Studio - let's get you set up
+                    </h2>
+                    <button
+                      className="btn btn-sm ml-auto"
+                      onClick={() => {
+                        saveStored(SETUP_DISMISSED_KEY, true);
+                        setSetupDismissed(true);
+                      }}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                  <SetupChecklist
+                    preflight={preflightView}
+                    onDownloadModels={() => setTab("Settings")}
+                    onRefresh={refreshSetup}
+                  />
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => setTab("Settings")}
+                  >
+                    Open Settings
+                  </button>
+                </div>
+              </div>
+            )}
+            <Datasets
+              onOpen={(name) => setView({ name: "dataset", dataset: name })}
+              onGoDownload={() => setTab("Download")}
+            />
+          </>
         ) : (
           <DatasetDetail
             name={view.dataset}

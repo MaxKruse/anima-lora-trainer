@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { EmptyState, ErrorBox } from "../components/Feedback";
 import TrainAdvanced from "../components/TrainAdvanced";
 import TrainPresets from "../components/TrainPresets";
 import TrainRuns from "../components/TrainRuns";
-import { api, type Dataset, type TrainDefaults } from "../api";
+import { api, type Dataset, type PreflightView, type SettingsView, type TrainDefaults } from "../api";
 import { readableError } from "../lib/errors";
 import { deriveLoraName, freeLabel } from "../lib/naming";
 import { loadStored, saveStored } from "../lib/storage";
@@ -49,10 +49,12 @@ export default function Train({
   onStarted,
   onOpenDataset,
   onGoDownload,
+  onOpenSettings,
 }: {
   onStarted: (jobId: string) => void;
   onOpenDataset: (name: string) => void;
   onGoDownload: () => void;
+  onOpenSettings: () => void;
 }) {
   const [initial] = useState(loadDraft);
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
@@ -91,6 +93,41 @@ export default function Train({
   const [presets, setPresets] = useState<TrainPreset[]>(loadPresets);
   const [presetName, setPresetName] = useState("");
   const [selectedPreset, setSelectedPreset] = useState("");
+
+  // Readiness gate: missing base models / environment must be visible here
+  // (with the setup action), not as a failure that only shows in the job
+  // log. The backend enforces the same gate on POST /api/train.
+  const [gate, setGate] = useState<PreflightView | null>(null);
+  const refreshGate = useCallback(() => {
+    api.preflight().then(setGate).catch(() => setGate(null));
+  }, []);
+  useEffect(() => {
+    refreshGate();
+  }, [refreshGate]);
+
+  // Settings training defaults (0.11): fill the type/batch-size the saved
+  // draft does not carry, and apply the configured default preset on a
+  // fresh page. A saved draft always wins over the settings defaults.
+  const [trainDefaults, setTrainDefaults] =
+    useState<SettingsView["settings"]["training"] | null>(null);
+  useEffect(() => {
+    api
+      .settings()
+      .then((s) => setTrainDefaults(s.settings.training))
+      .catch(() => {});
+  }, []);
+  const appliedSettingDefaults = useRef(false);
+  useEffect(() => {
+    if (!trainDefaults || appliedSettingDefaults.current) return;
+    appliedSettingDefaults.current = true;
+    if (initial?.type) return; // a saved draft wins
+    setType(trainDefaults.default_type);
+    const bs = String(trainDefaults.default_batch_size);
+    if (!initial?.advanced?.batch_size) {
+      setAdvanced((a) => ({ ...a, batch_size: bs }));
+      refreshDefaults(trainDefaults.default_type, dataset, bs);
+    }
+  }, [trainDefaults]);
 
   // Persist the working draft so switching tabs or reopening the app does
   // not silently throw away a half-configured plan.
@@ -221,6 +258,17 @@ export default function Train({
     refreshDefaults(p.type, dataset, p.advanced.batch_size);
   };
 
+  // Default preset from settings: applied once on a fresh page (no saved
+  // draft) when the named preset exists in localStorage.
+  const appliedPresetDefault = useRef(false);
+  useEffect(() => {
+    const wanted = trainDefaults?.default_preset;
+    if (!wanted || appliedPresetDefault.current || initial) return;
+    appliedPresetDefault.current = true;
+    const match = presets.find((p) => p.name === wanted);
+    if (match) applyPreset(match.name);
+  }, [trainDefaults, presets]);
+
   const deletePreset = (nm: string) => {
     if (!window.confirm(`Delete preset "${nm}"?`)) return;
     persistPresets(presets.filter((x) => x.name !== nm));
@@ -252,6 +300,7 @@ export default function Train({
 
   const sel = datasets?.find((d) => d.name === dataset);
   const effectiveName = name.trim() || (dataset ? deriveLoraName(dataset, type) : "");
+  const gateBlocked = gate !== null && !gate.train_ready;
 
   if (!datasets && datasetsError) {
     return (
@@ -411,10 +460,34 @@ export default function Train({
           </p>
         )}
 
+        {gateBlocked && gate && (
+          <div
+            className="rounded-md border border-warn/40 bg-warn/10 p-3 text-xs text-warn"
+            role="alert"
+          >
+            <p className="font-medium">Not ready to train:</p>
+            <ul className="mt-1 list-inside list-disc">
+              {gate.train_blockers.map((b) => (
+                <li key={b.id}>
+                  {b.label}: {b.detail}
+                </li>
+              ))}
+            </ul>
+            <div className="mt-2 flex gap-2">
+              <button className="btn btn-sm" onClick={onOpenSettings}>
+                Open Settings
+              </button>
+              <button className="btn btn-sm" onClick={refreshGate}>
+                Re-check
+              </button>
+            </div>
+          </div>
+        )}
+
         <button
           className="btn btn-primary w-full"
           onClick={() => void start()}
-          disabled={starting || !dataset || !sel?.validated}
+          disabled={starting || !dataset || !sel?.validated || gateBlocked}
         >
           {starting
             ? "Starting…"

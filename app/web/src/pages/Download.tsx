@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, NumField } from "../components/fields";
-import { api, type DownloadRequest } from "../api";
+import { api, type DownloadRequest, type SettingsEffective } from "../api";
 import { readableError } from "../lib/errors";
 import { isValidDatasetName } from "../lib/naming";
+import { queryHint } from "../lib/setup";
 import { loadStored, saveStored } from "../lib/storage";
 
 const DRAFT_KEY = "anima-studio:download-draft";
@@ -39,6 +40,28 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
   useEffect(() => {
     saveStored(DRAFT_KEY, { dataset, query, opts });
   }, [dataset, query, opts]);
+
+  // Settings defaults (0.11): fill the rate/max-files fields the saved
+  // draft does not override, and guide the query input by the configured
+  // default query mode. Applied once, when the settings arrive.
+  const [settingsDownload, setSettingsDownload] =
+    useState<SettingsEffective["download"] | null>(null);
+  const appliedDefaults = useRef(false);
+  useEffect(() => {
+    api
+      .settings()
+      .then((s) => setSettingsDownload(s.settings.download))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!settingsDownload || appliedDefaults.current) return;
+    appliedDefaults.current = true;
+    setOpts((o) => ({
+      ...o,
+      per_minute: initial.opts?.per_minute ?? String(settingsDownload.rate_limit),
+      max_files: initial.opts?.max_files ?? String(settingsDownload.max_files),
+    }));
+  }, [settingsDownload, initial]);
 
   const trimmedName = dataset.trim();
   const nameError =
@@ -101,7 +124,7 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
           <input
             className="input mt-1 w-full"
             value={query}
-            placeholder="username, or comma-separated queries"
+            placeholder={queryHint(settingsDownload?.default_query_mode ?? "auto")}
             onChange={(e) => setQuery(e.target.value)}
           />
         </div>

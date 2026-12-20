@@ -72,6 +72,16 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+async function put<T>(path: string, body: unknown): Promise<T> {
+  const res = await fetch(`/api${path}`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new ApiError(res.status, await res.text());
+  return res.json() as Promise<T>;
+}
+
 export interface JobRun {
   name: string;
   status: string;
@@ -173,6 +183,95 @@ export interface PrepRequest {
   seed?: number;
 }
 
+// ── Settings / setup / models / about (0.11) ────────────────────────────
+
+export type QueryMode = "auto" | "user" | "query" | "file";
+export type TrainTypeSetting = "character" | "style" | "concept";
+
+export interface SettingsEffective {
+  dataset_dir: string | null;
+  models_dir: string | null;
+  download: {
+    rate_limit: number;
+    max_files: number;
+    default_query_mode: QueryMode;
+  };
+  training: {
+    default_type: TrainTypeSetting;
+    default_batch_size: number;
+    default_preset: string | null;
+  };
+  ui: { last_dataset: string | null; last_page: string | null };
+}
+
+export interface SettingsView {
+  schema_version: number;
+  settings: SettingsEffective;
+  /** What the backend actually uses right now (absolute paths). */
+  resolved: { dataset_dir: string; models_dir: string };
+  config_path: string | null;
+  config_exists: boolean;
+  config_error: string | null;
+}
+
+export type CheckStatus = "ok" | "warning" | "blocking";
+
+export interface PreflightCheck {
+  id: string;
+  label: string;
+  status: CheckStatus;
+  detail: string;
+  action: string | null;
+  action_label: string | null;
+}
+
+export interface PreflightView {
+  checks: PreflightCheck[];
+  ready: boolean;
+  train_ready: boolean;
+  train_blockers: {
+    id: string;
+    label: string;
+    detail: string;
+    action: string | null;
+  }[];
+}
+
+export interface ModelFile {
+  key: string;
+  label: string;
+  path: string;
+  exists: boolean;
+  size_bytes: number;
+  state: "present" | "incomplete" | "missing";
+}
+
+export interface ModelsView {
+  models_dir: string;
+  files: ModelFile[];
+  downloading: boolean;
+}
+
+export interface ModelsHubView {
+  repo: string;
+  reachable: boolean;
+  error: string | null;
+  files: { key: string; label: string; size: number | null; sha256: string | null }[];
+}
+
+export interface AboutView {
+  app_version: string;
+  engine_commit: string | null;
+  python: string;
+  torch: {
+    version: string;
+    cuda: string | null;
+    available: boolean;
+    device?: string;
+  } | null;
+  uv_lock: string | null;
+}
+
 export const api = {
   datasets: () => get<Dataset[]>("/datasets"),
   dataset: (name: string) => get<Dataset>(`/datasets/${encodeURIComponent(name)}`),
@@ -225,6 +324,15 @@ export const api = {
     post<{ job_id: string; stages: string[] }>("/prep", body),
   jobs: () => get<JobView[]>("/jobs"),
   cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
+  settings: () => get<SettingsView>("/settings"),
+  saveSettings: (body: Partial<SettingsEffective>) =>
+    put<SettingsView & { restart_required: string[] }>("/settings", body),
+  preflight: () => get<PreflightView>("/preflight"),
+  models: () => get<ModelsView>("/models"),
+  modelsHub: () => get<ModelsHubView>("/models/hub"),
+  startModelDownload: (keys: string[] | null) =>
+    post<{ job_id: string }>("/models/download", { keys }),
+  about: () => get<AboutView>("/about"),
   jobStreamUrl: (id: string, after?: number) =>
     after !== undefined
       ? `/api/jobs/${encodeURIComponent(id)}/stream?after=${after}`
