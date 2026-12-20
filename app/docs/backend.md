@@ -61,6 +61,11 @@ Run from the repo root:
 - `jobs.py` - job manager: spawn, poll, finalize, cancel, disk wrappers.
   A failed spawn is finalized terminal failed at once; an unexpected
   watcher error finalizes failed too, so no job stays starting/running.
+  `cancel_job` writes `<job-id>.cancel` for sidecar jobs (prep stages,
+  dataset download, models) and the `<lora-name>.cancel` files for training;
+  `cancel_grace_for(job)` returns the full `_GRACE_AFTER_CANCEL` for
+  cooperative Python children and at most 2s for the Rust sidecars that
+  cannot observe the file (0.15).
 - `job_runtime.py` - `Job` record (event ring, log ring, condition
   variable, status transitions), stream reader, tree killer, JSON reader,
   curve decimation.
@@ -105,7 +110,10 @@ Run from the repo root:
   `<target>.part` (for example ENOSPC) leaves the existing target untouched,
   keeps the partial for resume and exits non-zero with the classified
   disk-full error. The target is replaced only after size and hash
-  verification; verification failures still delete the partial.
+  verification; verification failures still delete the partial. Network and
+  write errors keep `.part` for resume; a cancel request removes the `.part`
+  being downloaded (completed files stay) and exits 0 with
+  `[models] cancel requested - partial download removed`.
 - `about.py` - the About facts (app version, engine commit, Python,
   torch/CUDA, uv.lock hash, and the `licenses` block: `app`, `engine`,
   `sidecars` identifiers, the `licenses/` folder and its files), computed
@@ -146,9 +154,20 @@ Run from the repo root:
   `GET /api/jobs/<id>/log` (0.13): log text only - the in-memory ring for
   live jobs, the persisted log file for disk-rebuilt ones - because
   historical jobs have no ring to replay.
-- Cancellation writes `jobs/<lora-name>.cancel` files, waits a grace period
-  (`_GRACE_AFTER_CANCEL`, 20s), then tree-kills the process. Cancel names cover
-  the base output and every run-plan label. The jobs dir is
+- Cancellation (0.15): training writes `jobs/<lora-name>.cancel` files (the
+  base output and every run-plan label) because `scripts/train.py` polls
+  those; prep stages, the dataset downloader and the model downloader get
+  `jobs/<job-id>.cancel` (children receive `ANIMA_STUDIO_JOB_ID`). Prep and
+  model-download Python scripts poll it through `scripts/cancel.py` (the
+  same jobs dir rule as `scripts/train.py`); the Rust download and enhance
+  sidecars cannot. The watcher waits `cancel_grace_for(job)`: the full
+  `_GRACE_AFTER_CANCEL` (20s) for cooperative Python children and at most 2s
+  for non-cooperative sidecars, returning early once the process exits, then
+  tree-kills. Cancel returns false for terminal and disk jobs. An explicit
+  model-download cancel removes the current `.part`; a cancelled prep stage
+  stops the chain and sets `chain_error` to `prep <stage> cancelled`; a
+  cancelled download never starts the post-download chain. Per-stage cleanup
+  is in docs/prep.md. The jobs dir is
   `ANIMA_DATA_DIR/jobs` when the shell hands over the data root (installed
   builds never write into their install dir), else the repo's `jobs/` for
   dev; `config.JOBS_DIR` binds once at startup and `scripts/train.py`

@@ -46,6 +46,7 @@ if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 
 from scripts.trash import TRASH_DIRNAME, TrashBatch  # noqa: E402
+from scripts.cancel import Cancelled, raise_if_cancelled  # noqa: E402
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 DHASH_W, DHASH_H = 17, 16  # 17x16 gray grid -> 256-bit difference hash
@@ -209,44 +210,60 @@ def _md5(path: Path) -> str:
     return h.hexdigest()
 
 
-def find_duplicate_groups(paths: list[Path], opts: Options | None = None, verbose: bool = False) -> list[DuplicateGroup]:
-    """Cluster near-duplicate images; returns groups of 2+ members only."""
-    opts = opts or Options()
-    paths = list(dict.fromkeys(paths))
-    uf = _UnionFind(paths)
-    pairs: list[tuple[Path, Path, CompareResult]] = []
-
-    # Pass 0: byte-identical files are always duplicates.
+def _identical_pairs(
+    paths: list[Path], uf: _UnionFind, pairs: list[tuple[Path, Path, CompareResult]]
+) -> set[Path]:
+    """Pass 0: byte-identical files are always duplicates."""
     by_md5: dict[str, list[Path]] = {}
     for p in paths:
+        raise_if_cancelled()
         by_md5.setdefault(_md5(p), []).append(p)
     for group in by_md5.values():
         for other in group[1:]:
             pairs.append((group[0], other, CompareResult(True, reason="identical-bytes")))
             uf.union(group[0], other)
-    in_group: set[Path] = {p for group in by_md5.values() if len(group) > 1 for p in group}
+    return {p for group in by_md5.values() if len(group) > 1 for p in group}
 
-    # Pass 1: dHash pre-filter.
+
+def _hash_paths(paths: list[Path]) -> dict[Path, int]:
+    """Pass 1: dHash pre-filter."""
     hashes: dict[Path, int] = {}
     for i, p in enumerate(paths, 1):
+        raise_if_cancelled()
         try:
             hashes[p] = perceptual_hash(p)
         except Exception as e:
             print(f"  ! skipping unreadable image {p.name}: {e}", file=sys.stderr)
         if i % 25 == 0:
             print(f"  hashed {i}/{len(paths)}", file=sys.stderr)
+    return hashes
+
+
+def _candidate_pairs(
+    hashes: dict[Path, int], threshold: int
+) -> list[tuple[Path, Path, int]]:
     items = list(hashes.items())
     candidates = []
     for i, (pi, hi) in enumerate(items):
         for pj, hj in items[i + 1 :]:
             ham = (hi ^ hj).bit_count()
-            if ham <= opts.hash_threshold:
+            if ham <= threshold:
                 candidates.append((pi, pj, ham))
+    return candidates
 
-    # Pass 2: pixel verification (normalized size, worst-block check).
+
+def _verify_candidates(
+    candidates: list[tuple[Path, Path, int]],
+    opts: Options,
+    verbose: bool,
+    uf: _UnionFind,
+    pairs: list[tuple[Path, Path, CompareResult]],
+) -> None:
+    """Pass 2: pixel verification (normalized size, worst-block check)."""
     norm: dict[Path, np.ndarray] = {}
     ar: dict[Path, float] = {}
     for n, (pi, pj, ham) in enumerate(candidates, 1):
+        raise_if_cancelled()
         if n % 25 == 0:
             print(f"  verifying {n}/{len(candidates)} candidate pair(s)", file=sys.stderr)
         ra = ar.setdefault(pi, aspect_ratio(pi))
@@ -266,6 +283,18 @@ def find_duplicate_groups(paths: list[Path], opts: Options | None = None, verbos
             print(f"  ~ {pi.name} vs {pj.name}: ham={ham} mad={res.mad:.1f} "
                   f"bmax={res.block_mad:.1f} edge={res.edge_mismatch * 100:.1f}% -> {res.reason}")
 
+
+def find_duplicate_groups(paths: list[Path], opts: Options | None = None, verbose: bool = False) -> list[DuplicateGroup]:
+    """Cluster near-duplicate images; returns groups of 2+ members only."""
+    raise_if_cancelled()
+    opts = opts or Options()
+    paths = list(dict.fromkeys(paths))
+    uf = _UnionFind(paths)
+    pairs: list[tuple[Path, Path, CompareResult]] = []
+    in_group = _identical_pairs(paths, uf, pairs)
+    hashes = _hash_paths(paths)
+    candidates = _candidate_pairs(hashes, opts.hash_threshold)
+    _verify_candidates(candidates, opts, verbose, uf, pairs)
     members: dict[Path, list[Path]] = {}
     for p in paths:
         if p in hashes or p in in_group:
@@ -278,6 +307,7 @@ def find_duplicate_groups(paths: list[Path], opts: Options | None = None, verbos
         group_pairs = [pr for pr in pairs if pr[0] in group and pr[1] in group]
         groups.append(DuplicateGroup(paths=group, pairs=group_pairs))
     groups.sort(key=lambda g: g.paths[0].name)
+    raise_if_cancelled()
     return groups
 
 
@@ -351,7 +381,7 @@ def build_report(groups: list[DuplicateGroup], scanned: int, skipped: int) -> st
     return "\n".join(lines)
 
 
-def main(argv: list[str] | None = None) -> int:
+def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         description="Find near-duplicate images (same content, different resolution) "
         "and keep only the highest-quality version of each. Dry run by default."
@@ -379,7 +409,51 @@ def main(argv: list[str] | None = None) -> int:
                     help="max relative aspect-ratio difference (default %(default)s)")
     ap.add_argument("--verbose", action="store_true",
                     help="print rejected candidate pairs with scores")
-    args = ap.parse_args(argv)
+    return ap
+
+
+def _dry_run_report(drops, trash: bool) -> None:
+    freed = sum(p.stat().st_size for p, _ in drops)
+    if trash:
+        print(f"\n{len(drops)} file(s) would be moved to trash, "
+              f"freeing {_human(freed)}.")
+        print("Dry run - re-run with --apply --trash to move them.")
+    else:
+        print(f"\n{len(drops)} file(s) to delete, frees {_human(freed)}.")
+        print("Dry run - re-run with --apply to delete.")
+
+
+def _apply_trash(drops, root: Path, trash_root: Path) -> int:
+    batch = TrashBatch(trash_root)
+    try:
+        for p, _ in drops:
+            raise_if_cancelled()
+            batch.add(p, root)
+            print(f"trashed {p.name}")
+    except Cancelled:
+        if batch.count:
+            batch.finish()
+            print(f"Moved {batch.count} file(s) to {batch.dir} before cancel")
+        raise
+    if drops:
+        batch.finish()
+        print(f"Moved {len(drops)} file(s) to {batch.dir}")
+    else:
+        print("Nothing to trash.")
+    return 0
+
+
+def _delete_drops(drops) -> int:
+    for p, _ in drops:
+        raise_if_cancelled()
+        p.unlink()
+        print(f"deleted {p.name}")
+    print(f"Deleted {len(drops)} file(s).")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
 
     root = Path(args.directory)
     if not root.is_dir():
@@ -397,41 +471,23 @@ def main(argv: list[str] | None = None) -> int:
         max_block_mad=args.block_mad,
         max_block_edge=args.block_edge,
     )
-    groups = find_duplicate_groups(images, opts, verbose=args.verbose)
-    print(build_report(groups, len(images), skipped))
-
-    drops = [(p, g) for g in groups for p in g.paths if p != pick_keeper(g.paths)]
-    if not args.apply:
-        freed = sum(p.stat().st_size for p, _ in drops)
+    try:
+        raise_if_cancelled()
+        groups = find_duplicate_groups(images, opts, verbose=args.verbose)
+        print(build_report(groups, len(images), skipped))
+        drops = [(p, g) for g in groups for p in g.paths if p != pick_keeper(g.paths)]
+        if not args.apply:
+            _dry_run_report(drops, args.trash)
+            return 0
         if args.trash:
-            print(f"\n{len(drops)} file(s) would be moved to trash, "
-                  f"freeing {_human(freed)}.")
-            print("Dry run - re-run with --apply --trash to move them.")
-        else:
-            print(f"\n{len(drops)} file(s) to delete, frees {_human(freed)}.")
-            print("Dry run - re-run with --apply to delete.")
+            trash_root = (
+                Path(args.trash_dir) if args.trash_dir else root.parent / TRASH_DIRNAME
+            )
+            return _apply_trash(drops, root, trash_root)
+        return _delete_drops(drops)
+    except Cancelled:
+        print("cancel requested - cleaning up", file=sys.stderr)
         return 0
-
-    if args.trash:
-        trash_root = (
-            Path(args.trash_dir) if args.trash_dir else root.parent / TRASH_DIRNAME
-        )
-        batch = TrashBatch(trash_root)
-        for p, _ in drops:
-            batch.add(p, root)
-            print(f"trashed {p.name}")
-        if drops:
-            batch.finish()
-            print(f"Moved {len(drops)} file(s) to {batch.dir}")
-        else:
-            print("Nothing to trash.")
-        return 0
-
-    for p, _ in drops:
-        p.unlink()
-        print(f"deleted {p.name}")
-    print(f"Deleted {len(drops)} file(s).")
-    return 0
 
 
 if __name__ == "__main__":

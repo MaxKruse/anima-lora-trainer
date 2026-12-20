@@ -392,6 +392,116 @@ def test_spawn_failure_marks_prep_chain_failed_without_advancing(
     assert "failed to start job" in first.error
 
 
+# ===========================================================================
+# Cancel contract (0.15): every job kind gets a cancel file, per-kind grace
+# ===========================================================================
+
+
+def _running_job(kind: str, job_id: str, command: list[str] | None = None) -> jm.Job:
+    return jm.Job(
+        id=job_id,
+        kind=kind,
+        label=job_id,
+        dataset="stub",
+        training_type="",
+        lora_names=[],
+        command=command or [],
+        status="running",
+    )
+
+
+@pytest.mark.parametrize("kind", ["prep", "download", "models"])
+def test_cancel_writes_job_id_cancel_file_for_sidecars(job_env, kind):
+    job = _running_job(kind, f"{kind}-abc123")
+    jm._JOBS[job.id] = job
+    assert jm.cancel_job(job.id) is True
+    assert list(job_env["jobs_dir"].glob("*.cancel")) == [
+        job_env["jobs_dir"] / f"{job.id}.cancel"
+    ]
+
+
+def test_cancel_writes_job_id_cancel_file_for_live_prep_sidecar(job_env, monkeypatch):
+    monkeypatch.setattr(jm, "_GRACE_AFTER_CANCEL", 0)
+    cmd = [sys.executable, "-c", "import time; time.sleep(10)"]
+    job = jm.start_sidecar("prep", "prep probe", cmd)
+    assert wait_for(lambda: job.status == "running", 10), job.status
+    assert jm.cancel_job(job.id) is True
+    assert (job_env["jobs_dir"] / f"{job.id}.cancel").exists()
+    _wait_terminal(job)
+    assert job.status == "cancelled"
+
+
+def test_cancel_writes_job_id_cancel_file_for_live_download_sidecar(
+    job_env, monkeypatch
+):
+    monkeypatch.setattr(jm, "_GRACE_AFTER_CANCEL", 0)
+    cmd = [sys.executable, "-c", "import time; time.sleep(10)"]
+    job = jm.start_sidecar("download", "download probe", cmd)
+    assert wait_for(lambda: job.status == "running", 10), job.status
+    assert jm.cancel_job(job.id) is True
+    assert (job_env["jobs_dir"] / f"{job.id}.cancel").exists()
+    _wait_terminal(job)
+    assert job.status == "cancelled"
+
+
+def test_cancel_returns_false_for_terminal_and_disk_jobs(job_env):
+    terminal = _running_job("prep", "prep-done")
+    terminal.status = "completed"
+    disk = _running_job("train", "train-disk")
+    disk.disk_job = True
+    jm._JOBS[terminal.id] = terminal
+    jm._JOBS[disk.id] = disk
+    assert jm.cancel_job(terminal.id) is False
+    assert jm.cancel_job(disk.id) is False
+    assert jm.cancel_job("missing-job") is False
+    assert not list(job_env["jobs_dir"].glob("*.cancel"))
+
+
+def test_cancel_grace_for_cooperative_python_jobs(job_env, monkeypatch):
+    monkeypatch.setattr(jm, "_GRACE_AFTER_CANCEL", 20)
+    py = sys.executable
+    train = _running_job("train", "train-1", [py, "scripts/train.py"])
+    prep = _running_job("prep", "prep-1", [py, "scripts/unique_frames.py"])
+    models = _running_job("models", "models-1", [py, "-m", "app.backend.model_download"])
+    download = _running_job("download", "download-1", [r"C:\bin\rust34-downloader.exe"])
+    enhance = _running_job("prep", "prep-2", [r"C:\bin\rust-image-resizer.exe"])
+    assert jm.cancel_grace_for(train) == 20
+    assert jm.cancel_grace_for(prep) == 20
+    assert jm.cancel_grace_for(models) == 20
+    assert jm.cancel_grace_for(download) == 2
+    assert jm.cancel_grace_for(enhance) == 2
+
+
+def test_cancel_grace_never_exceeds_the_global_grace(job_env, monkeypatch):
+    monkeypatch.setattr(jm, "_GRACE_AFTER_CANCEL", 1)
+    sidecar = _running_job("download", "download-2", [r"C:\bin\rust34-downloader.exe"])
+    assert jm.cancel_grace_for(sidecar) == 1
+    monkeypatch.setattr(jm, "_GRACE_AFTER_CANCEL", 0)
+    assert jm.cancel_grace_for(sidecar) == 0
+
+
+def test_cancelled_prep_stage_stops_the_chain(job_env, monkeypatch):
+    from app.backend.routers import prep as prep_routes
+    from app.backend.schemas import PrepRequest
+
+    ds = job_env["datasets"] / "prep-cancel"
+    (ds / "downloads").mkdir(parents=True)
+    req = PrepRequest(dataset="prep-cancel", stages=["extract", "cluster"])
+    cmd = [sys.executable, "-c", "import time; time.sleep(10)"]
+    monkeypatch.setattr(prep_routes, "_stage_command", lambda _req, _ds, _stage: cmd)
+    monkeypatch.setattr(jm, "_GRACE_AFTER_CANCEL", 0)
+
+    first = prep_routes._start_prep_chain(req, ds)
+    assert wait_for(lambda: first.status == "running", 10), first.status
+    assert jm.cancel_job(first.id) is True
+    _wait_terminal(first)
+
+    jobs = jm.chain_jobs(first.chain_id)
+    assert first.status == "cancelled"
+    assert len(jobs) == 1  # the next stage never started
+    assert jobs[0].chain_error and "cancelled" in jobs[0].chain_error
+
+
 def test_unexpected_watcher_error_finalizes_job_failed(job_env, monkeypatch):
     def exploding_finalize(job, cancelled):
         raise RuntimeError("watcher boom")

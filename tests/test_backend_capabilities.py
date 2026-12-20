@@ -121,6 +121,36 @@ def test_download_with_sidecar_starts_the_downloader_job(studio, monkeypatch):
     assert cmd[0] == str(studio.bin_dir / _sidecar_name("rust34-downloader"))
 
 
+def test_download_cancel_does_not_start_the_prep_chain(studio, monkeypatch):
+    """A cancelled download sidecar must not run the post-download prep
+    chain: on_finish only advances on completed jobs (0.15)."""
+    from app.backend.routers import download as download_routes
+    from app.backend.schemas import DownloadRequest
+
+    job = SimpleNamespace(id="download-test", on_finish=None)
+    chains: list = []
+    monkeypatch.setattr(
+        download_routes, "_sidecar", lambda component: "fake-downloader"
+    )
+    monkeypatch.setattr(
+        download_routes.jm, "start_sidecar", lambda *a, **k: job
+    )
+    monkeypatch.setattr(
+        download_routes, "_start_prep_chain", lambda *a, **k: chains.append((a, k))
+    )
+
+    result = download_routes.download_start(
+        DownloadRequest(dataset="newds", query="abc")
+    )
+
+    assert result == {"job_id": "download-test"}
+    assert job.on_finish is not None
+    job.on_finish(SimpleNamespace(status="cancelled", error=None))
+    assert chains == []
+    job.on_finish(SimpleNamespace(status="completed", error=None))
+    assert len(chains) == 1
+
+
 # ── Prep route ────────────────────────────────────────────────────────────
 
 

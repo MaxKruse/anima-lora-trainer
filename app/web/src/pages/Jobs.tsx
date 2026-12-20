@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type JobView } from "../api";
+import ConfirmDialog from "../components/ConfirmDialog";
 import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
 import Sparkline from "../components/Sparkline";
 import { readableError } from "../lib/errors";
 import {
   appendLogLine,
+  cancelConfirmTitle,
+  cancelJobCopy,
   classifyEventId,
   errorHint,
   formatDuration,
@@ -183,6 +186,7 @@ function JobDetail({
   const [streamClosed, setStreamClosed] = useState(false);
   const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -271,16 +275,21 @@ function JobDetail({
   }, [running]);
 
   useEffect(() => {
-    if (isTerminalStatus(live.status)) setCancelling(false);
+    if (isTerminalStatus(live.status)) {
+      setCancelling(false);
+      setConfirmCancel(false);
+    }
   }, [live.status]);
 
   const cancel = async () => {
     if (cancelling) return;
+    setConfirmCancel(false);
+    setCancelling(true);
+    setCancelMsg("cancel requested - waiting for the process to stop");
     try {
       await api.cancelJob(job.id);
-      setCancelling(true);
-      setCancelMsg("cancel requested - waiting for the process to stop");
     } catch (e) {
+      setCancelling(false);
       setCancelMsg(readableError(e));
     }
   };
@@ -352,14 +361,26 @@ function JobDetail({
           {running && !live.disk_job && (
             <button
               className="btn btn-sm btn-danger"
-              onClick={() => void cancel()}
-              disabled={cancelling}
+              onClick={() => setConfirmCancel(true)}
+              disabled={cancelling || confirmCancel}
             >
               {cancelling ? "Cancelling…" : "Cancel"}
             </button>
           )}
         </div>
       </div>
+      {confirmCancel && (
+        <ConfirmDialog
+          title={cancelConfirmTitle(live)}
+          confirmLabel="Cancel job"
+          cancelLabel="Keep running"
+          danger
+          onConfirm={() => void cancel()}
+          onCancel={() => setConfirmCancel(false)}
+        >
+          <p>{cancelJobCopy(live)}</p>
+        </ConfirmDialog>
+      )}
 
       <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
         <div className="flex flex-col gap-3">

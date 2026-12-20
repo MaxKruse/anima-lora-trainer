@@ -20,6 +20,8 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/training_chart.py` — per-step metrics collector, ASCII terminal chart, PNG chart generation
   - `scripts/util.py` — shared atomic `write_json` (tmp file + rename)
   - `scripts/trash.py` - trash-backed delete batches: `.trash/` folders with a manifest + `restore_batch` (never overwrites). The delete mechanism for the dedupe `--trash` safe mode, app dataset deletion and crop-sweep restore (ADR 0004)
+  - `scripts/cancel.py` - cooperative cancel check for prep and model-download children (`ANIMA_STUDIO_JOB_ID` + `<ANIMA_DATA_DIR or repo>/jobs/<job-id>.cancel`; manual CLI runs never cancel)
+  - `scripts/frame_quality.py` - luminance drop rules (`luma_stats`, `drop_reason`) shared by the unique-frames stages
 - **Utility scripts**: `dedupe_images.py`, `list_loras.py`, `tag_extractor.py`, `setup_env.py`, `unique_frames.py`, `crop_sweep.py`
 
 ## Dataset Structure

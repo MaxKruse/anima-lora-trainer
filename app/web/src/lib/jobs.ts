@@ -127,3 +127,51 @@ export function errorHint(kind: string, error: string | null): string | null {
   }
   return null;
 }
+
+/**
+ * Body copy for the cancel confirmation dialog (0.15): what stopping this
+ * kind of job does to temporary output and to work already completed.
+ */
+export function cancelJobCopy(job: JobView): string {
+  switch (job.kind) {
+    case "models":
+      return (
+        "Stops the model download. The partial file being downloaded is " +
+        "removed; files that already finished stay on disk."
+      );
+    case "prep":
+      return (
+        "Stops the current prep stage and the rest of the chain. Temp files " +
+        "and partial outputs from the cancelled stage are cleaned up; " +
+        "completed work is kept."
+      );
+    case "train":
+      return (
+        "Stops the training run. Incomplete training is not kept and " +
+        "restarts from scratch next time."
+      );
+    case "download":
+      return (
+        "Stops the dataset download. Files already downloaded stay on disk; " +
+        "the post-download prep chain does not start."
+      );
+    default:
+      return "Stops the running job.";
+  }
+}
+
+/** Title for the cancel confirmation dialog, named by job kind. */
+export function cancelConfirmTitle(job: JobView): string {
+  switch (job.kind) {
+    case "models":
+      return "Cancel model download?";
+    case "prep":
+      return "Cancel prep stage?";
+    case "train":
+      return "Cancel training?";
+    case "download":
+      return "Cancel download?";
+    default:
+      return "Cancel job?";
+  }
+}

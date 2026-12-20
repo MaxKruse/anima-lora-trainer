@@ -179,3 +179,111 @@ def test_main_enospc_prints_clear_error_and_returns_nonzero(
 
     assert "error: disk full - free space and retry" in capsys.readouterr().err
     assert (img / "0001.jpg").read_bytes() == original
+
+
+# ── Cancellation (0.15) ────────────────────────────────────────────────────
+
+
+def _arm_cancel(tmp_path, monkeypatch, touch: bool = False) -> Path:
+    monkeypatch.setenv("ANIMA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ANIMA_STUDIO_JOB_ID", "prep-cancel")
+    jobs = tmp_path / "data" / "jobs"
+    jobs.mkdir(parents=True)
+    cancel_file = jobs / "prep-cancel.cancel"
+    if touch:
+        cancel_file.touch()
+    return cancel_file
+
+
+def _dataset_with_images(tmp_path, sizes):
+    img = tmp_path / "ds" / "img"
+    img.mkdir(parents=True)
+    originals = {}
+    for i, size in enumerate(sizes):
+        path = img / f"{i + 1:04d}.jpg"
+        Image.new("RGB", size, (10, 20, 30 + i)).save(path, quality=90)
+        originals[path.name] = path.read_bytes()
+    return img, originals
+
+
+def test_sweep_cancel_before_start_changes_nothing(tmp_path, monkeypatch, capsys):
+    img, original = _dataset_with_one_image(tmp_path)
+    _arm_cancel(tmp_path, monkeypatch, touch=True)
+
+    rc = crop_mod.main([str(img)])
+
+    assert rc == 0
+    assert (img / "0001.jpg").read_bytes() == original
+    assert list(img.iterdir()) == [img / "0001.jpg"]
+    assert not (img.parent / ".scratch").exists()
+    assert "cancel requested" in capsys.readouterr().err
+
+
+def test_sweep_mid_run_cancel_rolls_back_crops_and_drops(
+    tmp_path, monkeypatch, capsys
+):
+    img, originals = _dataset_with_images(
+        tmp_path, [(1024, 768), (300, 300), (1024, 768)]
+    )
+    scratch = img.parent / ".scratch"
+    scratch.mkdir()
+    sentinel = b"old-csv"
+    (scratch / "crops.csv").write_bytes(sentinel)
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real = crop_mod._process_image
+    calls = []
+
+    def after_second(*args, **kwargs):
+        result = real(*args, **kwargs)
+        calls.append(result)
+        if len(calls) == 2:
+            cancel_file.touch()
+        return result
+
+    monkeypatch.setattr(crop_mod, "_process_image", after_second)
+
+    rc = crop_mod.main([str(img), "--dims", "768,1024"])
+
+    assert rc == 0
+    assert "cancel requested" in capsys.readouterr().err
+    for name, data in originals.items():
+        assert (img / name).read_bytes() == data
+    assert sorted(p.name for p in img.iterdir()) == sorted(originals)
+    assert (scratch / "crops.csv").read_bytes() == sentinel
+    fullres = scratch / "fullres"
+    dropped = scratch / "dropped"
+    assert not fullres.exists() or not any(fullres.iterdir())
+    assert not dropped.exists() or not any(dropped.iterdir())
+    assert not list(scratch.glob(".*.tmp"))
+    assert not list(img.glob(".*"))
+    assert not (scratch / "contact_sheet.png").exists()
+
+
+def test_sweep_cancel_rollback_failure_keeps_originals_safe(
+    tmp_path, monkeypatch
+):
+    img, originals = _dataset_with_images(tmp_path, [(1024, 768), (1024, 768)])
+    scratch = img.parent / ".scratch"
+    backup = scratch / "fullres"
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real_process = crop_mod._process_image
+
+    def touch_after_first(*args, **kwargs):
+        result = real_process(*args, **kwargs)
+        cancel_file.touch()
+        return result
+
+    monkeypatch.setattr(crop_mod, "_process_image", touch_after_first)
+    real_replace = os.replace
+
+    def fail_from_backup(src, dst):
+        if Path(src).parent == backup:
+            raise OSError("file is locked")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(crop_mod.os, "replace", fail_from_backup)
+
+    with pytest.raises(RuntimeError, match="fullres"):
+        crop_mod.sweep(img, seed=42, dims=[768, 1024])
+
+    assert (backup / "0001.jpg").read_bytes() == originals["0001.jpg"]

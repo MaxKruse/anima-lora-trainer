@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { JobView } from "../api";
 import {
   appendLogLine,
+  cancelConfirmTitle,
+  cancelJobCopy,
   classifyEventId,
   detectFinishedJobs,
   errorHint,
@@ -201,5 +203,48 @@ describe("lowerBatchSize", () => {
     expect(
       lowerBatchSize(job({ status: "cancelled", request: { batch_size: 4 } })),
     ).toBeNull();
+  });
+});
+
+describe("cancel confirmation copy", () => {
+  test("model downloads say the partial file is removed", () => {
+    const text = cancelJobCopy(job({ kind: "models" })).toLowerCase();
+    expect(text).toContain("model download");
+    expect(text).toContain("partial");
+    expect(text).toContain("removed");
+  });
+
+  test("prep says the stage and chain stop and completed work is kept", () => {
+    const text = cancelJobCopy(job({ kind: "prep" })).toLowerCase();
+    expect(text).toContain("chain");
+    expect(text).toContain("cleaned");
+    expect(text).toContain("completed work is kept");
+  });
+
+  test("train says an incomplete run restarts from scratch", () => {
+    expect(cancelJobCopy(job({ kind: "train" })).toLowerCase()).toContain(
+      "restarts from scratch",
+    );
+  });
+
+  test("dataset downloads keep the completed files", () => {
+    const text = cancelJobCopy(job({ kind: "download" })).toLowerCase();
+    expect(text).toContain("download");
+    expect(text).toContain("stay");
+  });
+
+  test("titles name the kind of job", () => {
+    expect(cancelConfirmTitle(job({ kind: "models" }))).toContain("model download");
+    expect(cancelConfirmTitle(job({ kind: "prep" }))).toContain("prep");
+    expect(cancelConfirmTitle(job({ kind: "train" }))).toContain("training");
+    expect(cancelConfirmTitle(job({ kind: "download" }))).toContain("download");
+  });
+
+  test("copy has no em or en dashes", () => {
+    for (const kind of ["models", "prep", "train", "download", "other"]) {
+      const text =
+        cancelConfirmTitle(job({ kind })) + " " + cancelJobCopy(job({ kind }));
+      expect(/[\u2013\u2014]/.test(text)).toBe(false);
+    }
   });
 });

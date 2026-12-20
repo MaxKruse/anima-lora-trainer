@@ -39,3 +39,12 @@ The direct client wins because:
   by size and skipped.
 - Error copy is classified: DNS/socket (network/proxy), 404 (repo moved or
   renamed), 401/403 (access), ENOSPC (disk full).
+
+## Addendum (0.15): cancel cleanup
+
+An explicit cancel (`jobs/<job-id>.cancel`) removes the `.part` file for the
+file being downloaded when the downloader sees it, before or during the
+stream. Files that already completed stay on disk, the CLI prints
+`[models] cancel requested - partial download removed` and exits 0. Network
+failures, write errors (for example ENOSPC) and interrupted runs still keep
+`.part` for resume as described above; verification failures still delete it.

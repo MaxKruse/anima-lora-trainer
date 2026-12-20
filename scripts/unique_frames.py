@@ -45,6 +45,8 @@ _project_root = Path(__file__).resolve().parent.parent
 if str(_project_root) not in sys.path:
     sys.path.insert(0, str(_project_root))
 from dedupe_images import IMAGE_SUFFIXES, perceptual_hash  # noqa: E402
+from scripts.cancel import Cancelled, raise_if_cancelled  # noqa: E402
+from scripts.frame_quality import drop_reason, luma_stats  # noqa: E402
 from scripts.util import atomic_open, atomic_temp, report_disk_full  # noqa: E402
 
 VIDEO_SUFFIXES = {".mp4", ".webm", ".mov", ".mkv"}
@@ -74,7 +76,47 @@ def probe(path: Path) -> tuple[int, int, float]:
     return int(stream["width"]), int(stream["height"]), dur
 
 
+def _extract_source(
+    path: Path, src: Path, frames_dir: Path, min_long_edge: int, thumb: int,
+    created: list[Path],
+) -> tuple[list[dict], str]:
+    """Rows for one source plus its outcome ("ok" / "not_media" / "small")."""
+    suffix = path.suffix.lower()
+    if suffix in MOTION_SUFFIXES:
+        kind = "gif" if suffix == ".gif" else "video"
+    elif suffix in IMAGE_SUFFIXES:
+        kind = "still"
+    else:
+        return [], "not_media"
+    if kind == "still":
+        with Image.open(path) as im:
+            w, h = im.size
+        dur = 0.0
+    else:
+        w, h, dur = probe(path)
+    if max(w, h) < min_long_edge:
+        print(f"  scrapped ({w}x{h}): {path.name}", file=sys.stderr)
+        return [], "small"
+    # Folder-qualified id: two subfolders can hold the same file name,
+    # and the id doubles as the thumbnail file name.
+    parents = path.relative_to(src).parts[:-1]
+    base_id = "_".join(parents + (path.stem,)) if parents else path.stem
+    if kind == "still":
+        return [{"id": f"{base_id}_f0", "kind": kind, "src": path,
+                 "w": w, "h": h, "dur": dur, "t": 0.0}], "ok"
+    n = extract_thumbs(path, frames_dir, thumb, base_id, dur)
+    created.extend(frames_dir.glob(f"{base_id}_f*.jpg"))
+    if n == 0:
+        print(f"  warning: no frames from {path.name}", file=sys.stderr)
+    return [
+        {"id": f"{base_id}_f{k + 1:03d}", "kind": kind, "src": path,
+         "w": w, "h": h, "dur": dur, "t": float(k)}
+        for k in range(n)
+    ], "ok"
+
+
 def extract(src: Path, scratch: Path, min_long_edge: int, thumb: int, workers: int) -> None:
+    raise_if_cancelled()
     frames_dir = scratch / "frames"
     frames_dir.mkdir(parents=True, exist_ok=True)
     # Recursive: query-mode downloads land in <src>/<query>/<date-query-n>/,
@@ -82,40 +124,25 @@ def extract(src: Path, scratch: Path, min_long_edge: int, thumb: int, workers: i
     files = sorted(p for p in src.rglob("*") if p.is_file())
 
     rows: list[dict] = []
+    created: list[Path] = []
     skipped_not_media = skipped_small = 0
-    for path in files:
-        suffix = path.suffix.lower()
-        if suffix in MOTION_SUFFIXES:
-            kind = "gif" if suffix == ".gif" else "video"
-        elif suffix in IMAGE_SUFFIXES:
-            kind = "still"
-        else:
-            skipped_not_media += 1
-            continue
-        if kind == "still":
-            with Image.open(path) as im:
-                w, h = im.size
-            dur = 0.0
-        else:
-            w, h, dur = probe(path)
-        if max(w, h) < min_long_edge:
-            skipped_small += 1
-            print(f"  scrapped ({w}x{h}): {path.name}", file=sys.stderr)
-            continue
-        # Folder-qualified id: two subfolders can hold the same file name,
-        # and the id doubles as the thumbnail file name.
-        parents = path.relative_to(src).parts[:-1]
-        base_id = "_".join(parents + (path.stem,)) if parents else path.stem
-        if kind == "still":
-            rows.append({"id": f"{base_id}_f0", "kind": kind, "src": path,
-                         "w": w, "h": h, "dur": dur, "t": 0.0})
-        else:
-            n = extract_thumbs(path, frames_dir, thumb, base_id, dur)
-            for k in range(n):
-                rows.append({"id": f"{base_id}_f{k+1:03d}", "kind": kind, "src": path,
-                             "w": w, "h": h, "dur": dur, "t": float(k)})
-            if n == 0:
-                print(f"  warning: no frames from {path.name}", file=sys.stderr)
+    try:
+        for path in files:
+            raise_if_cancelled()
+            source_rows, outcome = _extract_source(
+                path, src, frames_dir, min_long_edge, thumb, created
+            )
+            if outcome == "not_media":
+                skipped_not_media += 1
+            elif outcome == "small":
+                skipped_small += 1
+            else:
+                rows.extend(source_rows)
+        raise_if_cancelled()
+    except Cancelled:
+        for frame in created:
+            frame.unlink(missing_ok=True)
+        raise
     rows.sort(key=lambda r: r["id"])
     _write_index(scratch / "index.csv", rows, scratch.parent)
     print(f"Extracted {len(rows)} candidate frames from {len({r['src'] for r in rows})} "
@@ -205,6 +232,7 @@ def _save_jpeg_atomic(im: Image.Image, dest: Path, quality: int = 90) -> None:
 
 def _materialize_one(job: tuple[int, Path, dict]) -> None:
     _, dest, row = job
+    raise_if_cancelled()
     if row["kind"] == "still":
         with ImageOps.exif_transpose(Image.open(row["src"])).convert("RGB") as im:
             _save_jpeg_atomic(im, dest)
@@ -229,29 +257,6 @@ def _materialize_one(job: tuple[int, Path, dict]) -> None:
         os.replace(tmp, dest)
 
 
-def luma_stats(p: Path) -> tuple[float, float, float, float]:
-    """(mean, p10, p50, p90) over a 256px grayscale downsample of *p*."""
-    with ImageOps.exif_transpose(Image.open(p)) as im:
-        g = np.asarray(im.convert("L").resize((256, 256)), dtype=np.float32)
-    m = float(g.mean())
-    p10, p50, p90 = (float(v) for v in np.percentile(g, [10, 50, 90]))
-    return m, p10, p50, p90
-
-
-def drop_reason(m: float, p10: float, p50: float, p90: float,
-                dark_mean: float, min_contrast: float,
-                dim_p50: float, dim_contrast: float) -> str | None:
-    """Why a candidate frame is unusable for training, or None if fine."""
-    c = p90 - p10
-    if m < dark_mean:
-        return "dark"
-    if c < min_contrast:
-        return "flat"
-    if p50 < dim_p50 and c < dim_contrast:
-        return "dim"
-    return None
-
-
 def hash_all(scratch: Path, rows: list[dict], dark_mean: float,
              min_contrast: float, dim_p50: float, dim_contrast: float
              ) -> tuple[np.ndarray, list[int], dict[str, int]]:
@@ -261,6 +266,7 @@ def hash_all(scratch: Path, rows: list[dict], dark_mean: float,
     """
     bits, kept, drops = [], [], {}
     for i, row in enumerate(rows):
+        raise_if_cancelled()
         p = _candidate_image(scratch, row)
         m, p10, p50, p90 = luma_stats(p)
         reason = drop_reason(m, p10, p50, p90, dark_mean, min_contrast, dim_p50, dim_contrast)
@@ -308,6 +314,7 @@ def pick_keeper(rows: list[dict], members: list[int]) -> int:
 
 def cluster(scratch: Path, target: int, thresholds: list[int], dark_mean: float,
             min_contrast: float, dim_p50: float, dim_contrast: float) -> None:
+    raise_if_cancelled()
     rows = _read_index(scratch / "index.csv", scratch.parent)
     bits, kept, drops = hash_all(scratch, rows, dark_mean, min_contrast, dim_p50, dim_contrast)
     drop_str = ", ".join(f"{k}={v}" for k, v in sorted(drops.items())) or "none"
@@ -316,12 +323,14 @@ def cluster(scratch: Path, target: int, thresholds: list[int], dark_mean: float,
 
     results = []
     for t in sorted(thresholds):
+        raise_if_cancelled()
         groups = _union_find_clusters(bits, t)
         keepers = [pick_keeper(rows, [kept[i] for i in g]) for g in groups]
         results.append((t, len(keepers), keepers))
         print(f"  threshold {t:>3}: {len(keepers)} unique", file=sys.stderr)
 
     best_t, best_n, best_keepers = min(results, key=lambda r: (abs(r[1] - target), r[0]))
+    raise_if_cancelled()
     with atomic_open(scratch / "survivors.csv", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["id"])
@@ -332,8 +341,18 @@ def cluster(scratch: Path, target: int, thresholds: list[int], dark_mean: float,
 
 # ── materialize ────────────────────────────────────────────────────────────
 
+def _remove_new_outputs(out: Path, pre_existing: set[str]) -> None:
+    """Remove outputs this run created plus leftover hidden temp files."""
+    for path in out.iterdir():
+        if not path.is_file():
+            continue
+        if path.name.startswith(".") or path.name not in pre_existing:
+            path.unlink(missing_ok=True)
+
+
 def materialize(scratch: Path, out: Path, workers: int, sheet_cols: int, dark_mean: float,
                 min_contrast: float, dim_p50: float, dim_contrast: float) -> None:
+    raise_if_cancelled()
     rows = {r["id"]: r for r in _read_index(scratch / "index.csv", scratch.parent)}
     with (scratch / "survivors.csv").open(encoding="utf-8") as f:
         ids = [r["id"] for r in csv.DictReader(f)]
@@ -352,16 +371,21 @@ def materialize(scratch: Path, out: Path, workers: int, sheet_cols: int, dark_me
     ids.sort(key=lambda i: (rows[i]["src"].name, rows[i]["t"]))
 
     out.mkdir(parents=True, exist_ok=True)
+    pre_existing = {p.name for p in out.iterdir() if p.is_file()}
     jobs: list[tuple[int, Path, dict]] = []
     for n, sid in enumerate(ids, start=1):
         dest = out / f"{n:04d}.jpg"
         jobs.append((n, dest, rows[sid]))
 
-    with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(_materialize_one, jobs))
-
-    _write_manifest(scratch, ids, rows)
-    _contact_sheet(scratch, out, ids, sheet_cols)
+    try:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            list(pool.map(_materialize_one, jobs))
+        raise_if_cancelled()
+        _write_manifest(scratch, ids, rows)
+        _contact_sheet(scratch, out, ids, sheet_cols)
+    except Cancelled:
+        _remove_new_outputs(out, pre_existing)
+        raise
     total = sum(p.stat().st_size for p in out.glob("*.jpg"))
     print(f"Wrote {len(ids)} images to {out} ({total / 1e6:.0f} MB); "
           f"sheet: {scratch / 'contact_sheet.png'}", file=sys.stderr)
@@ -459,6 +483,9 @@ def main(argv: list[str] | None = None) -> int:
                 cluster(args.scratch, args.target, [int(t) for t in args.thresholds.split(",")], *luma)
             else:
                 materialize(args.scratch, args.out, workers, args.sheet_cols, *luma)
+    except Cancelled:
+        print("cancel requested - cleaning up", file=sys.stderr)
+        return 0
     except OSError as exc:
         if report_disk_full(exc):
             return 1

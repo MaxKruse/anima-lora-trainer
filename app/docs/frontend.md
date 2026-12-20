@@ -63,7 +63,15 @@ proxies `/api` to `127.0.0.1:10200`.
   flight), surfaces a readable error on failure, and opens the new job
   through the `onOpenJob` callback on success. The log
   auto-follows until the user scrolls up ("Follow output" restores it); copy
-  log and cancel (shows "Cancelling...") are available. If the stream drops,
+  log and cancel are available. Clicking Cancel opens the shared
+  `ConfirmDialog` (danger confirm, focus trap, Escape) with kind-specific
+  copy from `cancelConfirmTitle` / `cancelJobCopy` in `lib/jobs.ts`: a model
+  download removes the partial file being downloaded, prep stops the stage
+  and chain and cleans temp/partial outputs while keeping completed work,
+  training restarts an incomplete run from scratch next time. Confirming
+  calls `api.cancelJob` and shows "cancel requested - waiting for the
+  process to stop"; the Cancel button stays disabled while the dialog is
+  open or the request is in flight. If the stream drops,
   the detail falls back to the 2s list poll without letting stale snapshots
   overwrite fresher state.
   The disk-full hint matches the cross-platform shapes
@@ -104,7 +112,8 @@ proxies `/api` to `127.0.0.1:10200`.
 - `lib/jobs.ts` holds status classifiers, `mergeJobView`, `appendLogLine`,
   `classifyEventId`, `detectFinishedJobs`, `formatDuration`, `errorHint`
   (0.13), and the 0.15 OOM helpers `isOomError` and `lowerBatchSize`
-  (mirrors `app/backend/job_errors.py` and the retry-lower route).
+  (mirrors `app/backend/job_errors.py` and the retry-lower route), plus the
+  cancel confirmation copy `cancelJobCopy` and `cancelConfirmTitle`.
 - `lib/errors.ts` turns API/body errors into readable text; `lib/storage.ts`
   provides safe localStorage JSON helpers; `lib/latest.ts` provides the
   monotonic `LatestGate` used to discard stale async results.
