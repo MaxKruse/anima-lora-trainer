@@ -337,8 +337,11 @@ paths, and rough edges are gone.
 - [ ] Paths with spaces, non-ASCII characters, and long paths on Windows;
       dataset folder moved externally while the app runs (marker becomes
       stale, UI explains and offers re-validate).
-- [ ] Port `10200` in use: adopted backend vs. foreign listener; never
+- [x] Port `10200` in use: adopted backend vs. foreign listener; never
       silently talk to an unrelated process (show which root it belongs to).
+      (0.15: `/api/health` identity payload; shell adopts only matching
+      `project_root` + `data_dir`; "already running" page shows both roots;
+      foreign listeners get the port-conflict page; close gate ignores them.)
 - [ ] Cancel during each prep stage and during model download; cancel
       confirmation and cancel cleanup (temp files, partial model files).
 - [ ] Restart tests: kill the backend during a job, reopen the app, verify

@@ -1,6 +1,6 @@
 use super::{
-    app_data_dir, default_root, file_sha256, find_uv_in, pick_root, resolve_dataset_dir,
-    write_sync_stamp, RootSource,
+    app_data_dir, default_root, file_sha256, find_uv_in, jobs_have_active, pick_root,
+    resolve_dataset_dir, write_sync_stamp, RootSource,
 };
 use std::path::PathBuf;
 
@@ -191,6 +191,21 @@ fn pick_root_default_fallback_is_debug_only() {
     for dir in [&cwd, &fallback] {
         std::fs::remove_dir_all(dir).ok();
     }
+}
+
+#[test]
+fn jobs_have_active_detects_starting_and_running() {
+    let starting = serde_json::json!({"status": "starting"});
+    let running = serde_json::json!({"status": "running"});
+    let completed = serde_json::json!({"status": "completed"});
+    let failed = serde_json::json!({"status": "failed"});
+    let cancelled = serde_json::json!({"status": "cancelled"});
+    let missing = serde_json::json!({"id": "no-status"});
+
+    assert!(jobs_have_active(&[completed.clone(), running.clone()]));
+    assert!(jobs_have_active(&[starting]));
+    assert!(!jobs_have_active(&[completed, failed, cancelled, missing]));
+    assert!(!jobs_have_active(&[]));
 }
 
 #[test]

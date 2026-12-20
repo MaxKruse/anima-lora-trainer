@@ -9,6 +9,8 @@ instance or anything else already holds port 10200.
 
 Checks, in order:
   1. the backend a fresh app spawns becomes healthy on :10200
+  1b. GET /api/health identifies the service as anima-studio and reports the
+      runtime root and data dir the shell handed over (0.15)
   2. the supervisor writes a backend log (start/healthy markers + the
      backend's own output) under %LOCALAPPDATA%/Anima Studio/logs
   3. killing the backend tree makes the supervisor log the exit and
@@ -16,11 +18,13 @@ Checks, in order:
   4. killing the app takes its whole tree down and frees the port
 """
 
+import json
 import os
 import socket
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
@@ -44,6 +48,12 @@ def port_open(timeout: float = 0.5) -> bool:
             return True
     except OSError:
         return False
+
+
+def get_json(path: str) -> dict:
+    url = f"http://127.0.0.1:{PORT}{path}"
+    with urllib.request.urlopen(url, timeout=5) as response:
+        return json.loads(response.read().decode("utf-8"))
 
 
 def wait_port(want_open: bool, timeout: float) -> bool:
@@ -121,6 +131,22 @@ def main() -> int:
     try:
         if not check("backend becomes healthy on :10200", wait_port(True, 90)):
             return 1
+
+        # -- health identity (0.15) --------------------------------------------
+        try:
+            health = get_json("/api/health")
+        except (OSError, ValueError) as e:
+            health = {}
+            health_detail = str(e)
+        else:
+            health_detail = str(health)
+        check("health identifies anima-studio",
+              health.get("service") == "anima-studio", health_detail)
+        project_root = health.get("project_root") or ""
+        check("health reports the runtime root",
+              bool(project_root) and Path(project_root).resolve() == REPO.resolve(),
+              project_root)
+        check("health reports a data dir", bool(health.get("data_dir")), health_detail)
 
         # -- supervisor logging ------------------------------------------------
         time.sleep(1.0)  # let the first lines land
