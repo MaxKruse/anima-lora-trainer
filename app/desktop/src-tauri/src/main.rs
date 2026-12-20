@@ -10,14 +10,17 @@ use tauri::{
     Manager,
 };
 
+mod diagnostics;
+mod health;
 mod pages;
 mod runtime;
 mod state;
 mod supervisor;
 
+use diagnostics::export_diagnostics;
 use runtime::{app_data, has_active_jobs};
 use state::{Backend, FORCE_QUIT};
-use supervisor::{export_diagnostics, kill_sync_child, start, teardown_child};
+use supervisor::{kill_sync_child, start, teardown_child};
 
 /// Tray/menu retry entry point: a fresh full startup generation.
 #[tauri::command]

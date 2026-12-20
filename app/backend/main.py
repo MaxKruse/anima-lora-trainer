@@ -6,6 +6,7 @@ Run from the project root:
 """
 
 import math
+import os
 import sys
 
 from fastapi import APIRouter, FastAPI, Request
@@ -42,7 +43,21 @@ router = APIRouter()
 
 @router.get("/health")
 def health() -> dict:
-    return {"ok": True}
+    """Cheap identity payload for the desktop shell's port probe (0.15).
+
+    Deliberately no torch/about imports: health is polled frequently, and
+    the shell decides adoption vs. port conflict from these identity fields.
+    """
+    return {
+        "ok": True,
+        "service": "anima-studio",
+        "version": os.environ.get("ANIMA_APP_VERSION") or "dev",
+        "pid": os.getpid(),
+        "project_root": str(config.PROJECT_ROOT),
+        "data_dir": os.environ.get("ANIMA_DATA_DIR") or None,
+        "datasets_dir": str(config.DATASETS_DIR),
+        "jobs_dir": str(config.JOBS_DIR),
+    }
 
 
 app = FastAPI(title="Anima Studio")

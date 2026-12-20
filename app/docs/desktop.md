@@ -6,16 +6,31 @@ macOS are unsupported for the desktop app.
 Tauri v2 shell under `src-tauri/`; the backend supervisor is split into
 `src-tauri/src/main.rs` (app/window/tray setup and close gate), `state.rs`
 (shared statics and `Backend`), `runtime.rs` (root resolution, app paths,
-logging, health probe), `supervisor.rs` (spawn, health wait, respawn, env
-sync) and `pages.rs` (HTML status/error pages). Keep the lifecycle
+logging, close-gate job probe), `health.rs` (backend health identity probe,
+classification, path matching and the post-spawn health wait), `supervisor.rs`
+(spawn, respawn, env sync), `diagnostics.rs` (support-bundle export for the
+error pages) and `pages.rs` (HTML status/error pages). Keep the lifecycle
 invariants below when touching them.
 
 ## Startup and supervision
 
-1. Probe `/api/health` first. If a backend already listens on `:10200` (manual
-   run, or left over from a force-killed instance), the app **adopts** it
-   instead of fighting for the port; quitting then leaves that process alone.
-2. Otherwise resolve the runtime root, in order: `ANIMA_ROOT` env -> CWD if it
+1. Resolve what this window would use (runtime root + app data dir), then
+   probe `/api/health` on `:10200`. The backend answers with its identity
+   (`service`, `version`, `pid`, `project_root`, `data_dir`, `datasets_dir`,
+   `jobs_dir`; see `docs/backend.md`). An Anima Studio backend already
+   listening (manual run, or left over from a force-killed instance) is
+   **adopted** silently only when `project_root` and `data_dir` both match
+   this window's resolved runtime root and app data dir; quitting then leaves
+   that process alone. An Anima Studio backend with different folders shows
+   the "already running" page with the running backend's root/data/version/pid
+   and this window's own root/data: **Retry** plus an optional **Use existing
+   backend** button, and copy to quit the other instance or use the same
+   folders. The shell never silently connects to a different-root backend.
+   Any other listener (non-Anima service, non-JSON or wrong `service` answer,
+   HTTP error, or a timeout) shows the port-conflict page with what answered
+   and **Retry** (plus the diagnostics export); a timeout never fights for
+   the port. With nothing listening, startup continues at step 2.
+2. Otherwise use the runtime root resolved before the probe, in order: `ANIMA_ROOT` env -> CWD if it
    holds `scripts/train.py` + `pyproject.toml` + `uv.lock` and is not one of
    the bundled resource candidates (compared canonically) -> bundled resources
    -> debug-only `C:\Dev\anima-lora-trainer` fallback (not compiled into
@@ -24,9 +39,11 @@ invariants below when touching them.
 3. Require **uv** (PATH scan, then `%USERPROFILE%\.local\bin` / `.cargo\bin`).
    Missing uv shows a dedicated page with winget/PowerShell install
    instructions + Retry; never a crash loop.
-4. Spawn the backend, wait for `/api/health` (child exit is detected via the
-   shell event stream closing), then navigate the window to
-   `http://127.0.0.1:10200`.
+4. Spawn the backend, wait for `/api/health` to answer with the identity of
+   the child just spawned (same runtime root and handed-over data dir, so a
+   listener that grabs the port after the probe is not adopted by accident).
+   Child exit is detected via the shell event stream closing. Then navigate
+   the window to `http://127.0.0.1:10200`.
    The backend child receives `ANIMA_DATASETS_DIR` (resolved from
    `config.json`, created if absent), `ANIMA_DATA_DIR` (the app data root -
    the backend resolves the models directory from it, settings first; the
@@ -112,7 +129,11 @@ dataset download and the enhance prep stage (docs/sidecars.md).
   close is refused (`ExitRequested` -> `prevent_exit` + **minimize**): the
   window stays in the taskbar, never in the tray. The tray icon (Show/Quit,
   left-click restores a minimized window) exists only as the force-quit path
-  while jobs run.
+  while jobs run. The close gate checks `/api/health` first: only an
+  `anima-studio` identity leads to the `/api/jobs` check, while connection
+  refused, a foreign listener, a non-JSON or wrong-service answer closes
+  normally (a foreign listener must never trap the window). A timeout stays
+  conservative and blocks the close.
 - Single instance; placeholder start page in `app/desktop/public/index.html`.
 - Build: `bunx @tauri-apps/cli build` (NSIS, per-user install); dev: `cargo run`
   in `src-tauri/`.

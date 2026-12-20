@@ -10,14 +10,15 @@ use tauri::Manager;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
+use crate::health::{identity_matches, probe_backend, wait_healthy, BackendProbe};
 use crate::pages::{
-    eval_setup_status, navigate_to_app, show_backend_error, show_setup_page,
-    show_uv_missing_page,
+    eval_setup_status, navigate_to_app, show_backend_error, show_existing_backend_page,
+    show_port_conflict_page, show_setup_page, show_uv_missing_page,
 };
 use crate::runtime::{
-    app_data, backend_base, env_setup_log_path, find_uv, log_line, log_tail, open_backend_log,
-    probe_backend, resolve_dataset_dir, runtime_root, tee_event, write_sync_stamp, RootSource,
-    RuntimePlan, BACKEND_PORT, HEALTHY_ENOUGH, MAX_FAILED_STARTS, SYNC_TIMEOUT,
+    app_data, env_setup_log_path, find_uv, log_line, log_tail, open_backend_log,
+    resolve_dataset_dir, runtime_root, tee_event, write_sync_stamp, RootSource, RuntimePlan,
+    BACKEND_PORT, HEALTHY_ENOUGH, MAX_FAILED_STARTS, SYNC_TIMEOUT,
 };
 use crate::state::{Backend, FORCE_QUIT, GENERATION, SHUTTING_DOWN, SYNC_CHILD};
 
@@ -267,35 +268,6 @@ fn spawn_child(
     Ok(events)
 }
 
-/// Polls /api/health for up to ~60s while watching the child's event stream.
-/// True once the backend is responsive; false if the child exited first
-/// (channel closed) or the deadline passed.
-async fn wait_healthy(
-    events: &mut tauri::async_runtime::Receiver<CommandEvent>,
-    log: &mut Option<std::fs::File>,
-) -> bool {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(2))
-        .build()
-    else {
-        return false;
-    };
-    let url = format!("{}/api/health", backend_base());
-    for _ in 0..120 {
-        if client.get(&url).send().await.is_ok_and(|r| r.status().is_success()) {
-            return true;
-        }
-        // Wait up to 500ms for a child event; a closed channel means the
-        // child exited while we were probing.
-        match tokio::time::timeout(Duration::from_millis(500), events.recv()).await {
-            Ok(None) => return false,
-            Ok(Some(ev)) => tee_event(&ev, log),
-            Err(_) => {}
-        }
-    }
-    false
-}
-
 /// Owns one backend child: waits for it to become healthy, loads the app,
 /// then watches it exit and respawns with backoff. Returns when its
 /// generation goes stale (replaced by a retry) or shutdown is marked (quit).
@@ -305,6 +277,7 @@ async fn supervise(
     mut events: tauri::async_runtime::Receiver<CommandEvent>,
     plan: RuntimePlan,
 ) {
+    let own_data = app_data();
     loop {
         if FORCE_QUIT.load(Ordering::SeqCst) || SHUTTING_DOWN.load(Ordering::SeqCst) {
             return;
@@ -314,7 +287,14 @@ async fn supervise(
         }
         let mut log = open_backend_log(generation);
         log_line(&mut log, &format!("backend start (generation {generation})"));
-        let healthy_at = if wait_healthy(&mut events, &mut log).await {
+        let healthy_at = if wait_healthy(
+            &mut events,
+            &mut log,
+            &plan.root,
+            own_data.as_deref(),
+        )
+        .await
+        {
             Some(Instant::now())
         } else {
             None
@@ -383,14 +363,34 @@ async fn supervise(
 /// resolve the runtime root, make sure uv is there, bootstrap the venv
 /// (bundled installs only), then hand the child to the supervisor.
 async fn start_flow(app: tauri::AppHandle, generation: u32) {
-    // A backend already listening (started manually, or left over by an
-    // instance that was force-killed): adopt it instead of fighting for
-    // the port. Quit then leaves that process alone.
-    if probe_backend().await {
-        navigate_to_app(&app);
-        return;
+    // Resolve what this window would use before probing: a listener on the
+    // port is only adopted when its identity matches these paths (0.15).
+    let own = runtime_root(&app);
+    let own_data = app_data();
+    let own_root = own.as_ref().map(|(root, _)| root.as_path());
+    match probe_backend().await {
+        BackendProbe::Absent => {}
+        BackendProbe::Anima(identity)
+            if identity_matches(&identity, own_root, own_data.as_deref()) =>
+        {
+            // Same runtime root and data dir (a manual run, or a leftover
+            // from a force-killed instance): adopt it instead of fighting for
+            // the port. Quit then leaves that process alone.
+            navigate_to_app(&app);
+            return;
+        }
+        BackendProbe::Anima(identity) => {
+            // A real Anima Studio backend with different folders: never
+            // silently connect to it; show whose root and data it is.
+            show_existing_backend_page(&app, &identity, own_root, own_data.as_deref());
+            return;
+        }
+        BackendProbe::Foreign(detail) => {
+            show_port_conflict_page(&app, &detail);
+            return;
+        }
     }
-    let Some((root, source)) = runtime_root(&app) else {
+    let Some((root, source)) = own else {
         show_backend_error(
             &app,
             "no usable runtime found: ANIMA_ROOT is not set, the current directory is not the \
@@ -465,62 +465,4 @@ pub(crate) fn start(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         start_flow(app, generation).await;
     });
-}
-
-/// Diagnostics export for the backend error page (0.13): runs the
-/// `app.backend.diagnostics` CLI on the same runtime the backend uses
-/// (bundled venv or dev checkout) and answers with the bundle path. It
-/// works exactly when the server will not start - which is when a
-/// support request needs the zip most.
-#[tauri::command]
-pub(crate) async fn export_diagnostics(app: tauri::AppHandle) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || export_diagnostics_blocking(app))
-        .await
-        .map_err(|e| format!("diagnostics export could not run: {e}"))?
-}
-
-fn export_diagnostics_blocking(app: tauri::AppHandle) -> Result<String, String> {
-    let Some((root, source)) = runtime_root(&app) else {
-        return Err("no usable runtime found - cannot run the diagnostics export".into());
-    };
-    let bundled = source == RootSource::Bundled;
-    let Some(uv) = find_uv() else {
-        return Err("uv is not installed - cannot run the diagnostics export".into());
-    };
-    let mut command = StdCommand::new(&uv);
-    command.current_dir(&root);
-    if bundled {
-        command.args(["run", "--frozen", "-m", "app.backend.diagnostics"]);
-        if let Some(dir) = app_data() {
-            command.env("UV_PROJECT_ENVIRONMENT", dir.join("venv"));
-        }
-    } else {
-        command.args(["run", "-m", "app.backend.diagnostics"]);
-    }
-    if let Some(dir) = app_data() {
-        command.env("ANIMA_DATA_DIR", dir);
-    }
-    command.env("ANIMA_APP_VERSION", env!("CARGO_PKG_VERSION"));
-    command
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let output = command
-        .output()
-        .map_err(|e| format!("failed to run the diagnostics export: {e}"))?;
-    if !output.status.success() {
-        let tail = String::from_utf8_lossy(&output.stderr);
-        let tail = tail.trim();
-        let detail = if tail.is_empty() {
-            format!("exit code {}", output.status.code().unwrap_or(-1))
-        } else {
-            tail.to_string()
-        };
-        return Err(format!("diagnostics export failed: {detail}"));
-    }
-    let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if path.is_empty() {
-        return Err("diagnostics export produced no bundle path".into());
-    }
-    Ok(path)
 }

@@ -10,7 +10,7 @@ Run from the repo root:
 - `main.py` - builds the FastAPI app, CORS allow-list (`http://tauri.localhost`
   and the local backend origins), validation-error handler (non-finite floats
   echoed as strings so 422 responses stay serializable), startup disk
-  reconciliation, static mount, and `/api/health`.
+  reconciliation, static mount, and the `/api/health` identity payload (0.15).
 - `schemas.py` - Pydantic request bodies (`ValidateRequest`, `CaptionRequest`,
   `RunSpec`, `TrainRequest`, `DownloadRequest`, `PrepRequest`,
   `OpenUrlRequest`). Numeric fields reject non-finite / non-positive values;
@@ -144,7 +144,14 @@ Run from the repo root:
 
 ## API routes
 
-- `GET /api/health`
+- `GET /api/health` - cheap identity payload polled by the desktop shell
+  (0.15): `{"ok": true, "service": "anima-studio", "version": "<ANIMA_APP_VERSION
+  or dev>", "pid": <os.getpid()>, "project_root": "...", "data_dir":
+  "<ANIMA_DATA_DIR or null>", "datasets_dir": "...", "jobs_dir": "..."}`. No
+  torch/about imports and no secrets. The shell adopts a backend already on
+  port 10200 only when `project_root` and `data_dir` match its own runtime
+  root and app data dir; the close gate ignores non-Anima answers.
+  `tests/test_backend_health.py` covers the payload.
 - `GET /api/capabilities` - optional sidecar availability (0.14):
   `{"sidecars": {"download": bool, "enhance": bool}, "missing": [component...],
   "sidecars_dir": "<app/bin>"}`. `missing` lists component ids in stable order

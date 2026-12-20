@@ -7,6 +7,8 @@ use std::time::Duration;
 use tauri::Manager;
 use tauri_plugin_shell::process::CommandEvent;
 
+use crate::health;
+
 pub(crate) const BACKEND_HOST: &str = "127.0.0.1";
 pub(crate) const BACKEND_PORT: u16 = 10200;
 pub(crate) const BACKEND_URL: &str = "http://127.0.0.1:10200/";
@@ -54,39 +56,78 @@ pub(crate) struct RuntimePlan {
     pub venv: Option<PathBuf>,
 }
 
-/// True if the backend reports a job still starting/running. Jobs (downloads,
-/// training, prep) outlive the window: closing it must not kill their process
-/// tree, so while work is in flight the window minimizes instead of closing.
-pub(crate) fn has_active_jobs() -> bool {
-    let url = format!("http://{BACKEND_HOST}:{BACKEND_PORT}/api/jobs");
-    let resp = match reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(1))
-        .build()
-        .and_then(|client| client.get(&url).send())
-    {
-        Ok(resp) => resp,
-        Err(e) if e.is_timeout() => {
-            // The backend is listening but too slow to answer in 1s: it may
-            // well be alive with a training job in flight. Treat it as
-            // active and refuse the close instead of tree-killing the job.
-            return true;
-        }
-        Err(_) => {
-            // Connection refused (or any pre-response transport failure):
-            // nothing is listening, the backend is gone - closing is safe.
-            return false;
-        }
-    };
-    let Ok(jobs) = resp.json::<Vec<serde_json::Value>>() else {
-        // The backend answered but with an unexpected body: it is alive,
-        // so assume jobs may be running and block the close.
-        return true;
-    };
+/// Pure half of the close gate: does any job snapshot report starting/running?
+pub(crate) fn jobs_have_active(jobs: &[serde_json::Value]) -> bool {
     jobs.iter().any(|j| {
         j.get("status")
             .and_then(|s| s.as_str())
             .is_some_and(|s| s == "starting" || s == "running")
     })
+}
+
+/// What the health probe on port 10200 means for the close gate.
+enum HealthState {
+    /// Anima Studio answered with its service identity.
+    Anima,
+    /// Something is listening but did not answer in time: stay conservative.
+    Timeout,
+    /// Nothing is listening, or the answer is not Anima Studio.
+    NotAnima,
+}
+
+fn health_service_state(client: &reqwest::blocking::Client) -> HealthState {
+    let url = format!("http://{BACKEND_HOST}:{BACKEND_PORT}/api/health");
+    let response = match client.get(&url).send() {
+        Ok(response) => response,
+        Err(e) if e.is_timeout() => return HealthState::Timeout,
+        Err(_) => return HealthState::NotAnima,
+    };
+    let body = match response.text() {
+        Ok(body) => body,
+        Err(e) if e.is_timeout() => return HealthState::Timeout,
+        Err(_) => return HealthState::NotAnima,
+    };
+    match serde_json::from_str::<serde_json::Value>(&body) {
+        Ok(value) if health::has_anima_service(&value) => HealthState::Anima,
+        _ => HealthState::NotAnima,
+    }
+}
+
+fn active_jobs_via_jobs_route(client: &reqwest::blocking::Client) -> bool {
+    let url = format!("http://{BACKEND_HOST}:{BACKEND_PORT}/api/jobs");
+    let response = match client.get(&url).send() {
+        Ok(response) => response,
+        Err(e) if e.is_timeout() => {
+            // The Anima backend is listening but too slow to answer in 1s: it
+            // may well have a training job in flight. Stay conservative.
+            return true;
+        }
+        Err(_) => return false,
+    };
+    let Ok(jobs) = response.json::<Vec<serde_json::Value>>() else {
+        // Anima answered with an unexpected body: assume jobs may be running.
+        return true;
+    };
+    jobs_have_active(&jobs)
+}
+
+/// True if the backend reports a job still starting/running. Jobs (downloads,
+/// training, prep) outlive the window: closing it must not kill their process
+/// tree, so while work is in flight the window minimizes instead of closing.
+/// A foreign listener on port 10200 never blocks the close: only an Anima
+/// Studio health identity leads to the jobs check (0.15).
+pub(crate) fn has_active_jobs() -> bool {
+    let Ok(client) = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
+    else {
+        return false;
+    };
+    match health_service_state(&client) {
+        HealthState::Anima => active_jobs_via_jobs_route(&client),
+        HealthState::Timeout => true,
+        HealthState::NotAnima => false,
+    }
 }
 
 /// A usable runtime root: the training entry point plus the uv project
@@ -318,20 +359,6 @@ pub(crate) fn tee_event(ev: &CommandEvent, log: &mut Option<std::fs::File>) {
         }
         _ => {}
     }
-}
-
-pub(crate) async fn probe_backend() -> bool {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(Duration::from_secs(1))
-        .build()
-    else {
-        return false;
-    };
-    client
-        .get(format!("{}/api/health", backend_base()))
-        .send()
-        .await
-        .is_ok_and(|r| r.status().is_success())
 }
 
 pub(crate) fn env_setup_log_path() -> Option<PathBuf> {
