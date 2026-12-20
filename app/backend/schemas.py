@@ -111,3 +111,12 @@ class CleanupRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     target: Literal["downloads", "scratch", "checkpoints", "work", "all-work"]
+
+
+class DeleteDatasetRequest(BaseModel):
+    """Dataset deletion needs the typed name to confirm; the UI shows the
+    delete plan first, and this guard makes a stray call non-destructive."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    confirm_name: str

@@ -404,6 +404,21 @@ def chain_jobs(chain_id: str) -> list[Job]:
         return [job for job in _JOBS.values() if job.chain_id == chain_id]
 
 
+def remove_jobs_for_dataset(dataset: str) -> int:
+    """Drop the records of a deleted dataset. Only terminal records are
+    removable: delete_dataset refuses while any job references the
+    dataset as starting/running, so nothing live is lost here."""
+    with _JOBS_LOCK:
+        stale = [
+            job_id
+            for job_id, job in _JOBS.items()
+            if job.dataset == dataset and job.status not in ("starting", "running")
+        ]
+        for job_id in stale:
+            del _JOBS[job_id]
+    return len(stale)
+
+
 def _plan_lora_labels(args: list[str]) -> list[str]:
     """Run-plan labels resolved from the --run-plan arg, using the trainer's
     rule: the explicit label, else A..Z then numbers (PLAN_RUN_LABELS)."""

@@ -4,11 +4,17 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from app.backend import config
+from app.backend import dataset_delete
 from app.backend import datasets as ds
 from app.backend import storage
 from app.backend.paths import check_dataset_name, dataset_dir
 from app.backend.platform_open import open_path
-from app.backend.schemas import CaptionRequest, CleanupRequest, ValidateRequest
+from app.backend.schemas import (
+    CaptionRequest,
+    CleanupRequest,
+    DeleteDatasetRequest,
+    ValidateRequest,
+)
 
 router = APIRouter()
 
@@ -92,6 +98,20 @@ def dataset_cleanup(name: str, req: CleanupRequest) -> dict:
     """Run a cleanup action; 409 while a job references the dataset or a
     run is unfinished, 404 when there is nothing to clean."""
     return storage.run_cleanup(name, req.target)
+
+
+@router.get("/datasets/{name}/delete-plan")
+def dataset_delete_plan(name: str) -> dict:
+    """What deletion frees and touches: the confirmation data shown
+    before the typed-name prompt."""
+    return dataset_delete.delete_plan(name)
+
+
+@router.delete("/datasets/{name}")
+def dataset_delete_route(name: str, req: DeleteDatasetRequest) -> dict:
+    """Trash-backed dataset delete; 400 unless the typed name matches,
+    409 while a job references the dataset."""
+    return dataset_delete.delete_dataset(name, req.confirm_name)
 
 
 @router.post("/datasets/{name}/open")
