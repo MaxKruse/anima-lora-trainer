@@ -65,6 +65,17 @@ def active_kind_job(kind: str) -> Job | None:
     return None
 
 
+def active_jobs_for_dataset(dataset: str) -> list[Job]:
+    """Live jobs referencing a dataset - the guard for dataset-level
+    destructive actions (delete, cleanup, restore originals)."""
+    with _JOBS_LOCK:
+        return [
+            j
+            for j in _JOBS.values()
+            if j.dataset == dataset and j.status in ("starting", "running")
+        ]
+
+
 # One-GPU gate. train_start reserves the slot atomically (check+set under
 # _JOBS_LOCK) before spawning, so two concurrent POSTs cannot both pass the
 # old check-then-spawn. Released once the job is on its way; from then on the

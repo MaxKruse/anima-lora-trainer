@@ -100,11 +100,7 @@ def _active_jobs(name: str) -> list:
     must hold for every kind: prep stages write into the same folders)."""
     from app.backend import jobs as jm
 
-    return [
-        j
-        for j in jm.list_jobs()
-        if j.dataset == name and j.status in ("starting", "running")
-    ]
+    return jm.active_jobs_for_dataset(name)
 
 
 def _checkpoint_files(out: Path) -> list[Path]:

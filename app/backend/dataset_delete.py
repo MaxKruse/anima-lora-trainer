@@ -24,9 +24,9 @@ def _jobs_for(name: str) -> list:
 
 
 def _active_jobs(name: str) -> list:
-    return [
-        j for j in _jobs_for(name) if j.status in ("starting", "running")
-    ]
+    from app.backend import jobs as jm
+
+    return jm.active_jobs_for_dataset(name)
 
 
 def delete_plan(name: str) -> dict:
