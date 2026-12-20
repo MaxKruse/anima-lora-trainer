@@ -352,8 +352,13 @@ paths, and rough edges are gone.
       (0.15: `/api/health` identity payload; shell adopts only matching
       `project_root` + `data_dir`; "already running" page shows both roots;
       foreign listeners get the port-conflict page; close gate ignores them.)
-- [ ] Cancel during each prep stage and during model download; cancel
+- [x] Cancel during each prep stage and during model download; cancel
       confirmation and cancel cleanup (temp files, partial model files).
+      (0.15: job-id cancel files for sidecars + per-kind grace; shared
+      `scripts/cancel.py`; per-stage cleanup for extract/cluster/materialize,
+      crop sweep rollback, dedupe trash manifest finish; explicit
+      model-download cancel removes the current `.part` while errors keep it;
+      Jobs page ConfirmDialog; `tests/test_cancel.py` plus stage tests.)
 - [ ] Restart tests: kill the backend during a job, reopen the app, verify
       history, logs and state.
 - [ ] SSE reconnect and replay under dropped connections; large log volume

@@ -95,3 +95,39 @@ unusable/legacy markers (`invalid`/`unreadable`) are stale and training is
 blocked until the dataset is validated again, which rewrites the stored path
 and clears the stale state. Validation itself (JPG conversion, folder and
 caption checks, marker format) is unchanged.
+
+## Cancellation cleanup (0.15)
+
+- Prep and model-download CLIs are Python children: the job manager sets
+  `ANIMA_STUDIO_JOB_ID` and `scripts/cancel.py` polls
+  `<ANIMA_DATA_DIR or repo>/jobs/<job-id>.cancel` (the same resolution as
+  `scripts/train.py`; manual CLI runs have no job id and never cancel). Each
+  prep CLI catches `Cancelled` in `main()`, prints
+  `cancel requested - cleaning up` and returns 0; the job manager still
+  marks the job cancelled because the cancel request set its event. Loops
+  check cancellation per source, image, candidate and drop.
+- `unique_frames extract` checks before starting and between sources: a
+  cancel removes the thumbnail frames created in this run and never writes
+  or overwrites `index.csv`. `cluster` checks per hashed candidate and per
+  threshold: on cancel `survivors.csv` is not written (a previous file
+  stays). `materialize` checks before and between jobs: it removes new
+  output images created in this run plus temp files, writes no manifest or
+  contact sheet, and does not delete pre-existing images (a pre-existing
+  image overwritten in place cannot be restored; the warning is documented
+  here).
+- `crop_sweep` checks before each image and rolls the whole sweep back:
+  processed originals move from `.scratch/fullres/` over their crops,
+  dropped sources move back from `.scratch/dropped/`, temp files and the
+  temp CSV are removed, `crops.csv` is restored to its previous bytes (or
+  stays absent) and `img/` matches its pre-run state. If rollback cannot
+  complete, originals stay safe in `.scratch/fullres/`, the CLI prints an
+  error naming that folder and exits non-zero.
+- `dedupe_images` checks during detection (a cancel means dry-run style exit
+  0, no drops moved). With `--apply --trash` it checks before each drop
+  move; a cancel finishes the trash manifest for the drops already moved
+  (restorable via `restore_batch`) and leaves the remaining drops in place.
+- The Rust `enhance` and dataset-download sidecars cannot observe the
+  cancel file; the backend gives them the short non-cooperative grace (at
+  most 2s) and tree-kills them. A cancelled prep stage stops the chain (no
+  next stage starts; `chain_error` says `prep <stage> cancelled`), and a
+  cancelled download never starts the post-download prep chain.

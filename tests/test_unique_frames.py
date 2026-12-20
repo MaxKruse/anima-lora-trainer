@@ -326,3 +326,249 @@ def test_main_materialize_enospc_prints_clear_error(tmp_path, monkeypatch, capsy
     assert rc == 1
     assert "error: disk full - free space and retry" in capsys.readouterr().err
     assert not out.exists() or list(out.iterdir()) == []
+
+
+# ── Cancellation (0.15) ────────────────────────────────────────────────────
+
+
+def _arm_cancel(tmp_path: Path, monkeypatch, touch: bool = False) -> Path:
+    """Point the script at an isolated jobs dir and return its cancel file."""
+    monkeypatch.setenv("ANIMA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ANIMA_STUDIO_JOB_ID", "prep-cancel")
+    jobs = tmp_path / "data" / "jobs"
+    jobs.mkdir(parents=True)
+    cancel_file = jobs / "prep-cancel.cancel"
+    if touch:
+        cancel_file.touch()
+    return cancel_file
+
+
+def test_extract_cancel_before_start_leaves_no_frames_or_index(
+    tmp_path, monkeypatch, capsys
+):
+    src = tmp_path / "downloads"
+    src.mkdir()
+    _bright_jpeg(src / "still.jpg", (800, 800))
+    scratch = tmp_path / ".scratch"
+    scratch.mkdir()
+    index = scratch / "index.csv"
+    index.write_text("old-index", encoding="utf-8")
+    _arm_cancel(tmp_path, monkeypatch, touch=True)
+
+    rc = uf.main(["extract", "--src", str(src), "--scratch", str(scratch)])
+
+    assert rc == 0
+    assert index.read_text(encoding="utf-8") == "old-index"
+    frames = scratch / "frames"
+    assert not frames.exists() or not any(frames.iterdir())
+    assert "cancel requested" in capsys.readouterr().err
+
+
+def test_extract_cancel_mid_run_removes_this_runs_frames(
+    tmp_path, monkeypatch, capsys
+):
+    src = tmp_path / "downloads"
+    src.mkdir()
+    _make_gif(src / "a.gif", 1.0)
+    _make_gif(src / "b.gif", 1.0)
+    scratch = tmp_path / ".scratch"
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real = uf.extract_thumbs
+    calls = []
+
+    def after_first(path, frames_dir, thumb, base_id, dur):
+        n = real(path, frames_dir, thumb, base_id, dur)
+        calls.append(base_id)
+        if len(calls) == 1:
+            cancel_file.touch()
+        return n
+
+    monkeypatch.setattr(uf, "extract_thumbs", after_first)
+
+    rc = uf.main(["extract", "--src", str(src), "--scratch", str(scratch)])
+
+    assert rc == 0
+    assert not (scratch / "index.csv").exists()
+    frames = scratch / "frames"
+    assert not frames.exists() or not any(frames.iterdir())
+    assert calls == ["a"]
+    assert "cancel requested" in capsys.readouterr().err
+
+
+def _cluster_setup(tmp_path: Path) -> Path:
+    root = tmp_path / "ds"
+    scratch = root / ".scratch"
+    (scratch / "frames").mkdir(parents=True)
+    (root / "downloads").mkdir()
+    with (scratch / "index.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "kind", "src", "w", "h", "dur_s", "t_s"])
+        for name in ("a", "b", "c"):
+            _bright_jpeg(root / "downloads" / f"{name}.jpg", (800, 800))
+            w.writerow(
+                [f"{name}_f0", "still", f"downloads/{name}.jpg", 800, 800, 0.0, 0.0]
+            )
+    return scratch
+
+
+def test_cluster_cancel_before_start_writes_no_survivors(tmp_path, monkeypatch, capsys):
+    scratch = _cluster_setup(tmp_path)
+    _arm_cancel(tmp_path, monkeypatch, touch=True)
+
+    rc = uf.main(
+        ["cluster", "--scratch", str(scratch), "--target", "1", "--thresholds", "8"]
+    )
+
+    assert rc == 0
+    assert not (scratch / "survivors.csv").exists()
+    assert "cancel requested" in capsys.readouterr().err
+
+
+def test_cluster_cancel_during_hashing_keeps_old_survivors(
+    tmp_path, monkeypatch, capsys
+):
+    scratch = _cluster_setup(tmp_path)
+    survivors = scratch / "survivors.csv"
+    survivors.write_text("old-survivors", encoding="utf-8")
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real = uf.perceptual_hash
+    calls = []
+
+    def touch_after_first(path):
+        digest = real(path)
+        calls.append(path)
+        if len(calls) == 1:
+            cancel_file.touch()
+        return digest
+
+    monkeypatch.setattr(uf, "perceptual_hash", touch_after_first)
+
+    rc = uf.main(
+        ["cluster", "--scratch", str(scratch), "--target", "1", "--thresholds", "8"]
+    )
+
+    assert rc == 0
+    assert len(calls) == 1
+    assert survivors.read_text(encoding="utf-8") == "old-survivors"
+    assert "cancel requested" in capsys.readouterr().err
+
+
+def test_cluster_cancel_during_threshold_sweep_writes_no_survivors(
+    tmp_path, monkeypatch, capsys
+):
+    scratch = _cluster_setup(tmp_path)
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real = uf._union_find_clusters
+    calls = []
+
+    def touch_after_first(bits, threshold):
+        groups = real(bits, threshold)
+        calls.append(threshold)
+        if len(calls) == 1:
+            cancel_file.touch()
+        return groups
+
+    monkeypatch.setattr(uf, "_union_find_clusters", touch_after_first)
+
+    rc = uf.main(
+        ["cluster", "--scratch", str(scratch), "--target", "1", "--thresholds", "8,12"]
+    )
+
+    assert rc == 0
+    assert calls == [8]
+    assert not (scratch / "survivors.csv").exists()
+    assert "cancel requested" in capsys.readouterr().err
+
+
+def _materialize_multi_setup(tmp_path: Path, count: int = 3) -> tuple[Path, Path]:
+    root = tmp_path / "ds"
+    scratch = root / ".scratch"
+    (scratch / "frames").mkdir(parents=True)
+    (root / "downloads").mkdir()
+    names = [chr(ord("a") + i) for i in range(count)]
+    for name in names:
+        _bright_jpeg(root / "downloads" / f"{name}.jpg", (800, 800))
+    with (scratch / "index.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id", "kind", "src", "w", "h", "dur_s", "t_s"])
+        for name in names:
+            w.writerow(
+                [f"{name}_f0", "still", f"downloads/{name}.jpg", 800, 800, 0.0, 0.0]
+            )
+    with (scratch / "survivors.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["id"])
+        for name in names:
+            w.writerow([f"{name}_f0"])
+    return scratch, root / "img"
+
+
+def test_materialize_cancel_before_start_leaves_outputs_untouched(
+    tmp_path, monkeypatch, capsys
+):
+    scratch, out = _materialize_multi_setup(tmp_path)
+    out.mkdir()
+    old = out / "0001.jpg"
+    old.write_bytes(b"old-output")
+    _arm_cancel(tmp_path, monkeypatch, touch=True)
+
+    rc = uf.main(["materialize", "--scratch", str(scratch), "--out", str(out)])
+
+    assert rc == 0
+    assert list(out.iterdir()) == [old]
+    assert old.read_bytes() == b"old-output"
+    assert not (scratch / "manifest.csv").exists()
+    assert not (scratch / "contact_sheet.png").exists()
+    assert "cancel requested" in capsys.readouterr().err
+
+
+def test_materialize_mid_run_cancel_removes_new_outputs_only(
+    tmp_path, monkeypatch
+):
+    scratch, out = _materialize_multi_setup(tmp_path)
+    out.mkdir()
+    pre = out / "0001.jpg"
+    pre.write_bytes(b"old-output")
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real = uf._materialize_one
+    calls = []
+
+    def touch_after_second(job):
+        real(job)
+        calls.append(job[1].name)
+        if len(calls) == 2:
+            cancel_file.touch()
+
+    monkeypatch.setattr(uf, "_materialize_one", touch_after_second)
+
+    with pytest.raises(uf.Cancelled):
+        uf.materialize(scratch, out, 1, 4, *LUMA)
+
+    assert calls == ["0001.jpg", "0002.jpg"]
+    # The pre-existing 0001 was overwritten in place and is not deleted; the
+    # new 0002 from this run is removed; 0003 never ran.
+    assert pre.exists()
+    assert not (out / "0002.jpg").exists()
+    assert not (out / "0003.jpg").exists()
+    assert not [p for p in out.iterdir() if p.name.startswith(".")]
+    assert not (scratch / "manifest.csv").exists()
+    assert not (scratch / "contact_sheet.png").exists()
+
+
+def test_materialize_cancel_after_last_job_skips_manifest(tmp_path, monkeypatch):
+    scratch, out = _materialize_multi_setup(tmp_path, count=1)
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real = uf._materialize_one
+
+    def touch_after(job):
+        real(job)
+        cancel_file.touch()
+
+    monkeypatch.setattr(uf, "_materialize_one", touch_after)
+
+    with pytest.raises(uf.Cancelled):
+        uf.materialize(scratch, out, 1, 4, *LUMA)
+
+    assert not list(out.glob("*.jpg"))
+    assert not (scratch / "manifest.csv").exists()
+    assert not (scratch / "contact_sheet.png").exists()

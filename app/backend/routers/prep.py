@@ -102,82 +102,118 @@ def _start_prep_chain(
     """Start a prep chain with visible per-stage and chain-level failures."""
     chain_id = f"prep-{uuid.uuid4().hex[:8]}"
     stages = list(req.stages)
+    commands, failed = _plan_chain(req, ds_dir, stages, chain_id, eager)
+    if failed is not None:
+        return failed
+    chain = _PrepChain(req, ds_dir, stages, commands, chain_id, on_final, eager)
+    try:
+        return chain.start_stage(0)  # type: ignore[return-value]
+    except Exception as e:
+        return chain.failed_stage(0, f"prep chain failed: {e}")
+
+
+def _plan_chain(
+    req: PrepRequest, ds_dir: Path, stages: list[str], chain_id: str, eager: bool
+) -> tuple[list[tuple[str, list[str]]] | None, "jm.Job | None"]:
     commands: list[tuple[str, list[str]]] = []
-    for i, stage in enumerate(req.stages):
+    for i, stage in enumerate(stages):
         try:
             cmd = _stage_command(req, ds_dir, stage)
         except HTTPException as e:
             if eager:
                 raise
-            return jm.start_failed_sidecar(
+            return None, jm.start_failed_sidecar(
                 "prep", f"prep chain ({req.dataset})", req.dataset,
                 str(e.detail), chain_id, stages, i,
             )
         if cmd is None:
             if eager:
                 raise HTTPException(400, f"unknown stage: {stage}")
-            return jm.start_failed_sidecar(
+            return None, jm.start_failed_sidecar(
                 "prep", f"prep chain ({req.dataset})", req.dataset,
                 f"unknown stage: {stage}", chain_id, stages, i,
             )
         if eager:
-            err = _stage_preflight_error(req, ds_dir, stage, set(req.stages[:i]))
+            err = _stage_preflight_error(req, ds_dir, stage, set(stages[:i]))
             if err:
                 raise HTTPException(400, err)
         commands.append((stage, cmd))
     if not commands:
         raise HTTPException(400, "no stages selected")
+    return commands, None
 
-    def fail(message: str) -> None:
-        for job in jm.chain_jobs(chain_id):
+
+class _PrepChain:
+    """One prep chain: per-stage preflight, spawn and on_finish advance."""
+
+    def __init__(
+        self,
+        req: PrepRequest,
+        ds_dir: Path,
+        stages: list[str],
+        commands: list[tuple[str, list[str]]],
+        chain_id: str,
+        on_final: "Callable[[], None] | None",
+        eager: bool,
+    ):
+        self.req = req
+        self.ds_dir = ds_dir
+        self.stages = stages
+        self.commands = commands
+        self.chain_id = chain_id
+        self.on_final = on_final
+        self.eager = eager
+
+    def fail(self, message: str) -> None:
+        for job in jm.chain_jobs(self.chain_id):
             job.chain_error = message
             job.emit("status", view=job.view())
 
-    def failed_stage(idx: int, message: str) -> "jm.Job":
-        stage = stages[idx]
+    def failed_stage(self, idx: int, message: str) -> "jm.Job":
+        stage = self.stages[idx]
         job = jm.start_failed_sidecar(
-            "prep", f"prep {stage} ({req.dataset})", req.dataset,
-            message, chain_id, stages, idx,
+            "prep", f"prep {stage} ({self.req.dataset})", self.req.dataset,
+            message, self.chain_id, self.stages, idx,
         )
-        fail(message)
+        self.fail(message)
         return job
 
-    def start_stage(idx: int) -> "jm.Job | None":
-        if idx >= len(commands):
-            if on_final is not None:
+    def on_stage_finished(self, idx: int, stage: str, job: "jm.Job") -> None:
+        if job.status == "completed":
+            try:
+                self.start_stage(idx + 1)
+            except Exception as e:
+                self.fail(f"prep chain failed: {e}")
+        elif job.status == "cancelled":
+            self.fail(f"prep {stage} cancelled")
+        else:
+            self.fail(f"prep {stage} failed: {job.error or 'unknown error'}")
+
+    def start_stage(self, idx: int) -> "jm.Job | None":
+        if idx >= len(self.commands):
+            if self.on_final is not None:
                 try:
-                    on_final()
+                    self.on_final()
                 except Exception as e:
-                    fail(f"prep finalization failed: {e}")
+                    self.fail(f"prep finalization failed: {e}")
             return None
-        stage, cmd = commands[idx]
-        if not eager:
+        stage, cmd = self.commands[idx]
+        if not self.eager:
             err = _stage_preflight_error(
-                req, ds_dir, stage, {s for s, _ in commands[:idx]}
+                self.req, self.ds_dir, stage,
+                {s for s, _ in self.commands[:idx]},
             )
             if err:
-                return failed_stage(idx, f"prep chain stopped: {err}")
+                return self.failed_stage(idx, f"prep chain stopped: {err}")
         job = jm.start_sidecar(
-            "prep", f"prep {stage} ({req.dataset})", cmd, dataset=req.dataset,
-            chain_id=chain_id, chain_stages=stages, chain_index=idx,
+            "prep", f"prep {stage} ({self.req.dataset})", cmd,
+            dataset=self.req.dataset, chain_id=self.chain_id,
+            chain_stages=self.stages, chain_index=idx,
         )
-
-        def finished(finished_job: "jm.Job") -> None:
-            if finished_job.status == "completed":
-                try:
-                    start_stage(idx + 1)
-                except Exception as e:
-                    fail(f"prep chain failed: {e}")
-            else:
-                fail(f"prep {stage} failed: {finished_job.error or 'unknown error'}")
-
-        job.on_finish = finished
+        job.on_finish = (
+            lambda finished_job: self.on_stage_finished(idx, stage, finished_job)
+        )
         return job
-
-    try:
-        return start_stage(0)  # type: ignore[return-value]
-    except Exception as e:
-        return failed_stage(0, f"prep chain failed: {e}")
 
 
 @router.post("/prep")

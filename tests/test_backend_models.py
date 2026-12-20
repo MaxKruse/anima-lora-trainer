@@ -209,8 +209,11 @@ class TestDownloadFile:
         with pytest.raises(md.Cancelled):
             md.download_file(spec, models_dir, meta_for(), cancel, out=lambda s: None)
         assert http.requests == []
+        assert not (models_dir / "vae" / "qwen_image_vae.safetensors").exists()
+        assert not list(models_dir.rglob("*.part"))
 
-    def test_cancel_mid_stream_keeps_the_partial(self, models_dir, http, tmp_path):
+    def test_cancel_mid_stream_removes_the_partial(self, models_dir, http, tmp_path):
+        """Explicit cancel removes the partial; only errors keep it for resume."""
         spec = base_models.by_key("vae")
         cancel = tmp_path / "job.cancel"
         http.served[url_for(spec)] = (CONTENT, 200)
@@ -238,7 +241,37 @@ class TestDownloadFile:
         finally:
             monkey.undo()
         part = models_dir / "vae" / "qwen_image_vae.safetensors.part"
-        assert part.is_file() and part.stat().st_size > 0  # resumable, not lost
+        target = models_dir / "vae" / "qwen_image_vae.safetensors"
+        assert not part.exists()
+        assert not target.exists()
+
+    def test_network_error_mid_stream_keeps_the_partial(
+        self, models_dir, monkeypatch
+    ):
+        """A network failure is resumable: the .part file stays on disk."""
+        spec = base_models.by_key("vae")
+
+        class FailsAfterFirstRead:
+            status = 200
+
+            def __init__(self):
+                self.calls = 0
+
+            def read(self, n=-1):
+                if self.calls == 0:
+                    self.calls += 1
+                    return CONTENT[:4]
+                raise urllib.error.URLError("connection reset")
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(md, "http_open", lambda request: FailsAfterFirstRead())
+        with pytest.raises(urllib.error.URLError):
+            md.download_file(spec, models_dir, meta_for(), None, out=lambda s: None)
+        part = models_dir / "vae" / "qwen_image_vae.safetensors.part"
+        assert part.read_bytes() == CONTENT[:4]
+        assert not (models_dir / "vae" / "qwen_image_vae.safetensors").exists()
 
     def test_creates_missing_directories(self, models_dir, http):
         spec = base_models.by_key("text_encoder")
@@ -247,6 +280,97 @@ class TestDownloadFile:
         assert (models_dir / "text_encoder" / "qwen_3_06b_base.safetensors").is_file()
 
 class TestDownloadMain:
+    def test_cancel_removes_the_partial_and_prints_a_clear_message(
+        self, models_dir, http, monkeypatch, tmp_path, capsys
+    ):
+        from app.backend import config
+
+        jobs = tmp_path / "jobs"
+        jobs.mkdir()
+        cancel_file = jobs / "models-cancel.cancel"
+        monkeypatch.setattr(config, "JOBS_DIR", jobs)
+        monkeypatch.setenv("ANIMA_STUDIO_JOB_ID", "models-cancel")
+        spec = base_models.by_key("vae")
+        http.served[url_for(spec)] = (CONTENT, 200)
+        monkeypatch.setattr(
+            base_models, "hub_listing", lambda force=False: ({"vae": meta_for()}, None)
+        )
+
+        class CancelAfterFirstRead:
+            status = 200
+
+            def __init__(self):
+                self.pos = 0
+
+            def read(self, n=-1):
+                cancel_file.touch()
+                chunk = CONTENT[self.pos : self.pos + n]
+                self.pos += len(chunk)
+                return chunk
+
+            def close(self):
+                pass
+
+        monkeypatch.setattr(md, "http_open", lambda request: CancelAfterFirstRead())
+
+        rc = md.main(["--keys", "vae"])
+
+        assert rc == 0
+        out = capsys.readouterr().out
+        assert "cancel requested" in out
+        assert "partial download removed" in out
+        assert not list(models_dir.rglob("*.part"))
+        assert not (models_dir / "vae" / "qwen_image_vae.safetensors").exists()
+
+    def test_cancel_keeps_completed_files_and_drops_only_the_current_partial(
+        self, models_dir, http, monkeypatch, tmp_path, capsys
+    ):
+        from app.backend import config
+
+        jobs = tmp_path / "jobs"
+        jobs.mkdir()
+        cancel_file = jobs / "models-cancel.cancel"
+        monkeypatch.setattr(config, "JOBS_DIR", jobs)
+        monkeypatch.setenv("ANIMA_STUDIO_JOB_ID", "models-cancel")
+        vae = base_models.by_key("vae")
+        text = base_models.by_key("text_encoder")
+        http.served[url_for(vae)] = (CONTENT, 200)
+        listing = {"vae": meta_for(), "text_encoder": meta_for()}
+        monkeypatch.setattr(
+            base_models, "hub_listing", lambda force=False: (listing, None)
+        )
+
+        class FakeResponse:
+            def __init__(self, data, trigger_cancel=False):
+                self._data = data
+                self._trigger = trigger_cancel
+                self.status = 200
+                self.pos = 0
+
+            def read(self, n=-1):
+                if self._trigger:
+                    cancel_file.touch()
+                chunk = self._data[self.pos : self.pos + n]
+                self.pos += len(chunk)
+                return chunk
+
+            def close(self):
+                pass
+
+        def open_request(request):
+            trigger = request.full_url == base_models.resolve_url(text)
+            return FakeResponse(CONTENT, trigger_cancel=trigger)
+
+        monkeypatch.setattr(md, "http_open", open_request)
+
+        rc = md.main(["--keys", "vae,text_encoder"])
+
+        assert rc == 0
+        assert "partial download removed" in capsys.readouterr().out
+        assert (models_dir / "vae" / "qwen_image_vae.safetensors").read_bytes() == CONTENT
+        assert not (models_dir / "text_encoder" / "qwen_3_06b_base.safetensors").exists()
+        assert not list(models_dir.rglob("*.part"))
+
     def test_all_missing_downloads_everything(self, models_dir, http, monkeypatch, capsys):
         for spec in base_models.MODELS:
             http.served[url_for(spec)] = (CONTENT, 200)

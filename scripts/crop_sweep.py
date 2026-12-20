@@ -26,6 +26,7 @@ import os
 import random
 import shutil
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 from PIL import Image, ImageOps
@@ -36,11 +37,29 @@ if str(_project_root) not in sys.path:
 
 sys.path.insert(0, str(Path(__file__).parent))
 from unique_frames import _contact_sheet  # noqa: E402
+from scripts.cancel import Cancelled, raise_if_cancelled  # noqa: E402
 from scripts.trash import TRASH_DIRNAME, TrashBatch  # noqa: E402
 from scripts.util import atomic_open, atomic_temp, report_disk_full  # noqa: E402
 
 JPEG_QUALITY = 90
 UPSAMPLE_TOL = 1.10  # allow up to 10% per-axis upscale when a cell "fits"
+
+
+class RollbackError(RuntimeError):
+    """Cancel cleanup could not restore every original; they stay in fullres."""
+
+
+@dataclass
+class _SweepPaths:
+    img: Path
+    scratch: Path
+    backup: Path
+    dropped_dir: Path
+    crops_path: Path
+    old_crops: bytes | None
+    created_backup: bool
+    created_scratch: bool
+    dropped_existed: bool
 
 
 def max_window(sw: int, sh: int, tw: int, th: int) -> tuple[int, int]:
@@ -152,53 +171,169 @@ def _cell_counts(crops_path: Path) -> dict[tuple[int, int], int]:
     return counts
 
 
+def _process_files(
+    files: list[Path],
+    paths: _SweepPaths,
+    cells: list[tuple[int, int]],
+    plan: dict[Path, tuple[int, int]],
+    rng: random.Random,
+    processed: list[str],
+    dropped_names: list[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """Process every file; returns cropped, upscaled and dropped labels.
+
+    The processed / dropped original names are appended to the caller's
+    lists so cancel rollback still sees them after an exception."""
+    cropped_names: list[str] = []
+    upscaled: list[str] = []
+    dropped: list[str] = []
+    with atomic_open(paths.crops_path, newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["file", "tw", "th", "x", "y", "ww", "wh", "src_w", "src_h", "upscaled"])
+        for p in files:
+            raise_if_cancelled()
+            row, drop = _process_image(
+                p, paths.backup, paths.dropped_dir, plan[p], cells, rng
+            )
+            if drop is not None:
+                dropped.append(drop)
+                dropped_names.append(p.name)
+                continue
+            processed.append(p.name)
+            w.writerow(row)
+            cropped_names.append(p.name)
+            if row[-1]:
+                upscaled.append(p.name)
+        raise_if_cancelled()
+    return cropped_names, upscaled, dropped
+
+
+def _remove_temp_files(img: Path, scratch: Path) -> None:
+    for folder in (img, scratch):
+        if not folder.is_dir():
+            continue
+        for path in folder.glob(".*"):
+            if path.is_file():
+                path.unlink(missing_ok=True)
+
+
+def _remove_dir_if_empty(path: Path) -> None:
+    try:
+        if path.is_dir() and not any(path.iterdir()):
+            path.rmdir()
+    except OSError:
+        pass
+
+
+def _restore_moved(
+    img: Path, source_dir: Path, names: list[str], errors: list[str]
+) -> None:
+    for name in names:
+        src = source_dir / name
+        if not src.exists():
+            continue
+        try:
+            os.replace(src, img / name)
+        except OSError as exc:
+            errors.append(f"{name}: {exc}")
+
+
+def _restore_crops(crops_path: Path, old_bytes: bytes | None) -> None:
+    if old_bytes is None:
+        crops_path.unlink(missing_ok=True)
+    elif not crops_path.is_file() or crops_path.read_bytes() != old_bytes:
+        crops_path.write_bytes(old_bytes)
+
+
+def _rollback_sweep(
+    paths: _SweepPaths, processed: list[str], dropped_names: list[str]
+) -> None:
+    errors: list[str] = []
+    _restore_moved(paths.img, paths.backup, processed, errors)
+    _restore_moved(paths.img, paths.dropped_dir, dropped_names, errors)
+    _remove_temp_files(paths.img, paths.scratch)
+    try:
+        _restore_crops(paths.crops_path, paths.old_crops)
+    except OSError as exc:
+        errors.append(f"crops.csv: {exc}")
+    if errors:
+        raise RollbackError(
+            "cancel cleanup could not restore every original; originals remain "
+            f"safe in {paths.backup} (dropped sources in {paths.dropped_dir}): "
+            + "; ".join(errors)
+        )
+    if not paths.dropped_existed:
+        _remove_dir_if_empty(paths.dropped_dir)
+    if paths.created_backup:
+        _remove_dir_if_empty(paths.backup)
+    if paths.created_scratch:
+        _remove_dir_if_empty(paths.scratch)
+
+
+def _print_report(
+    paths: _SweepPaths,
+    cells: list[tuple[int, int]],
+    cropped_names: list[str],
+    upscaled: list[str],
+    dropped: list[str],
+) -> None:
+    counts = _cell_counts(paths.crops_path)
+    print(f" Cropped {len(cropped_names)} images in place; originals in {paths.backup}")
+    for c in cells:
+        print(f"   {c[0]}x{c[1]}: {counts.get(c, 0)}")
+    if dropped:
+        print(f" Dropped (too small for any cell, in {paths.dropped_dir}): "
+              + ", ".join(dropped))
+    print(f" Upscaled (mild, source smaller than cell): {len(upscaled)}"
+          + (f" - {', '.join(upscaled[:10])}" if upscaled else ""))
+    print(f" Sheet: {paths.scratch / 'contact_sheet.png'}")
+    print(f" Final img/ size: "
+          f"{sum(p.stat().st_size for p in paths.img.glob('*.jpg')) / 1e6:.0f} MB")
+
+
 def sweep(img: Path, seed: int, dims: list[int]) -> None:
+    raise_if_cancelled()
     scratch = img.parent / ".scratch"
     backup = scratch / "fullres"
     if backup.exists() and any(backup.iterdir()):
         raise SystemExit(f"{backup} is not empty - originals were already "
                          f"moved there. Delete it or pass a fresh img/ first.")
+    created_scratch = not scratch.exists()
+    created_backup = not backup.exists()
     backup.mkdir(parents=True, exist_ok=True)
-
     files = sorted(p for p in img.glob("*.jpg"))
     if not files:
         raise SystemExit(f"no images in {img}")
     cells = [(w, h) for w in dims for h in dims]
     rng = random.Random(seed)
     plan = _sweep_plan(files, cells, rng)
-
     scratch.mkdir(exist_ok=True)
     dropped_dir = scratch / "dropped"
-    cropped_names: list[str] = []
-    upscaled: list[str] = []
-    dropped: list[str] = []
     crops_path = scratch / "crops.csv"
-    with atomic_open(crops_path, newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(["file", "tw", "th", "x", "y", "ww", "wh", "src_w", "src_h", "upscaled"])
-        for p in files:
-            row, drop = _process_image(p, backup, dropped_dir, plan[p], cells, rng)
-            if drop is not None:
-                dropped.append(drop)
-                continue
-            w.writerow(row)
-            cropped_names.append(p.name)
-            if row[-1]:
-                upscaled.append(p.name)
-
-    _contact_sheet(scratch, img, list(range(len(cropped_names))), 20,
-                   names=cropped_names)
-    counts = _cell_counts(crops_path)
-    print(f" Cropped {len(cropped_names)} images in place; originals in {backup}")
-    for c in cells:
-        print(f"   {c[0]}x{c[1]}: {counts.get(c, 0)}")
-    if dropped:
-        print(f" Dropped (too small for any cell, in {dropped_dir}): "
-              + ", ".join(dropped))
-    print(f" Upscaled (mild, source smaller than cell): {len(upscaled)}"
-          + (f" - {', '.join(upscaled[:10])}" if upscaled else ""))
-    print(f" Sheet: {scratch / 'contact_sheet.png'}")
-    print(f" Final img/ size: {sum(p.stat().st_size for p in img.glob('*.jpg')) / 1e6:.0f} MB")
+    paths = _SweepPaths(
+        img=img,
+        scratch=scratch,
+        backup=backup,
+        dropped_dir=dropped_dir,
+        crops_path=crops_path,
+        old_crops=crops_path.read_bytes() if crops_path.is_file() else None,
+        created_backup=created_backup,
+        created_scratch=created_scratch,
+        dropped_existed=dropped_dir.exists(),
+    )
+    processed: list[str] = []
+    dropped_names: list[str] = []
+    try:
+        cropped_names, upscaled, dropped = _process_files(
+            files, paths, cells, plan, rng, processed, dropped_names
+        )
+        raise_if_cancelled()
+        _contact_sheet(scratch, img, list(range(len(cropped_names))), 20,
+                       names=cropped_names)
+    except Cancelled:
+        _rollback_sweep(paths, processed, dropped_names)
+        raise
+    _print_report(paths, cells, cropped_names, upscaled, dropped)
 
 
 def restore_originals(img: Path) -> dict:
@@ -244,6 +379,12 @@ def main(argv: list[str] | None = None) -> int:
     dims = sorted(int(d) for d in args.dims.split(","))
     try:
         sweep(args.img, args.seed, dims)
+    except Cancelled:
+        print("cancel requested - cleaning up", file=sys.stderr)
+        return 0
+    except RollbackError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     except OSError as exc:
         if report_disk_full(exc):
             return 1

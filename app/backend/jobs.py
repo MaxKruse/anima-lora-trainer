@@ -33,6 +33,7 @@ from app.backend.job_runtime import (
 )
 
 _GRACE_AFTER_CANCEL = 20  # seconds before the process tree is killed
+_NON_COOPERATIVE_GRACE = 2.0  # Rust sidecars cannot poll the cancel file
 
 
 _JOBS: dict[str, Job] = {}
@@ -321,6 +322,33 @@ def _finalize(job: Job, cancelled: bool) -> None:
     _finish_terminal(job)
 
 
+def is_cooperative_job(job: Job) -> bool:
+    """True when the child is a Python script that can poll its cancel file.
+
+    Rust sidecars (download, enhance) cannot observe it, so waiting the full
+    cooperative grace for them is pointless."""
+    if not job.command:
+        return job.kind in ("train", "models")
+    return os.path.normcase(str(job.command[0])) == os.path.normcase(sys.executable)
+
+
+def cancel_grace_for(job: Job) -> float:
+    """How long the watcher waits after a cancel before killing the tree."""
+    if is_cooperative_job(job):
+        return _GRACE_AFTER_CANCEL
+    return min(_GRACE_AFTER_CANCEL, _NON_COOPERATIVE_GRACE)
+
+
+def _wait_for_exit(job: Job, grace: float) -> None:
+    """Wait up to *grace* seconds, returning early once the process exits."""
+    deadline = time.monotonic() + grace
+    while job._process is not None and job._process.poll() is None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(0.25, remaining))
+
+
 def _watch_loop(job: Job, stop: threading.Event, cancelled: threading.Event) -> None:
     while not stop.is_set():
         if job._process is None or job._process.poll() is not None:
@@ -338,9 +366,10 @@ def _watch_loop(job: Job, stop: threading.Event, cancelled: threading.Event) -> 
                 running_view = job.view(include_loss=True)
             job.emit("status", view=running_view)
         if cancelled.is_set():
-            # Give the cooperative cancel (jobs/<id>.cancel) the grace
-            # window to land, then kill the tree.
-            time.sleep(_GRACE_AFTER_CANCEL)
+            # Give the cooperative cancel (jobs/<job-id>.cancel) its grace
+            # window to land, then kill the tree. Non-cooperative sidecars
+            # get only the short grace (cancel_grace_for).
+            _wait_for_exit(job, cancel_grace_for(job))
             if job._process.poll() is None:
                 kill_tree(job._process)
             continue
@@ -586,8 +615,10 @@ def cancel_job(job_id: str) -> bool:
     if job.disk_job or job.status not in ("starting", "running"):
         return False
     names = list(job.lora_names)
-    if job.kind == "models":
-        # The downloader polls jobs/<job-id>.cancel (ADR 0002).
+    if job.kind != "train":
+        # Prep stages, the dataset downloader and the model downloader poll
+        # jobs/<job-id>.cancel (ADR 0002); only training reads the
+        # <lora-name>.cancel files.
         names.append(job.id)
     # A fresh install may not have the jobs dir yet (the data root's
     # jobs/ only appears on first use): create it instead of letting the

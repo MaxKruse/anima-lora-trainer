@@ -7,8 +7,9 @@ Progress goes to stdout (the job manager streams it as the job log); the
 file lands as `<target>.part` and is renamed only after size and (when
 the hub metadata provides the LFS oid) sha256 verification. A cancel
 file (jobs/<job-id>.cancel, written by POST /api/jobs/<id>/cancel) stops
-the download cleanly and keeps the partial for the next run. See
-docs/adr/0002-model-download-implementation.md.
+the download cleanly and removes the partial file being downloaded;
+completed files stay. Network and write errors keep the partial for the
+next run. See docs/adr/0002-model-download-implementation.md.
 """
 
 import argparse
@@ -38,7 +39,7 @@ class VerifyError(DownloadError):
 
 
 class Cancelled(Exception):
-    """A cancel file was seen; partials stay on disk for resume."""
+    """A cancel file was seen; the partial file being downloaded is removed."""
 
 
 def _fmt(value: float) -> str:
@@ -66,19 +67,13 @@ def _progress_line(spec, written: int, total: int | None, speed: float) -> str:
     return "".join(parts) + ")"
 
 
-def download_file(spec, root: Path, meta: dict | None, cancel_path: Path | None, out=print) -> str:
-    """Download one model file into *root*. Returns "downloaded" or
-    "skipped"; raises VerifyError / DownloadError / Cancelled."""
-    target = spec.local_path(root)
-    part = target.with_name(target.name + ".part")
-    expected_size = (meta or {}).get("size")
-    expected_sha = (meta or {}).get("sha256")
-
+def _already_present(spec, target: Path, expected_size, out) -> bool:
+    """True when a complete target exists and the download can be skipped."""
     if target.is_file() and target.stat().st_size > 0:
         size = target.stat().st_size
         if expected_size is None or size == expected_size:
             out(f"[models] {spec.label}: already present ({_fmt(size)}) - skipped")
-            return "skipped"
+            return True
         out(
             f"[models] {spec.label}: size mismatch (have {_fmt(size)}, "
             f"expected {_fmt(expected_size)}) - re-downloading"
@@ -86,8 +81,55 @@ def download_file(spec, root: Path, meta: dict | None, cancel_path: Path | None,
         # Keep the existing target until the verified replacement is ready:
         # part.replace(target) is atomic, so a failed re-download (disk full,
         # network error) leaves the previous file untouched.
+    return False
+
+
+def _stream_to_part(
+    spec, part: Path, response, resume: int, expected_size, cancel_path, out
+) -> tuple[int, "hashlib._Hash"]:
+    """Write the response stream into *part*; returns (written, digest)."""
+    status = getattr(response, "status", 200)
+    resumed = status == 206 and resume > 0
+    digest = hashlib.sha256()
+    if resumed:
+        digest.update(part.read_bytes())  # hash the kept prefix first
+        mode = "ab"
+    else:
+        resume = 0  # the server ignored the Range header: start over
+        mode = "wb"
+    written = resume
+    last_tick = time.time()
+    last_bytes = resume
+    with open(part, mode) as handle:
+        while True:
+            chunk = response.read(CHUNK)
+            if not chunk:
+                break
+            handle.write(chunk)
+            digest.update(chunk)
+            written += len(chunk)
+            now = time.time()
+            if now - last_tick >= PROGRESS_INTERVAL:
+                speed = (written - last_bytes) / max(now - last_tick, 1e-6)
+                out(_progress_line(spec, written, expected_size, speed))
+                last_tick, last_bytes = now, written
+            if _cancelled(cancel_path):
+                raise Cancelled()
+    return written, digest
+
+
+def download_file(spec, root: Path, meta: dict | None, cancel_path: Path | None, out=print) -> str:
+    """Download one model file into *root*. Returns "downloaded" or
+    "skipped"; raises VerifyError / DownloadError / Cancelled."""
+    target = spec.local_path(root)
+    part = target.with_name(target.name + ".part")
+    expected_size = (meta or {}).get("size")
+    expected_sha = (meta or {}).get("sha256")
+    if _already_present(spec, target, expected_size, out):
+        return "skipped"
 
     if _cancelled(cancel_path):
+        part.unlink(missing_ok=True)
         raise Cancelled()
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -98,33 +140,12 @@ def download_file(spec, root: Path, meta: dict | None, cancel_path: Path | None,
     request = urllib.request.Request(base_models.resolve_url(spec), headers=headers)
     response = http_open(request)
     try:
-        status = getattr(response, "status", 200)
-        resumed = status == 206 and resume > 0
-        digest = hashlib.sha256()
-        if resumed:
-            digest.update(part.read_bytes())  # hash the kept prefix first
-            mode = "ab"
-        else:
-            resume = 0  # the server ignored the Range header: start over
-            mode = "wb"
-        written = resume
-        last_tick = time.time()
-        last_bytes = resume
-        with open(part, mode) as handle:
-            while True:
-                chunk = response.read(CHUNK)
-                if not chunk:
-                    break
-                handle.write(chunk)
-                digest.update(chunk)
-                written += len(chunk)
-                now = time.time()
-                if now - last_tick >= PROGRESS_INTERVAL:
-                    speed = (written - last_bytes) / max(now - last_tick, 1e-6)
-                    out(_progress_line(spec, written, expected_size, speed))
-                    last_tick, last_bytes = now, written
-                if _cancelled(cancel_path):
-                    raise Cancelled()
+        written, digest = _stream_to_part(
+            spec, part, response, resume, expected_size, cancel_path, out
+        )
+    except Cancelled:
+        part.unlink(missing_ok=True)
+        raise
     finally:
         response.close()
 
@@ -139,6 +160,29 @@ def download_file(spec, root: Path, meta: dict | None, cancel_path: Path | None,
     part.replace(target)
     out(f"[models] {spec.label}: done ({_fmt(target.stat().st_size)})")
     return "downloaded"
+
+
+def _download_keys(
+    keys: list[str], root: Path, listing: dict, cancel_path: Path | None
+) -> int:
+    for key in keys:
+        spec = base_models.by_key(key)
+        for attempt in (1, 2):
+            try:
+                download_file(spec, root, listing.get(key), cancel_path)
+                break
+            except VerifyError as exc:
+                if attempt == 2:
+                    print(f"ERROR: {exc}", file=sys.stderr)
+                    return 1
+                print(f"[models] {exc} - retrying once", file=sys.stderr)
+            except Cancelled:
+                print("[models] cancel requested - partial download removed")
+                return 0
+            except (DownloadError, urllib.error.URLError, OSError) as exc:
+                print(f"ERROR: {base_models.classify_error(exc)}", file=sys.stderr)
+                return 1
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -178,24 +222,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     cancel_path = _cancel_path()
-    for key in keys:
-        spec = by_key[key]
-        for attempt in (1, 2):
-            try:
-                download_file(spec, root, listing.get(key), cancel_path)
-                break
-            except VerifyError as exc:
-                if attempt == 2:
-                    print(f"ERROR: {exc}", file=sys.stderr)
-                    return 1
-                print(f"[models] {exc} - retrying once", file=sys.stderr)
-            except Cancelled:
-                print("[models] cancel requested - keeping partial files for resume")
-                return 0
-            except (DownloadError, urllib.error.URLError, OSError) as exc:
-                print(f"ERROR: {base_models.classify_error(exc)}", file=sys.stderr)
-                return 1
-    return 0
+    return _download_keys(keys, root, listing, cancel_path)
 
 
 if __name__ == "__main__":

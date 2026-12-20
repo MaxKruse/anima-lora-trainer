@@ -300,3 +300,116 @@ class TestTrashMode:
 
         assert drop.exists()
         assert not list((tmp_path / ".trash").rglob("drop.png"))
+
+
+# ── Cancellation (0.15) ────────────────────────────────────────────────────
+
+
+def _arm_cancel(tmp_path, monkeypatch, touch: bool = False):
+    monkeypatch.setenv("ANIMA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("ANIMA_STUDIO_JOB_ID", "prep-cancel")
+    jobs = tmp_path / "data" / "jobs"
+    jobs.mkdir(parents=True)
+    cancel_file = jobs / "prep-cancel.cancel"
+    if touch:
+        cancel_file.touch()
+    return cancel_file
+
+
+def _write_pair(directory, prefix, image):
+    full = directory / f"{prefix}_full.png"
+    drop = directory / f"{prefix}_drop.png"
+    image.save(full, format="PNG")
+    image.resize((512, 512), Image.LANCZOS).save(drop, format="PNG")
+    return full, drop
+
+
+def test_dry_run_cancel_before_start_exits_cleanly(tmp_path, monkeypatch, capsys):
+    from scripts.dedupe_images import main
+
+    scan = tmp_path / "downloads"
+    scan.mkdir()
+    full, drop = _write_pair(scan, "a", _make_image(1024))
+    _arm_cancel(tmp_path, monkeypatch, touch=True)
+
+    rc = main([str(scan)])
+
+    assert rc == 0
+    assert "cancel requested" in capsys.readouterr().err
+    assert full.exists() and drop.exists()
+
+
+def test_dry_run_cancel_during_detection_moves_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    from scripts import dedupe_images as dimg
+
+    scan = tmp_path / "downloads"
+    scan.mkdir()
+    files = [
+        *_write_pair(scan, "a", _make_image(1024)),
+        *_write_pair(scan, "b", _make_image(1024, square_xy=(700, 100))),
+    ]
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real = dimg.perceptual_hash
+    calls = []
+
+    def touch_after_first(path):
+        digest = real(path)
+        calls.append(path)
+        if len(calls) == 1:
+            cancel_file.touch()
+        return digest
+
+    monkeypatch.setattr(dimg, "perceptual_hash", touch_after_first)
+
+    rc = dimg.main([str(scan)])
+
+    assert rc == 0
+    assert len(calls) == 1
+    assert "cancel requested" in capsys.readouterr().err
+    assert all(p.exists() for p in files)
+    assert not (tmp_path / ".trash").exists()
+
+
+def test_apply_trash_cancel_finishes_the_batch_and_stops(
+    tmp_path, monkeypatch, capsys
+):
+    from scripts import dedupe_images as dimg
+    from scripts.trash import read_manifest, restore_batch
+
+    scan = tmp_path / "downloads"
+    scan.mkdir()
+    full_a, drop_a = _write_pair(scan, "a", _make_image(1024))
+    full_b, drop_b = _write_pair(scan, "b", _make_image(1024, square_xy=(700, 100)))
+    cancel_file = _arm_cancel(tmp_path, monkeypatch)
+    real_add = dimg.TrashBatch.add
+    moves = []
+
+    def add_and_touch(self, src, base):
+        entry = real_add(self, src, base)
+        moves.append(src)
+        if len(moves) == 1:
+            cancel_file.touch()
+        return entry
+
+    monkeypatch.setattr(dimg.TrashBatch, "add", add_and_touch)
+
+    rc = dimg.main([str(scan), "--apply", "--trash"])
+
+    assert rc == 0
+    assert "cancel requested" in capsys.readouterr().err
+    assert len(moves) == 1
+    first = moves[0]
+    second = drop_b if first == drop_a else drop_a
+    assert not first.exists()
+    assert second.exists()
+    assert full_a.exists() and full_b.exists()
+    batches = [p for p in (tmp_path / ".trash").glob("batch-*") if p.is_dir()]
+    assert len(batches) == 1
+    manifest = read_manifest(batches[0])
+    assert manifest is not None
+    assert [e["rel"] for e in manifest["entries"]] == [first.name]
+    result = restore_batch(batches[0])
+    assert result["restored"] == [first.name]
+    assert first.exists()
