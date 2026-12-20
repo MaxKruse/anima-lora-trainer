@@ -294,10 +294,12 @@ distributable.
 - [ ] Changelog (`CHANGELOG.md`, Keep a Changelog style) generated from or
       maintained alongside conventional commits; version bump script or test
       that keeps `Cargo.toml`, `Cargo.lock` and `tauri.conf.json` in sync.
-- [ ] Licensing: include the MIT license of this repo, the Apache-2.0 notice
+- [x] Licensing: include the MIT license of this repo, the Apache-2.0 notice
       for `sd-scripts`, and the licenses of bundled sidecar binaries in the
       installer/Resources and About page; confirm redistribution rights for
-      the sidecars.
+      the sidecars. (0.14: `licenses/` bundle - app MIT, sd-scripts
+      Apache-2.0, sidecars MIT first-party works; bundled as resources,
+      listed by `GET /api/about` and shown in Settings -> About.)
 - [ ] Upgrade check: installing 1.0 over 0.10 leaves `datasets/`, `models/`,
       `venv/`, `config.json` and logs intact (covered by the E2E below).
 - [ ] Acceptance: clean clone with public access builds everything; tagging
@@ -395,15 +397,19 @@ Explicit non-goals, so scope does not creep:
 Decide these before the milestone that needs them; record each outcome in a
 short ADR under `docs/` (or a section here).
 
-1. **Windows-only for 1.0?** Recommended: yes, with Linux/macOS explicitly
-   listed as not supported. It keeps signing, path handling and E2E focused.
-2. **Downloader component**: keep rule34 download built in with private
-   sidecars, make it optional, or drop the private dependency for 1.0? This
-   affects CI, licensing and the "clean clone builds" acceptance criterion.
-   The rest of the app (prep, train, jobs) works without it.
-3. **Update mechanism**: auto-update (Tauri updater, signed manifest) or a
-   manual "update available" notice? Needs an update signing key and a
-   reliable release cadence.
+1. ~~**Windows-only for 1.0?**~~ - decided in 0.14: yes, Windows 10/11 x64
+   only; Linux and macOS are explicitly not supported for the app in 1.0.
+   See [ADR 0005](adr/0005-release-scope-and-decisions.md).
+2. ~~**Downloader component**~~ - decided in 0.14: sidecars stay optional
+   components (the `tools/` repos stay private); release builds bundle them
+   when their sources are present, clean public clones build without them
+   and download/enhance disable gracefully. Both are first-party MIT works
+   of the project owner; `licenses/SIDECARS_LICENSE.txt` confirms
+   redistribution rights. See [ADR 0005](adr/0005-release-scope-and-decisions.md).
+3. ~~**Update mechanism**~~ - decided in 0.14: manual "update available"
+   notice only - About checks the latest GitHub release and links to its
+   release page; no Tauri auto-updater for 1.0. See
+   [ADR 0005](adr/0005-release-scope-and-decisions.md).
 4. ~~**Config ownership**~~ - decided in 0.11: backend is the single writer
    of a versioned `config.json`, shell reads it read-only at startup;
    `dataset_dir` changes need a restart, `models_dir` does not. See
@@ -415,9 +421,10 @@ short ADR under `docs/` (or a section here).
 6. ~~**Model storage**~~ - decided in 0.11: one default (`<data root>\models`
    installed, `<repo>\models` dev) plus the `models_dir` setting and
    `ANIMA_MODELS_DIR` override. See [ADR 0003](adr/0003-model-storage.md).
-7. **Frozen contract set at 1.0**: is the CLI (`scripts/train.py`) part of
-   the 1.0 contract or only the app? Recommended: freeze both, since
-   `training_config.json` already promises CLI reproducibility.
+7. ~~**Frozen contract set at 1.0**~~ - decided in 0.14: freeze both the app
+   contracts and the CLI plus `training_config.json` reproducibility
+   contract at 1.0; breaking changes require a migration or deprecation
+   window. See [ADR 0005](adr/0005-release-scope-and-decisions.md).
 
 ## 6. Risks
 

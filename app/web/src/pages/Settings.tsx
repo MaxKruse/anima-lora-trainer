@@ -386,6 +386,17 @@ export default function Settings({
             <dd className="truncate font-mono" title={about.uv_lock ?? undefined}>
               {about.uv_lock ? about.uv_lock.slice(0, 16) + "…" : "unavailable"}
             </dd>
+            <dt className="text-muted">Licenses</dt>
+            <dd>
+              {`${about.licenses.app} (Anima Studio) · ${about.licenses.engine} (sd-scripts) · ${about.licenses.sidecars} (sidecars)`}
+            </dd>
+            <dt className="text-muted">License folder</dt>
+            <dd
+              className="select-all truncate font-mono"
+              title={about.licenses.dir}
+            >
+              {about.licenses.dir}
+            </dd>
           </dl>
         ) : (
           <div className="text-xs text-muted">Loading…</div>

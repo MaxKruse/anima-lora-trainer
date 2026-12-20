@@ -77,7 +77,9 @@ Run from the repo root:
 - `model_download.py` - the resumable downloader CLI run as a job
   (`python -m app.backend.model_download`; docs/adr/0002).
 - `about.py` - the About facts (app version, engine commit, Python,
-  torch/CUDA, uv.lock hash), computed once and cached.
+  torch/CUDA, uv.lock hash, and the `licenses` block: `app`, `engine`,
+  `sidecars` identifiers, the `licenses/` folder and its files), computed
+  once and cached.
 - `capabilities.py` - optional sidecar capability detection (0.14): maps the
   component ids `download` -> `rust34-downloader` and `enhance` ->
   `rust-image-resizer` to platform-aware files in `config.BIN_DIR`, and builds

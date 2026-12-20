@@ -52,6 +52,40 @@ def test_torch_probe_degrades_without_torch(monkeypatch):
     about.reset_cache()
 
 
+def test_about_reports_license_metadata(client):
+    from app.backend import config
+
+    licenses = client.get("/api/about").json()["licenses"]
+    assert licenses["app"] == "MIT"
+    assert licenses["engine"] == "Apache-2.0"
+    assert licenses["sidecars"] == "MIT"
+    assert licenses["dir"] == str(config.PROJECT_ROOT / "licenses")
+    for name in (
+        "ANIMA_STUDIO_LICENSE.txt",
+        "SD_SCRIPTS_LICENSE.txt",
+        "SIDECARS_LICENSE.txt",
+    ):
+        assert name in licenses["files"]
+
+
+def test_about_licenses_tolerates_missing_directory(monkeypatch, tmp_path):
+    from app.backend import about
+
+    monkeypatch.setattr(about.config, "PROJECT_ROOT", tmp_path)
+    about.reset_cache()
+    try:
+        licenses = about.about()["licenses"]
+    finally:
+        about.reset_cache()
+    assert licenses == {
+        "app": "MIT",
+        "engine": "Apache-2.0",
+        "sidecars": "MIT",
+        "dir": str(tmp_path / "licenses"),
+        "files": [],
+    }
+
+
 def test_engine_commit_prefers_sd_scripts(monkeypatch, tmp_path):
     from app.backend import about
 
