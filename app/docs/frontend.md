@@ -28,15 +28,21 @@ proxies `/api` to `127.0.0.1:10200`.
   dedupe stage deletes duplicates.
 - **Train** (`pages/Train.tsx`) - independent A/B/C run editor split into
   `components/TrainRuns.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`; live
-  one-phase preview per run from `/api/defaults`; named presets persisted in
-  localStorage (`anima-studio:train-presets`); working draft persisted under
+  one-phase preview per run from `/api/defaults`; named presets persisted
+  by the backend (`GET/PUT /api/presets`, 0.13 - a localStorage stash
+  from earlier versions migrates once, then the key is cleared); working
+  draft persisted under
   `anima-studio:train-draft`; Start is disabled until the selected dataset is
   validated, with an inline link to open it. Errors render as a list.
 - **Jobs** (`pages/Jobs.tsx`) - status dot + status chip, elapsed time,
   prep-chain stage position, collapsed progress, and an expandable detail with
   per-run progress, loss/LR sparklines (live train jobs only), error panel and
   log pane. Expanding a job opens its SSE stream at cursor 0 (server replays
-  the ring, then live); event ids dedupe replays (`classifyEventId`). The log
+  the ring, then live); event ids dedupe replays (`classifyEventId`). Disk-rebuilt
+  jobs (history from a previous backend lifetime, 0.13) seed their log pane
+  from `GET /api/jobs/<id>/log` instead. The error panel shows one short
+  actionable hint above the raw tail (`errorHint` in `lib/jobs.ts`: CUDA OOM,
+  disk full, missing base models, download failures). The log
   auto-follows until the user scrolls up ("Follow output" restores it); copy
   log and cancel (shows "Cancelling...") are available. If the stream drops,
   the detail falls back to the 2s list poll without letting stale snapshots
@@ -45,7 +51,9 @@ proxies `/api` to `127.0.0.1:10200`.
   `components/SetupChecklist.tsx`), dataset/models folder settings with
   resolved paths and the restart notice, the base model manager (per-file
   state + expected sizes, download-missing, re-check), download and
-  training defaults, and the About panel. Saving PUTs only the changed
+  training defaults, and the About panel with the diagnostics export
+  button (0.13: `POST /api/diagnostics/export`, the bundle path shown as
+  selectable text). Saving PUTs only the changed
   top-level keys and surfaces `restart_required`.
 
 ## Shared behavior
@@ -57,7 +65,8 @@ proxies `/api` to `127.0.0.1:10200`.
 - `lib/train.ts` holds draft validation, request building, `cloneRun`,
   `defaultAdvanced`, `planSummary`.
 - `lib/jobs.ts` holds status classifiers, `mergeJobView`, `appendLogLine`,
-  `classifyEventId`, `detectFinishedJobs`, `formatDuration`.
+  `classifyEventId`, `detectFinishedJobs`, `formatDuration`, `errorHint`
+  (0.13).
 - `lib/errors.ts` turns API/body errors into readable text; `lib/storage.ts`
   provides safe localStorage JSON helpers; `lib/latest.ts` provides the
   monotonic `LatestGate` used to discard stale async results.

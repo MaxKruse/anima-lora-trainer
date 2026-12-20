@@ -1,6 +1,6 @@
 # Roadmap to 1.0
 
-Status: working document. Current release: **0.12.0**. Target: **1.0.0**.
+Status: working document. Current release: **0.13.0**. Target: **1.0.0**.
 
 This document is the plan for what Anima Studio needs before it can be called
 1.0.0. It is a brainstorm turned into milestones: what 1.0 promises, what is
@@ -214,28 +214,28 @@ can be answered with a zip file.
 
 #### Persistent jobs and logs
 
-- [ ] Persist a job record per job under `<data root>\jobs\` (metadata,
+- [x] Persist a job record per job under `<data root>\jobs\` (metadata,
       status transitions, progress/average series, error tail, log file path)
       and a per-job log file (size-capped, rotated on job start).
-- [ ] Jobs page history survives backend restarts: show finished, failed,
+- [x] Jobs page history survives backend restarts: show finished, failed,
       cancelled and interrupted jobs from disk with their logs readable;
       interrupted jobs are clearly labelled (reuse `job_scan` behavior).
-- [ ] Keep the SSE contract unchanged; disk records are the seed for the
+- [x] Keep the SSE contract unchanged; disk records are the seed for the
       list after restart.
-- [ ] Retention: keep the last N job records and cap total jobs storage (e.g.
+- [x] Retention: keep the last N job records and cap total jobs storage (e.g.
       500 MB) with oldest-first eviction; never evict running jobs.
 
 #### Persistent presets
 
-- [ ] Move training presets from `localStorage` to the backend
+- [x] Move training presets from `localStorage` to the backend
       (`GET/PUT /api/presets`, stored in `<data root>\presets.json`),
       migrated once from `localStorage` on first load; keep the current
       client validation and drafting behavior.
-- [ ] Tests for preset CRUD, migration, and invalid preset rejection.
+- [x] Tests for preset CRUD, migration, and invalid preset rejection.
 
 #### Diagnostics
 
-- [ ] "Export diagnostics" in Settings/About and on the backend error page:
+- [x] "Export diagnostics" in Settings/About and on the backend error page:
       writes a zip to the data dir (or offers a download) containing:
   - app version, engine commit (`sd-scripts` revision), uv lock hash
   - OS build, GPU name, driver version, total/free disk, RAM
@@ -243,11 +243,11 @@ can be answered with a zip file.
   - recent backend logs, `env-setup.log` (last 10 each)
   - last N job records and their log tails
   - no datasets, images, captions or model weights
-- [ ] Job error panel: detect common failures in the error tail and show a
+- [x] Job error panel: detect common failures in the error tail and show a
       short hint (CUDA OOM -> lower batch size, disk full -> free space,
       missing model -> Settings, download failure -> retry hint) while
       keeping the raw tail expandable.
-- [ ] Tests: bundle contents, redaction, size caps, missing files tolerated.
+- [x] Tests: bundle contents, redaction, size caps, missing files tolerated.
 - [ ] Acceptance: after restarting the app mid-history, previous jobs and
       presets are still listed; a fresh install with a broken training run
       produces a diagnostic bundle without the terminal.

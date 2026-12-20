@@ -39,10 +39,26 @@ Run from the repo root:
 - `dataset_delete.py` - the typed-name dataset delete: plan listing,
   trash-backed folder move, stale job-record purge.
 - `jobs.py` - job manager: spawn, poll, finalize, cancel, disk wrappers.
-- `job_runtime.py` - `Job` record (event ring, log ring, condition variable),
-  stream reader, tree killer, JSON reader, curve decimation.
-- `job_scan.py` - startup reconciliation: dead `job-*.json` artifacts and
-  read-only interrupted job entries from manifests.
+- `job_runtime.py` - `Job` record (event ring, log ring, condition
+  variable, status transitions), stream reader, tree killer, JSON reader,
+  curve decimation.
+- `job_records.py` - persisted job records (0.13): every job writes
+  `<jobs>/<job-id>.json` (metadata, status transitions, final
+  runs/curves, error tail, log file path); startup loads them into the
+  registry (non-terminal records surface as interrupted); retention caps
+  record count + jobs-dir size, oldest first, never live jobs.
+- `job_logs.py` - per-job log files: streamed lines tee'd to
+  `<jobs>/logs/<job-id>.log`, size-capped (the tail survives: past the
+  cap the oldest half is dropped line-aligned behind a marker).
+- `job_scan.py` - startup reconciliation: dead `job-*.json` artifacts
+  (legacy scheme) and read-only interrupted job entries from manifests
+  the records do not cover.
+- `presets.py` - backend-owned training presets (0.13):
+  `<data base>/presets.json` next to `config.json`, atomic writes.
+- `diagnostics.py` - the support bundle (0.13): facts, redacted config,
+  recent backend logs, newest job records + log tails; also a CLI
+  (`python -m app.backend.diagnostics`) for when the backend will not
+  start.
 - `platform_open.py` - open a folder in Explorer/Finder/xdg-open.
 - `stdio.py` - `force_utf8_stdio()` called at `main.py` import for consoles
   coding mismatches; also sets `PYTHONIOENCODING=utf-8` for job children.
@@ -74,14 +90,28 @@ Run from the repo root:
   ring from cursor 0 on first open, then continue live; finished jobs emit a
   final `{"type":"done","status":...}` event.
 - There is intentionally **no** `GET /api/jobs/<id>` route. Clients seed from
-  the `/api/jobs` list plus SSE replay.
+  the `/api/jobs` list plus SSE replay. The one exception is
+  `GET /api/jobs/<id>/log` (0.13): log text only - the in-memory ring for
+  live jobs, the persisted log file for disk-rebuilt ones - because
+  historical jobs have no ring to replay.
 - Cancellation writes `jobs/<lora-name>.cancel` files, waits a grace period
   (`_GRACE_AFTER_CANCEL`, 20s), then tree-kills the process. Cancel names cover
   the base output and every run-plan label. The jobs dir is
   `ANIMA_DATA_DIR/jobs` when the shell hands over the data root (installed
   builds never write into their install dir), else the repo's `jobs/` for
   dev; `config.JOBS_DIR` binds once at startup and `scripts/train.py`
-  resolves the same rule from the inherited env.
+  resolves the same rule from the inherited env. It holds cancel files,
+  the persisted job records and `logs/` (0.13).
+- **Persistence (0.13)**: every job writes a record at spawn and rewrites
+  it at finalize (`job_records.write_record`); a record left non-terminal
+  at startup means the process died with the backend - it surfaces as an
+  interrupted failed entry, labelled like the manifest-scan ones. The
+  manifest scan (`job_scan`) keeps covering runs the records do not
+  describe (CLI training, legacy installs) and skips covered ones via
+  `Coverage`. Retention: `MAX_JOB_RECORDS` (200) records, `MAX_JOBS_BYTES`
+  (500 MB) total, oldest evicted first with their logs; live jobs are
+  protected via `keep_ids`. Every streamed line is tee'd to
+  `logs/<job-id>.log` (`job_logs.JobLogWriter`, 8 MB cap, tail-preserving).
 - `scan_disk_jobs` surfaces manifests left at `running` as interrupted
   `failed` entries, never as running: the desktop shell's close gate minimizes
   instead of closing while any job reports starting/running.
@@ -116,7 +146,18 @@ Run from the repo root:
 - `POST /api/download` - dataset name must match `DATASET_NAME_PATTERN` and have
   no existing data; chains prep on completion as described above.
 - `POST /api/prep` - chained stages, eager all-stage preflight.
-- `GET /api/jobs`, `GET /api/jobs/<id>/stream`, `POST /api/jobs/<id>/cancel`.
+- `GET /api/jobs`, `GET /api/jobs/<id>/stream`, `POST /api/jobs/<id>/cancel`,
+  `GET /api/jobs/<id>/log?tail=` (0.13: readable tail for live and
+  disk-rebuilt jobs).
+- `GET/PUT /api/presets` - backend-owned training presets (0.13): PUT
+  replaces the whole list (strict shape, 422s; duplicate names, 400s),
+  stored at `<data base>/presets.json`. The frontend migrates a
+  localStorage stash once.
+- `POST /api/diagnostics/export` - the support bundle (0.13): facts,
+  redacted config, recent backend logs, newest job records + log tails
+  under `<data>/diagnostics/`; datasets/images/captions/weights never
+  enter. `python -m app.backend.diagnostics` builds the same zip without
+  the server (the shell's error page calls it).
 - `GET /api/settings`, `PUT /api/settings` - the versioned config.json
   store. PUT takes a partial update of the owned keys (`dataset_dir`,
   `models_dir`, `download`, `training`, `ui`), rejects unknown keys and

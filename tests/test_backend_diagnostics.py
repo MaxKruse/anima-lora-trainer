@@ -7,7 +7,6 @@ bundle; every source is tolerated missing (a dev run has no backend
 logs).
 """
 
-import io
 import json
 import zipfile
 

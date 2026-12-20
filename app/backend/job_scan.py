@@ -11,9 +11,10 @@ def sweep_stale_artifacts(jobs_dir: Path) -> None:
     """Delete dead job-*.json files from the jobs dir.
 
     An old per-job manifest scheme wrote state there; nothing writes that
-    format anymore (the jobs dir now holds <lora-name>.cancel files only).
-    Only job-*.json goes: .cancel files and anything else there belong to
-    the training side and must survive a backend restart.
+    format anymore. The 0.13 persisted job records are `<job-id>.json`
+    (train-/prep-/download-/models- prefixes, never `job-`), so this sweep
+    cannot touch them; .cancel files, records and logs/ all survive a
+    backend restart.
     """
     for stale in jobs_dir.glob("job-*.json"):
         try:

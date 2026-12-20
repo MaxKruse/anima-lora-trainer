@@ -6,6 +6,36 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-20
+
+Persistent state, history and diagnostics: nothing important is lost on
+app restart, and support requests can be answered with a zip.
+
+### Added
+
+- **Persisted job history**: every job writes a record under the jobs dir
+  (metadata, status transitions, final runs/curves, error tail, log file).
+  The Jobs page survives backend restarts - completed, failed, cancelled
+  and interrupted jobs come back from disk with readable logs; a record
+  left non-terminal is labelled interrupted. The manifest scan keeps
+  covering runs started outside the backend. Retention: 200 records /
+  500 MB, oldest evicted first, live jobs never.
+- **Per-job log files**: streamed output tees to
+  `<jobs>/logs/<job-id>.log` (8 MB cap, tail-preserving truncation);
+  `GET /api/jobs/<id>/log` serves the readable tail for live and
+  disk-rebuilt jobs.
+- **Backend-owned training presets**: `GET/PUT /api/presets`, stored in
+  `<data>/presets.json` instead of the WebView profile; a localStorage
+  stash migrates once. The working draft stays local.
+- **Diagnostics bundle**: `POST /api/diagnostics/export` (Settings →
+  About) and the backend error page's Export button (via
+  `python -m app.backend.diagnostics`) write a zip with system facts,
+  the redacted config, recent backend logs and the newest job records
+  with log tails - never datasets, images, captions or weights.
+- **Job error hints**: the Jobs error panel shows one actionable hint
+  for the common failure shapes (CUDA OOM, disk full, missing base
+  models, download failures) above the raw tail.
+
 ## [0.12.0] - 2026-12-20
 
 Data safety and lifecycle: destructive operations are explicit,
@@ -105,6 +135,7 @@ ready" entirely in the app. Decisions recorded as ADRs under `docs/adr/`.
   install, self-contained runtime resources, uv-managed venv, tray, close
   gate while a job runs, backend crash respawn.
 
-[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.13.0...HEAD
+[0.13.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.10.0...v0.11.0
