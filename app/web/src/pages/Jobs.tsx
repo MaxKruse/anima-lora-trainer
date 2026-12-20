@@ -216,6 +216,22 @@ function JobDetail({ job }: { job: JobView }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.id]);
 
+  // Disk-rebuilt jobs (history from a previous backend lifetime) have no
+  // live ring to replay: seed the log pane from the persisted log file.
+  useEffect(() => {
+    if (!job.disk_job) return;
+    let stale = false;
+    api
+      .jobLog(job.id)
+      .then((r) => {
+        if (!stale && r.lines.length > 0) setLogs(r.lines);
+      })
+      .catch(() => {});
+    return () => {
+      stale = true;
+    };
+  }, [job.id, job.disk_job]);
+
   // While the stream is down the poll snapshot keeps the detail current,
   // but never let an older poll overwrite fresher SSE state.
   useEffect(() => {

@@ -11,6 +11,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from app.backend.job_logs import JobLogWriter
+
 _LOG_CAP = 3000
 _EVENT_CAP = 5000
 
@@ -57,6 +59,8 @@ class Job:
     _reader_thread: "threading.Thread | None" = None
     _manifest_paths: "list[Path] | None" = None
     _tb_stamp: "tuple[str, int, int] | None" = None
+    # Per-job log file tee (0.13); set at spawn, closed at finalize.
+    _log_writer: JobLogWriter | None = None
     # Pipeline chaining: called once with the finished job (prep stages).
     on_finish: "Callable[[Job], None] | None" = None
 

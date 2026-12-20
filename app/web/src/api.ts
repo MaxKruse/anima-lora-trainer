@@ -441,6 +441,10 @@ export const api = {
     ),
   jobs: () => get<JobView[]>("/jobs"),
   cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
+  jobLog: (id: string, tail?: number) =>
+    get<{ lines: string[]; source: string; missing?: boolean }>(
+      `/jobs/${encodeURIComponent(id)}/log${tail !== undefined ? `?tail=${tail}` : ""}`,
+    ),
   settings: () => get<SettingsView>("/settings"),
   saveSettings: (body: Partial<SettingsEffective>) =>
     put<SettingsView & { restart_required: string[] }>("/settings", body),

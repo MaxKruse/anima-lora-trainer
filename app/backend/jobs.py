@@ -20,6 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
+from app.backend import job_logs
 from app.backend import job_records
 from app.backend import job_scan
 from app.backend.config import DATASETS_DIR, JOBS_DIR, PROJECT_ROOT
@@ -287,7 +288,10 @@ def _finalize(job: Job, cancelled: bool) -> None:
             print(f"[studio] on_finish for job {job.id} failed: {e}", file=sys.stderr)
     # Persist the terminal record (the history survives restarts) and keep
     # the jobs dir within its caps; live jobs keep their records.
-    job_records.write_record(job, JOBS_DIR)
+    if job._log_writer is not None:
+        job._log_writer.close()
+        job._log_writer = None
+    job_records.write_record(job, JOBS_DIR, log_file=f"logs/{job.id}.log")
     with _JOBS_LOCK:
         live = frozenset(
             j.id for j in _JOBS.values() if j.status in ("starting", "running")
@@ -343,9 +347,17 @@ def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
     job.emit("status", view=job.view())
     job.emit("log", line="$ " + " ".join(cmd))
 
+    # Tee every streamed line to the job's log file (0.13 history).
+    writer = job_logs.JobLogWriter(job_records.log_path(JOBS_DIR, job.id))
+    job._log_writer = writer
+
+    def sink(line: str) -> None:
+        job.add_line(line)
+        writer.write(line)
+
     reader = threading.Thread(
         target=stream_lines,
-        args=(job._process.stdout, job.add_line, stop),
+        args=(job._process.stdout, sink, stop),
         daemon=True,
         name=f"job-{job.id}-stream",
     )
@@ -386,7 +398,7 @@ def start_sidecar(
     with _JOBS_LOCK:
         _JOBS[job.id] = job
     job.note_transition(job.status)
-    job_records.write_record(job, JOBS_DIR)
+    job_records.write_record(job, JOBS_DIR, log_file=f"logs/{job.id}.log")
     _spawn(job, cmd, PROJECT_ROOT)
     return job
 
@@ -495,7 +507,7 @@ def start_training(dataset: str, training_type: str, name: str, args: list[str])
     with _JOBS_LOCK:
         _JOBS[job.id] = job
     job.note_transition(job.status)
-    job_records.write_record(job, JOBS_DIR)
+    job_records.write_record(job, JOBS_DIR, log_file=f"logs/{job.id}.log")
     _spawn(job, cmd, PROJECT_ROOT)
     threading.Thread(
         target=_poll_manifests,

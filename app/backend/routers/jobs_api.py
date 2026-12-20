@@ -5,6 +5,8 @@ import json
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import StreamingResponse
 
+from app.backend import config
+from app.backend import job_records
 from app.backend import jobs as jm
 
 router = APIRouter()
@@ -13,6 +15,26 @@ router = APIRouter()
 @router.get("/jobs")
 def jobs_list() -> list[dict]:
     return [j.view() for j in jm.list_jobs()]
+
+
+@router.get("/jobs/{job_id}/log")
+def job_log(job_id: str, tail: int = 500) -> dict:
+    """The readable log tail (0.13 history): the in-memory ring for live
+    jobs, the persisted log file for disk-rebuilt ones. This serves log
+    text only - there is still no job-record route (clients seed from
+    /api/jobs + SSE replay)."""
+    job = jm.get_job(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="job not found")
+    tail = max(1, min(tail, 5000))
+    if not job.disk_job:
+        return {"lines": job.tail_lines(tail), "source": "memory"}
+    path = job_records.log_path(config.JOBS_DIR, job.id)
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"lines": [], "source": "file", "missing": True}
+    return {"lines": text.splitlines()[-tail:], "source": "file"}
 
 
 @router.post("/jobs/{job_id}/cancel")
