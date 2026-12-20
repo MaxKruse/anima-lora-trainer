@@ -1,0 +1,156 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    env:
+      SIDECARS_TOKEN: ${{ secrets.SIDECARS_TOKEN }}
+      WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+      WINDOWS_CERT_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
+      ALLOW_UNSIGNED_RELEASE: ${{ vars.ALLOW_UNSIGNED_RELEASE }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Init submodules
+        run: |
+          $prefix = "https://github.com/"
+          if ($env:SIDECARS_TOKEN) {
+            $prefix = "https://x-access-token:$($env:SIDECARS_TOKEN)@github.com/"
+          }
+          git config --global "url.$prefix.insteadOf" "git@github.com:"
+          git submodule update --init sd-scripts
+          if ($env:SIDECARS_TOKEN) {
+            git submodule update --init tools/rust34-downloader tools/rust-image-resizer
+          } else {
+            Write-Host "::notice::SIDECARS_TOKEN is not set: private sidecar submodules are skipped, so download and enhance stay disabled in this build."
+          }
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Setup bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/desktop/src-tauri -> target
+
+      - name: Check tag matches version files
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $v = $tag.TrimStart("v")
+          Write-Host "Tag: $tag -> version $v"
+          uv run --no-project python scripts/version.py check --expect $v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify signing configuration
+        run: |
+          $havePfx = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
+          $havePassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_PASSWORD)
+          if ($havePfx -and $havePassword) {
+            Write-Host "Code-signing certificate secrets are configured."
+            exit 0
+          }
+          if ($env:ALLOW_UNSIGNED_RELEASE -eq "true") {
+            Write-Host "::warning::Signing secrets are missing and ALLOW_UNSIGNED_RELEASE=true: this release will be UNSIGNED. Windows SmartScreen will warn users who download it."
+            exit 0
+          }
+          Write-Host "::error::Signing secrets WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PFX_PASSWORD are required for tag releases. Set both, or set the repository variable ALLOW_UNSIGNED_RELEASE=true for a test or RC release."
+          exit 1
+
+      - name: Build installer
+        run: |
+          pwsh -File app/desktop/build.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Locate installer
+        id: installer
+        run: |
+          $files = @(Get-ChildItem -Path "app/desktop/src-tauri/target/release/bundle/nsis" -Filter "*setup*.exe" -File -ErrorAction SilentlyContinue)
+          if ($files.Count -ne 1) {
+            $found = if ($files.Count -eq 0) { "(none)" } else { ($files | ForEach-Object { $_.FullName }) -join ", " }
+            Write-Host "::error::Expected exactly one NSIS installer matching *setup*.exe, found $($files.Count): $found"
+            exit 1
+          }
+          Write-Host "Installer: $($files[0].FullName)"
+          "path=$($files[0].FullName)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "name=$($files[0].Name)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Decode signing certificate
+        id: pfx
+        if: env.WINDOWS_CERT_PFX_BASE64 != '' && env.WINDOWS_CERT_PFX_PASSWORD != ''
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "anima-studio-signing.pfx"
+          [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+          "path=$pfxPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Sign installer
+        if: env.WINDOWS_CERT_PFX_BASE64 != '' && env.WINDOWS_CERT_PFX_PASSWORD != ''
+        env:
+          INSTALLER_PATH: ${{ steps.installer.outputs.path }}
+          PFX_PATH: ${{ steps.pfx.outputs.path }}
+        run: |
+          pwsh -NoProfile -File app/desktop/sign.ps1 -Installer $env:INSTALLER_PATH -PfxPath $env:PFX_PATH -PfxPassword $env:WINDOWS_CERT_PFX_PASSWORD
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Remove signing certificate
+        if: always()
+        run: |
+          $pfxPath = Join-Path $env:RUNNER_TEMP "anima-studio-signing.pfx"
+          if (Test-Path -LiteralPath $pfxPath) {
+            Remove-Item -LiteralPath $pfxPath -Force
+          }
+
+      - name: Write SHA256SUMS.txt
+        env:
+          INSTALLER_PATH: ${{ steps.installer.outputs.path }}
+          INSTALLER_NAME: ${{ steps.installer.outputs.name }}
+        run: |
+          if (-not (Test-Path -LiteralPath $env:INSTALLER_PATH -PathType Leaf)) {
+            Write-Host "::error::Installer not found: $($env:INSTALLER_PATH)"
+            exit 1
+          }
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $env:INSTALLER_PATH).Hash.ToLowerInvariant()
+          $name = $env:INSTALLER_NAME
+          "$hash  $name`n" | Out-File -FilePath "SHA256SUMS.txt" -Encoding ascii -NoNewline
+          Get-Content -LiteralPath "SHA256SUMS.txt"
+
+      - name: Write release notes
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $v = $tag.TrimStart("v")
+          $notes = uv run --no-project python scripts/version.py notes $v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $notes | Out-File -FilePath "release-notes.md" -Encoding utf8
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INSTALLER_PATH: ${{ steps.installer.outputs.path }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $v = $tag.TrimStart("v")
+          gh release create $tag $env:INSTALLER_PATH SHA256SUMS.txt release-notes.md --title "Anima Studio $v" --notes-file release-notes.md --verify-tag
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

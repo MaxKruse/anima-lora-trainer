@@ -268,14 +268,18 @@ can be answered with a zip file.
 Goal: 1.0 can be released from a tag, signed, reproducible, and legally
 distributable.
 
-- [ ] CI (e.g. GitHub Actions) running on PRs: backend ruff + pytest,
+- [x] CI (e.g. GitHub Actions) running on PRs: backend ruff + pytest,
       frontend `tsc` + `build` + `bun test`, desktop `cargo test`, and
-      `build.ps1` dry-run for resource preflight.
-- [ ] Release workflow on a version tag:
-  - build sidecars and installer (see sidecar decision below)
-  - sign the installer (Authenticode; pick the certificate/trusted-signing
-    option early, since it has lead time and cost)
-  - publish installer + `SHA256SUMS` + changelog to a GitHub release
+      `build.ps1` dry-run for resource preflight. (0.14: `.github/workflows/ci.yml`.)
+- [x] Release workflow on a version tag:
+      - build sidecars and installer (see sidecar decision below)
+      - sign the installer (Authenticode; pick the certificate/trusted-signing
+        option early, since it has lead time and cost)
+      - publish installer + `SHA256SUMS` + changelog to a GitHub release
+      (0.14: `.github/workflows/release.yml` + `app/desktop/sign.ps1` +
+      `docs/release.md`; Authenticode PFX via secrets, optional
+      `ALLOW_UNSIGNED_RELEASE` for test/RC builds. Certificate secrets must
+      still be provisioned before the public 1.0 tag.)
 - [x] Sidecar sourcing decision and execution: either make the `tools/`
       repos public (preferred for a reproducible build), or CI builds them
       with a scoped token and publishes binaries, or the downloader becomes
@@ -291,9 +295,10 @@ distributable.
       the About page and show a link. Auto-update via the Tauri updater plugin
       only if the update signing key and release cadence are committed to;
       otherwise document manual updates through the installer.
-- [ ] Changelog (`CHANGELOG.md`, Keep a Changelog style) generated from or
+- [x] Changelog (`CHANGELOG.md`, Keep a Changelog style) generated from or
       maintained alongside conventional commits; version bump script or test
       that keeps `Cargo.toml`, `Cargo.lock` and `tauri.conf.json` in sync.
+      (0.14: `scripts/version.py` check/bump/notes + `tests/test_version_sync.py`.)
 - [x] Licensing: include the MIT license of this repo, the Apache-2.0 notice
       for `sd-scripts`, and the licenses of bundled sidecar binaries in the
       installer/Resources and About page; confirm redistribution rights for

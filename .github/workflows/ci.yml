@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          persist-credentials: false
+
+      - name: Init public sd-scripts submodule
+        run: |
+          git config --global "url.https://github.com/.insteadOf" "git@github.com:"
+          git submodule update --init sd-scripts
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Setup bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: app/desktop/src-tauri -> target
+
+      - name: Check version files agree
+        run: uv run --no-project python scripts/version.py check
+
+      - name: Sync backend dependencies
+        run: uv sync --frozen
+
+      - name: Lint backend
+        run: uvx ruff@0.17.8 check app/ scripts/
+
+      - name: Test backend
+        run: uv run --no-sync python -m pytest -q
+
+      - name: Install frontend dependencies
+        working-directory: app/web
+        run: bun install --frozen-lockfile
+
+      - name: Type-check frontend
+        working-directory: app/web
+        run: bunx tsc --noEmit
+
+      - name: Build frontend
+        working-directory: app/web
+        run: bun run build
+
+      - name: Test frontend
+        working-directory: app/web
+        run: bun test ./src
+
+      - name: Test desktop shell
+        working-directory: app/desktop/src-tauri
+        run: cargo test
+
+      - name: Build preflight
+        run: pwsh -File app/desktop/build.ps1 -PreflightOnly

@@ -42,13 +42,17 @@ Read the focused docs before changing an area:
 - Backend lint: `uvx ruff@0.17.8 check app/ scripts/`
 - Backend tests: `uv run python -m pytest tests/test_backend_jobs.py tests/test_backend_api_e2e.py tests/test_backend_datasets.py tests/test_naming_parity.py tests/test_backend_settings.py tests/test_backend_settings_api.py tests/test_backend_preflight.py tests/test_backend_models.py tests/test_backend_about.py tests/test_backend_storage.py tests/test_backend_dataset_delete.py tests/test_backend_prep_safety.py tests/test_backend_capabilities.py tests/test_backend_job_records.py tests/test_backend_job_logs.py tests/test_backend_presets.py tests/test_backend_diagnostics.py tests/test_licensing.py tests/test_trash.py tests/test_crop_sweep.py tests/test_jobs_dir.py` (stubbed train.py, no GPU, no network)
 - Full Python suite: `uv run python -m pytest -q`
+- Release tooling tests: `uv run python -m pytest tests/test_version_sync.py tests/test_workflows.py tests/test_sign_ps1.py` (version sync, workflow contracts, and sign.ps1 with a throwaway certificate; the signing test skips outside Windows or without signtool)
 - Desktop-shell E2E: `uv run python tests/e2e_desktop_shell.py` (needs `cargo build --release` in `src-tauri/`; pops the app window for ~30s, kills only processes it started)
 
 ## App Versioning
 
-The desktop app's version lives in two files that must be bumped together, in one commit, before building:
+The desktop app's version lives in three files that must stay in sync (`tests/test_version_sync.py` enforces it):
 
-- `app/desktop/src-tauri/Cargo.toml` - `version` (crate version; `Cargo.lock` follows on the next cargo build)
+- `app/desktop/src-tauri/Cargo.toml` - `version` (crate version)
+- `app/desktop/src-tauri/Cargo.lock` - the `anima-studio` package's `version` (only that entry)
 - `app/desktop/src-tauri/tauri.conf.json` - `version` (what the NSIS bundle carries: installer filename `Anima Studio_<version>_x64-setup.exe` + the uninstall entry)
+
+Bump all three atomically with `uv run --no-project python scripts/version.py bump X.Y.Z` (stdlib only, preserves formatting) and verify with `uv run --no-project python scripts/version.py check [--expect X.Y.Z]` (a leading `v` is accepted for tags). `scripts/version.py notes X.Y.Z` prints the `## [X.Y.Z] - date` CHANGELOG section body for GitHub release notes and fails when the section is missing. Bump plus changelog entry land in one commit before building or tagging; CI and the tag-triggered release workflow (build, signing, secrets, publishing) are documented in [docs/release.md](../docs/release.md).
 
 Convention: semver - minor for features, patch for fixes. Build: `powershell -ExecutionPolicy Bypass -File app/desktop/build.ps1` (web frontend with bun, sidecars with cargo when their optional `tools/` sources are present, then `tauri build`); `-PreflightOnly` validates the build inputs and exits 0/1 without building anything; the installer lands in `app/desktop/src-tauri/target/release/bundle/nsis/`. Upgrades install in place (NSIS `currentUser` installs into `%LOCALAPPDATA%\Anima Studio`), which doubles as the app's data root (see `docs/desktop.md`): the installer only overwrites the files it installed, leaving the data subdirs (`datasets/`, `models/`, `logs/`, `venv/`, `EBWebView/`, `config.json`) alone; uninstalling removes the installed files and leaves the non-empty data dir behind. The Tauri `identifier` no longer determines any data location - it is just the app's identity (single-instance, bundle metadata).
