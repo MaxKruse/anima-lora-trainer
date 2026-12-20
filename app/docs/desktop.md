@@ -1,8 +1,11 @@
 # Desktop shell (`app/desktop/`)
 
-Tauri v2 shell under `src-tauri/`; the backend supervisor lives in
-`src-tauri/src/main.rs` (split into modules where practical - keep the
-lifecycle invariants below).
+Tauri v2 shell under `src-tauri/`; the backend supervisor is split into
+`src-tauri/src/main.rs` (app/window/tray setup and close gate), `state.rs`
+(shared statics and `Backend`), `runtime.rs` (root resolution, app paths,
+logging, health probe), `supervisor.rs` (spawn, health wait, respawn, env
+sync) and `pages.rs` (HTML status/error pages). Keep the lifecycle
+invariants below when touching them.
 
 ## Startup and supervision
 
@@ -82,7 +85,8 @@ the repo root is `../../../`).
   (productName). Contents: `datasets/`, `logs/`, `config.json`, `venv/`,
   `EBWebView/` (WebView2 cache; WebView2 appends its own `EBWebView` level
   inside the webview's `data_directory`, so the live profile is
-  `EBWebView/EBWebView/`). The shell computes it in `app_data_dir()` from
+  `EBWebView/EBWebView/`). The shell computes it in `app_data_dir()`
+  (`runtime.rs`) from
   `LOCALAPPDATA`; Tauri's identifier-based app data dir
   (`%LOCALAPPDATA%\xyz.mkruse.anima-studio`) is deliberately unused.
 - The window is created programmatically in `main.rs` (`tauri.conf.json` has
