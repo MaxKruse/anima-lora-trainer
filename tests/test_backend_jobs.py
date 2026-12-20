@@ -87,6 +87,30 @@ def test_training_completes_via_manifest(job_env, monkeypatch):
     assert job.finished_at is not None
 
 
+def test_training_child_receives_the_resolved_models_dir(job_env, monkeypatch, tmp_path):
+    """scripts/train.py only knows ANIMA_MODELS_DIR, so the backend must
+    hand the setting-resolved models dir to training children at spawn
+    (docs/adr/0003)."""
+    monkeypatch.delenv("ANIMA_MODELS_DIR", raising=False)
+    monkeypatch.delenv("ANIMA_DATA_DIR", raising=False)
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"models_dir": "rel-models"}), encoding="utf-8")
+    monkeypatch.setenv("ANIMA_CONFIG", str(config_path))
+    env_out = tmp_path / "child-env.txt"
+    monkeypatch.setenv("STUB_ENV_OUT", str(env_out))
+    (job_env["root"] / "scripts" / "train.py").write_text(
+        "import os, pathlib\n"
+        "pathlib.Path(os.environ['STUB_ENV_OUT']).write_text("
+        "os.environ.get('ANIMA_MODELS_DIR', ''), encoding='utf-8')\n",
+        encoding="utf-8",
+    )
+
+    job = _start(job_env, monkeypatch)
+    _wait_terminal(job)
+
+    assert env_out.read_text(encoding="utf-8") == str(tmp_path / "rel-models")
+
+
 def test_training_failure_surfaces_error_tail(job_env, monkeypatch):
     job = _start(job_env, monkeypatch, STUB_FAIL=1)
     _wait_terminal(job)

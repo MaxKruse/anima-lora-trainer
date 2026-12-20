@@ -3,6 +3,10 @@
 Each stage is a tracked job (stdout is streamed to the Jobs page). Stage
 commands are built in `app/backend/routers/prep.py`:
 
+Dataset folder layout (`.scratch/`, `.trash/` batches and their manifest)
+is part of the frozen contracts in
+[../../docs/contracts.md](../../docs/contracts.md).
+
 - `extract` / `cluster` / `materialize` - `scripts/unique_frames.py`
   (`downloads/` -> `.scratch/` -> `img/`). `cluster` takes `cluster_target`.
 - `dedupe` - `scripts/dedupe_images.py` on `downloads/` or `img/`

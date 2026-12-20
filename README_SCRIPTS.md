@@ -1,7 +1,10 @@
-# LoRA Trainer — Scripts Quickstart
+# LoRA Trainer - Scripts Quickstart
 
 The shortest path from clone to trained LoRA using only the CLI (`scripts/`).
-GUI (Anima Studio), full dataset tooling, and the complete flag reference: [README.md](README.md).
+For the GUI (Anima Studio) and the installer, see [README.md](README.md).
+The frozen 1.0 CLI flags and output contracts are in
+[docs/contracts.md](docs/contracts.md); supported scope and limits are in
+[docs/known-limitations.md](docs/known-limitations.md).
 
 ## 1. Prerequisites
 
@@ -29,7 +32,7 @@ No venv activation needed — every command below runs through `uv run`.
 
 ## 4. Base models (one-time; gitignored)
 
-All three files live in one repo - [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima) - under `split_files/`. Copy them into `models/`:
+All three files live in one repo - [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima) - under `split_files/`. Copy them into `models/` (or point `ANIMA_MODELS_DIR` at the folder the app uses):
 
 | File under `models/` | Path in the repo |
 |---|---|
@@ -51,6 +54,7 @@ Optional prep:
 
 ```bash
 uv run python scripts/dedupe_images.py datasets/<name>/img/   # dry run; add --apply to delete duplicates
+uv run python scripts/dedupe_images.py datasets/<name>/img/ --apply --trash   # restorable move to .trash/
 uv run python scripts/crop_sweep.py datasets/<name>/img       # even out aspect-ratio buckets (in-place)
 ```
 
@@ -88,6 +92,7 @@ uv run python scripts/train.py --type concept --dataset datasets/<name>/    # ->
 
 Common overrides: `--name`, `--output`, `--lr`, `--bs`, `--max-steps`, `--network-dim`, `--repeats`, `--compile`.
 Full list: `--help`.
+`uv run lora-train ...` is registered after `uv sync` and takes the same flags as `scripts/train.py`.
 
 Cancel a running job: `echo > jobs/<Name>.cancel` (e.g. `jobs/Emiru-Anima.cancel`).
 
@@ -95,7 +100,7 @@ Cancel a running job: `echo > jobs/<Name>.cancel` (e.g. `jobs/Emiru-Anima.cancel
 
 - `<Name>.safetensors` — final model
 - `<Name>_training_chart.png` — loss/LR chart
-- `training_config.json` — all effective params + the exact CLI command (reproducibility)
+- `<Name>_training_config.json` and `training_config.json` - all effective params + the exact CLI command (reproducibility); `schema_version` is 1
 - `.work/` — 50% / 75% step checkpoints (`<Name>-step00000NNN.safetensors`), TensorBoard logs, dataset config, image backup zip
 
 Re-running a name aborts if the final model already exists (overwrite protection). Independent run-plan entries skip outputs that already exist.

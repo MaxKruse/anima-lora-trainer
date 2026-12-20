@@ -7,6 +7,10 @@ Vite + React 19 + TypeScript + Tailwind v4, bun toolchain. Build:
 The backend serves `dist/` same-origin in production; the Vite dev server
 proxies `/api` to `127.0.0.1:10200`.
 
+The frozen backend API, data and CLI contracts are in
+[../../docs/contracts.md](../../docs/contracts.md); the user-facing limits
+are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
+
 ## Pages
 
 - **Datasets** (`pages/Datasets.tsx`) - card grid polling every 3s via

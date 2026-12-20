@@ -3,6 +3,10 @@
 Anima Studio 1.0 targets Windows 10/11 x64 only (docs/adr/0005); Linux and
 macOS are unsupported for the desktop app.
 
+The frozen 1.0 data layout and schema versions are in
+[../../docs/contracts.md](../../docs/contracts.md); user-facing limits are
+in [../../docs/known-limitations.md](../../docs/known-limitations.md).
+
 Tauri v2 shell under `src-tauri/`; the backend supervisor is split into
 `src-tauri/src/main.rs` (app/window/tray setup and close gate), `state.rs`
 (shared statics and `Backend`), `runtime.rs` (root resolution, app paths,
@@ -114,15 +118,16 @@ dataset download and the enhance prep stage (docs/sidecars.md).
    printed at the end.
 - The 5.4 GB base models are **not** bundled: `scripts/train.py`
   (`missing_base_models`) fails fast listing the exact absolute paths that are
-  missing; the user places them per README Model Setup.
+  missing; the user places them by hand per the README first-run section.
 
 ## Logs and close behavior
 
 - Each backend generation's stdout/stderr plus supervisor lifecycle markers
   (start/healthy/exit/respawn) are tee'd to
   `%LOCALAPPDATA%\Anima Studio\logs\backend-<epoch>-gen<N>.log` (last 10 kept)
-  - the first place to look when the app misbehaves after a training run;
-  nothing else is persisted.
+  - the first place to look when the app misbehaves after a training run.
+  Job records and per-job logs, settings, presets and diagnostics live under
+  the same data root ([../../docs/contracts.md](../../docs/contracts.md)).
 - Window close **quits** the app (backend torn down via `RunEvent::Exit` ->
   `teardown_child` -> `taskkill /F /T`, since a plain kill orphans the Python
   child holding the port) - unless a job is starting/running, in which case
@@ -151,10 +156,13 @@ dataset download and the enhance prep stage (docs/sidecars.md).
   `resolve_dataset_dir` must keep tolerating the added keys.
 - **App data root**: everything the app writes lives under
   `%LOCALAPPDATA%\Anima Studio` - the same folder the NSIS installer uses
-  (productName). Contents: `datasets/`, `logs/`, `config.json`, `venv/`,
-  `EBWebView/` (WebView2 cache; WebView2 appends its own `EBWebView` level
-  inside the webview's `data_directory`, so the live profile is
-  `EBWebView/EBWebView/`). The shell computes it in `app_data_dir()`
+  (productName). Contents: `datasets/`, `models/` (when not overridden),
+  `logs/` (`backend-*.log` last 10 plus `env-setup.log`), `venv/` with
+  `.anima-sync-stamp`, `jobs/` (`<job-id>.json`, `logs/<job-id>.log`,
+  `*.cancel`), `config.json`, `presets.json`, `diagnostics/`, and
+  `EBWebView/` (WebView2 cache; the live profile is `EBWebView/EBWebView/`).
+  The full contract is in [../../docs/contracts.md](../../docs/contracts.md).
+  The shell computes the root in `app_data_dir()`
   (`runtime.rs`) from
   `LOCALAPPDATA`; Tauri's identifier-based app data dir
   (`%LOCALAPPDATA%\xyz.mkruse.anima-studio`) is deliberately unused.
@@ -169,7 +177,7 @@ dataset download and the enhance prep stage (docs/sidecars.md).
   passes `ANIMA_MODELS_DIR` to training jobs so `scripts/train.py` finds
   exactly what the in-app model manager downloaded. They are not bundled;
   the Settings page downloads them (resumable, verified) or the user places
-  them by hand per README Model Setup.
+  them by hand per the README first-run section.
 
 ## Release verification
 
@@ -179,6 +187,9 @@ launch and env sync, setup checks, model download, dataset prep,
 training close gate/tray behavior, diagnostics, port conflict pages,
 uninstall leaving data and the 0.10.0 -> 1.0.0 in-place upgrade) is in
 [../../docs/release-checklist.md](../../docs/release-checklist.md).
+The user-facing limits are in
+[../../docs/known-limitations.md](../../docs/known-limitations.md) and the
+frozen contracts in [../../docs/contracts.md](../../docs/contracts.md).
 `tests/test_clean_vm_workflow.py` covers the non-GPU backend happy path;
 `tests/test_upgrade_compat.py` covers the old-data-root read paths;
 `tests/e2e_desktop_shell.py` covers the built shell's supervision.

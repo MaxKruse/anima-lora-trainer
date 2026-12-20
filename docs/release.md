@@ -4,6 +4,10 @@ Anima Studio 1.0 targets Windows 10/11 x64 only (docs/adr/0005). CI and the
 release workflow run on `windows-latest`; Linux and macOS are unsupported
 for the app.
 
+The frozen 1.0 contracts (data layout, schema versions, CLI flags, API) are
+in [contracts.md](contracts.md); user-facing limits and the explicit
+out-of-scope list are in [known-limitations.md](known-limitations.md).
+
 ## CI
 
 `.github/workflows/ci.yml` runs on pull requests, pushes to `main`, and

@@ -92,6 +92,9 @@ logging.basicConfig(
     datefmt="%H:%M:%S",
 )
 
+TRAINING_CONFIG_SCHEMA_VERSION = 1
+JOB_MANIFEST_SCHEMA_VERSION = 1
+
 
 # ── Utility functions ────────────────────────────────────────────────────
 def build_output_dir(dataset_dir: str, output_base: str | None) -> Path:
@@ -219,6 +222,7 @@ def _write_training_config(
 ) -> None:
     """Write a reproducibility config artifact (training_config.json)."""
     config: dict[str, Any] = {
+        "schema_version": TRAINING_CONFIG_SCHEMA_VERSION,
         "lora_name": lora_name,
         "training_type": training_type,
         "training_images": params.get("training_images"),
@@ -479,6 +483,7 @@ def run_single_training(
     total_steps = phase["steps"]
 
     manifest: dict[str, Any] = {
+        "schema_version": JOB_MANIFEST_SCHEMA_VERSION,
         "jobId": job_id,
         "studio_job_id": os.environ.get("ANIMA_STUDIO_JOB_ID"),
         "status": "running",
