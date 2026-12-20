@@ -137,8 +137,13 @@ def write_validation_marker(
     subsets: list[dict[str, Any]],
     params: dict[str, Any],
     warnings: list[str],
+    *,
+    tags: tuple[bool, int, int] | None = None,
 ) -> Path:
-    """Write the validation marker file after successful validation."""
+    """Write the validation marker file after successful validation.
+
+    ``tags`` is a precomputed check_tags_coverage result (None checks it).
+    """
     out_dir = get_dataset_out_dir(dataset_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     marker_path = out_dir / VALIDATION_MARKER
@@ -146,9 +151,9 @@ def write_validation_marker(
     total_images = sum(s["num_images"] for s in subsets)
     total_captions = sum(s.get("num_captions", 0) for s in subsets)
 
-    tags_covered, tags_count, img_count = check_tags_coverage(
-        str(get_dataset_img_dir(dataset_dir))
-    )
+    if tags is None:
+        tags = check_tags_coverage(str(get_dataset_img_dir(dataset_dir)))
+    tags_covered, tags_count, _img_count = tags
 
     marker_data: dict[str, Any] = {
         "dataset": get_dataset_img_dir(dataset_dir).resolve().as_posix(),
@@ -438,7 +443,11 @@ def validate_dataset(
     auto_max_steps = calculate_max_steps(batch_size, training_type)
     params: dict[str, Any] = {"max_steps": auto_max_steps, "batch_size": batch_size}
     marker_path = write_validation_marker(
-        dataset_dir, subsets, params, warnings
+        dataset_dir,
+        subsets,
+        params,
+        warnings,
+        tags=(tags_covered, tags_count, img_count),
     )
     print(f"\n  \u2713 Validated -> {marker_path}")
 

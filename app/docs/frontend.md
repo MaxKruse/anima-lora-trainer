@@ -25,7 +25,12 @@ proxies `/api` to `127.0.0.1:10200`.
   cleanup actions, Restore originals, typed-name Delete dataset), folder
   and caption-status filters (counts
   scoped to the selected folder), image grid (`components/ImageGrid.tsx`) and
-  lightbox (`components/Lightbox.tsx`). While polling, a 404 `dataset not
+  lightbox (`components/Lightbox.tsx`). The grid renders incremental pages
+  (first 120 tiles, "Show more images (N remaining)") and resets to the
+  first page when the dataset, folder or caption filter changes; the
+  lightbox still navigates the full filtered list. An unchanged poll keeps
+  the previous image array (`sameImageList` in `lib/grid.ts`) and the
+  memoized grid does not re-render. While polling, a 404 `dataset not
   found` (the folder was moved or deleted outside the app) replaces the stale
   content with a warning panel (`lib/validation.ts` `isDatasetMissingError`)
   saying the dataset is no longer at `datasets/<name>`, with a Back to
@@ -51,7 +56,12 @@ proxies `/api` to `127.0.0.1:10200`.
 - **Jobs** (`pages/Jobs.tsx`) - status dot + status chip, elapsed time,
   prep-chain stage position, collapsed progress, and an expandable detail with
   per-run progress, loss/LR sparklines (live train jobs only), error panel and
-  log pane. Expanding a job opens its SSE stream at cursor 0 (server replays
+  log pane. The list renders the first 50 rows with a "Show more jobs (N
+  remaining)" button and extends the window to include the open job even
+  when it sits beyond the current page (`jobIndex`/`jobWindowSize` in
+  `lib/jobs.ts`). `api.jobs()` polls `GET /api/jobs?include_curves=false`,
+  so the header and Jobs list skip curves; live curves arrive through the
+  expanded job's SSE replay (`mergeJobView` keeps them). Expanding a job opens its SSE stream at cursor 0 (server replays
   the ring, then live); event ids dedupe replays (`classifyEventId`). If the
   stream drops while the job is still active, the page closes that
   EventSource and reconnects with `?after=<last seq>` on a bounded backoff
@@ -123,9 +133,13 @@ proxies `/api` to `127.0.0.1:10200`.
 - `lib/jobs.ts` holds status classifiers, `mergeJobView`, `appendLogLine`,
   `appendLogLines`, `classifyEventId`, `streamReconnectDelay`,
   `detectFinishedJobs`, `formatDuration`, `errorHint`
-  (0.13), and the 0.15 OOM helpers `isOomError` and `lowerBatchSize`
-  (mirrors `app/backend/job_errors.py` and the retry-lower route), plus the
+  (0.13), the list pagination helpers `JOB_PAGE_SIZE`, `jobIndex` and
+  `jobWindowSize` (0.15), and the 0.15 OOM helpers `isOomError` and
+  `lowerBatchSize` (mirrors `app/backend/job_errors.py` and the
+  retry-lower route), plus the
   cancel confirmation copy `cancelJobCopy` and `cancelConfirmTitle`.
+  `lib/grid.ts` holds the image grid window helpers `GRID_PAGE_SIZE`,
+  `gridWindowSize` and `sameImageList` (`lib/grid.test.ts`).
   `lib/jobStream.ts` is the cursor-based SSE reconnect client (tested with a
   fake EventSource in `lib/jobStream.test.ts`) and `lib/useJobStream.ts`
   wires it and the log batching into the Jobs page.

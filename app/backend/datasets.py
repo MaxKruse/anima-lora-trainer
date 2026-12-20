@@ -12,6 +12,7 @@ from pathlib import Path
 import imagesize
 
 from app.backend.config import DATASETS_DIR
+from scripts.dataset_fingerprint import fingerprint_entries, img_tree_entries
 from scripts.validation_marker import validation_state
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".avif", ".bmp", ".gif", ".jfif", ".tiff"}
@@ -36,14 +37,21 @@ def _image_dimensions(path: Path, stat: os.stat_result) -> tuple[int | None, int
     return width, height
 
 
-def _count_files(directory: Path, exts: set[str]) -> int:
-    if not directory.is_dir():
-        return 0
-    return sum(
-        1
-        for p in directory.rglob("*")
-        if p.is_file() and p.suffix.lower() in exts
-    )
+def _img_summary(img: Path) -> tuple[str, int, int, int]:
+    """Fingerprint plus image/caption/tag counts from one walk of img/."""
+    if not img.is_dir():
+        return "", 0, 0, 0
+    entries = img_tree_entries(img)
+    images = captions = tags = 0
+    for relative, _size, _mtime_ns in entries:
+        suffix = Path(relative).suffix.lower()
+        if suffix in IMAGE_EXTS:
+            images += 1
+        elif suffix == ".txt":
+            captions += 1
+        elif suffix == ".tags":
+            tags += 1
+    return fingerprint_entries(entries), images, captions, tags
 
 
 def _read_json(path: Path):
@@ -94,7 +102,8 @@ def scan_dataset(name: str) -> dict:
     d = DATASETS_DIR / name
     img = d / "img"
     out = d / "out"
-    state = validation_state(d)
+    fingerprint, image_count, caption_count, tag_count = _img_summary(img)
+    state = validation_state(d, fingerprint=fingerprint)
     loras = _scan_loras(out, d) if out.is_dir() else []
     latest_result = max(
         (lora for lora in loras if lora["training_type"]),
@@ -111,9 +120,9 @@ def scan_dataset(name: str) -> dict:
     return {
         "name": name,
         "path": str(d),
-        "images": _count_files(img, IMAGE_EXTS),
-        "captions": _count_files(img, {".txt"}),
-        "tags": _count_files(img, {".tags"}),
+        "images": image_count,
+        "captions": caption_count,
+        "tags": tag_count,
         "validated": state.valid,
         "validation_stale": state.stale,
         "validation_stale_reason": state.reason if state.stale else None,

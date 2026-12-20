@@ -164,6 +164,25 @@ test("dataset URLs encode spaces and non-ASCII names and paths", async () => {
   }
 });
 
+test("jobs polls the list without curves", async () => {
+  const originalFetch = globalThis.fetch;
+  let requested = "";
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    requested = String(input);
+    return new Response(JSON.stringify([]), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    const list = await api.jobs();
+    expect(requested).toBe("/api/jobs?include_curves=false");
+    expect(list).toEqual([]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("retryLowerBatch posts to the job retry route", async () => {
   const originalFetch = globalThis.fetch;
   let requested = "";

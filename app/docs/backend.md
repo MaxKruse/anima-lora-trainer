@@ -34,7 +34,11 @@ Run from the repo root:
 - `routers/models_api.py` - `/models` registry, `/models/hub` metadata,
   `/models/download` job start with the disk preflight.
 - `datasets.py` - dataset scan, image listing, caption read/write, safe
-  dataset-relative path resolution. It caches image dimensions keyed by
+  dataset-relative path resolution. `scan_dataset` walks `img/` once
+  (`scripts.dataset_fingerprint.img_tree_entries` +
+  `fingerprint_entries`) to build the validation fingerprint and the
+  image/caption/tag counts in the same pass, then passes that fingerprint
+  into `validation_state`. It caches image dimensions keyed by
   `(path, mtime_ns, size)` because the grid polls every 3s. `scan_dataset`
   reports `validated`, `validation_stale` and `validation_stale_reason`
   (`moved` / `changed` / `invalid` / `unreadable`; `null` when valid or
@@ -48,9 +52,16 @@ Run from the repo root:
   non-object JSON or a marker without the dataset path or fingerprint
   (including legacy markers) is `invalid`; a resolved `img` path that
   differs from the stored one after POSIX + case-insensitive Windows
-  normalization is `moved`; a different fingerprint is `changed`. The
+  normalization is `moved`; a different fingerprint is `changed`. Callers
+  that already walked `img/` pass the current `fingerprint` so the tree is
+  not walked twice (the default still computes it). The
   marker format written by `write_validation_marker` is unchanged, so
   re-validating after a move rewrites the path and clears staleness.
+  `validate_dataset` checks `.tags` coverage once and hands the result to
+  the marker writer instead of rescanning the folders; the validation
+  coverage math in `scripts/coverage_model.py` skips zero-coefficient
+  ranges in its polynomial tables (`_poly_rows`), so large datasets
+  validate without scanning the zero regions.
 - `storage.py` - per-area disk usage (`dataset_storage`) and the cleanup
   actions with their confirmation data (`cleanup_plan`/`run_cleanup`):
   downloads, .scratch, checkpoints, finished work dirs. Protected result
@@ -289,7 +300,10 @@ Run from the repo root:
   it is absent; the other stages are unaffected.
 - `GET /api/jobs`, `GET /api/jobs/<id>/stream`, `POST /api/jobs/<id>/cancel`,
   `GET /api/jobs/<id>/log?tail=` (0.13: readable tail for live and
-  disk-rebuilt jobs).
+  disk-rebuilt jobs). `GET /api/jobs` accepts `include_curves=false` to
+  keep every job field while returning empty `loss`/`lr` arrays (the list
+  poll uses it); the default `include_curves=true` keeps the curves and
+  SSE status snapshots still carry them.
 - `GET/PUT /api/presets` - backend-owned training presets (0.13): PUT
   replaces the whole list (strict shape, 422s; duplicate names, 400s),
   stored at `<data base>/presets.json`. The frontend migrates a

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { JobView } from "../api";
 import {
+  JOB_PAGE_SIZE,
   appendLogLine,
   appendLogLines,
   cancelConfirmTitle,
@@ -12,6 +13,8 @@ import {
   isActiveStatus,
   isOomError,
   isTerminalStatus,
+  jobIndex,
+  jobWindowSize,
   lowerBatchSize,
   mergeJobView,
   streamReconnectDelay,
@@ -34,6 +37,48 @@ const job = (patch: Partial<JobView> = {}): JobView => ({
   disk_job: false,
   event_count: 1,
   ...patch,
+});
+
+describe("job list window", () => {
+  test("renders whole pages, at least one, clamped to the total", () => {
+    expect(JOB_PAGE_SIZE).toBe(50);
+    expect(jobWindowSize(200, 0)).toBe(50);
+    expect(jobWindowSize(200, 50)).toBe(50);
+    expect(jobWindowSize(200, 60)).toBe(100);
+    expect(jobWindowSize(30, 50)).toBe(30);
+    expect(jobWindowSize(0, 50)).toBe(0);
+  });
+
+  test("extends the window to include an open job beyond it", () => {
+    expect(jobWindowSize(200, 50, -1)).toBe(50);
+    expect(jobWindowSize(200, 50, 10)).toBe(50);
+    expect(jobWindowSize(200, 50, 49)).toBe(50);
+    expect(jobWindowSize(200, 50, 50)).toBe(100);
+    expect(jobWindowSize(200, 50, 120)).toBe(150);
+    expect(jobWindowSize(200, 50, 199)).toBe(200);
+  });
+
+  test("finds the open job by id in the newest-first list", () => {
+    const jobs = [job({ id: "newest" }), job({ id: "older" })];
+    expect(jobIndex(jobs, "newest")).toBe(0);
+    expect(jobIndex(jobs, "older")).toBe(1);
+    expect(jobIndex(jobs, "missing")).toBe(-1);
+    expect(jobIndex(jobs, null)).toBe(-1);
+  });
+
+  test("a new job at the top moves the open job without hiding it", () => {
+    const jobs = [
+      job({ id: "newest" }),
+      job({ id: "older" }),
+      job({ id: "oldest" }),
+    ];
+    const withFinished = [job({ id: "just-finished" }), ...jobs];
+    const index = jobIndex(withFinished, "oldest");
+    expect(index).toBe(3);
+    expect(jobWindowSize(withFinished.length, 50, index)).toBe(
+      withFinished.length,
+    );
+  });
 });
 
 describe("job status helpers", () => {

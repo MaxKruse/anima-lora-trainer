@@ -67,11 +67,15 @@ def _read_marker(path: Path) -> tuple[dict[str, Any] | None, str | None]:
     return data, None
 
 
-def validation_state(dataset_dir: str | Path) -> ValidationState:
+def validation_state(
+    dataset_dir: str | Path,
+    fingerprint: str | None = None,
+) -> ValidationState:
     """Read ``<dataset>/out/.validation.json`` and compare it to the dataset.
 
     Order: missing marker (not validated), unreadable/invalid marker, path
-    moved, fingerprint changed, otherwise valid.
+    moved, fingerprint changed, otherwise valid. Callers that already
+    walked img/ can pass the current ``fingerprint`` to skip a second walk.
     """
     marker_path = _marker_path(dataset_dir)
     if not marker_path.is_file():
@@ -82,6 +86,7 @@ def validation_state(dataset_dir: str | Path) -> ValidationState:
     current_img = Path(dataset_dir).resolve() / "img"
     if _comparable(marker["dataset"]) != _comparable(current_img):
         return ValidationState(False, True, MOVED, marker)
-    if marker["fingerprint"] != dataset_fingerprint(current_img):
+    current = dataset_fingerprint(current_img) if fingerprint is None else fingerprint
+    if marker["fingerprint"] != current:
         return ValidationState(False, True, CHANGED, marker)
     return ValidationState(True, False, None, marker)

@@ -476,7 +476,7 @@ export const api = {
     get<DedupePlan>(
       `/datasets/${encodeURIComponent(name)}/dedupe-plan?target=${encodeURIComponent(target)}`,
     ),
-  jobs: () => get<JobView[]>("/jobs"),
+  jobs: () => get<JobView[]>("/jobs?include_curves=false"),
   cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
   retryLowerBatch: (id: string) =>
     post<RetryLowerResult>(`/jobs/${encodeURIComponent(id)}/retry-lower`, {}),

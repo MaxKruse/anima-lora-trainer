@@ -58,6 +58,22 @@ def test_outfit_within_limit_no_warning(tmp_path: Path):
     assert not any("recommended max" in w for w in warnings)
 
 
+def test_validate_checks_tags_coverage_once(tmp_path: Path, monkeypatch):
+    _make_dataset(tmp_path, base_images=1, outfits={})
+    calls = []
+    real = validation.check_tags_coverage
+
+    def counting(img_dir):
+        calls.append(img_dir)
+        return real(img_dir)
+
+    monkeypatch.setattr(validation, "check_tags_coverage", counting)
+    valid, _ = validate_dataset(str(tmp_path))
+
+    assert valid
+    assert len(calls) == 1
+
+
 def test_caption_change_makes_validation_stale(tmp_path: Path):
     _make_dataset(tmp_path, base_images=1, outfits={})
     valid, _ = validate_dataset(str(tmp_path))

@@ -5,6 +5,7 @@ import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
 import Sparkline from "../components/Sparkline";
 import { readableError } from "../lib/errors";
 import {
+  JOB_PAGE_SIZE,
   cancelConfirmTitle,
   cancelJobCopy,
   errorHint,
@@ -12,6 +13,8 @@ import {
   isActiveStatus,
   isOomError,
   isTerminalStatus,
+  jobIndex,
+  jobWindowSize,
   lowerBatchSize,
 } from "../lib/jobs";
 import { useJobStream } from "../lib/useJobStream";
@@ -26,6 +29,7 @@ export default function Jobs({
 }) {
   const [jobs, setJobs] = useState<JobView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [shown, setShown] = useState(JOB_PAGE_SIZE);
 
   const load = useCallback(() => {
     api
@@ -47,10 +51,18 @@ export default function Jobs({
       </EmptyState>
     );
 
+  const windowSize = jobWindowSize(
+    jobs.length,
+    shown,
+    jobIndex(jobs, openJob),
+  );
+  const visibleJobs = jobs.slice(0, windowSize);
+  const remaining = jobs.length - windowSize;
+
   return (
     <div className="space-y-2">
       {error && <ErrorBanner message={error} />}
-      {jobs.map((j) => (
+      {visibleJobs.map((j) => (
         <JobRow
           key={j.id}
           job={j}
@@ -59,6 +71,17 @@ export default function Jobs({
           onOpenJob={onOpenChange}
         />
       ))}
+      {remaining > 0 && (
+        <button
+          type="button"
+          className="btn btn-sm w-full"
+          onClick={() =>
+            setShown((n) => Math.max(n, windowSize) + JOB_PAGE_SIZE)
+          }
+        >
+          Show more jobs ({remaining} remaining)
+        </button>
+      )}
     </div>
   );
 }

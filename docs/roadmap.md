@@ -378,8 +378,16 @@ paths, and rough edges are gone.
       run -> result -> diagnostics export. GPU-dependent steps can be a
       manual checklist on a release machine; the rest automated.
 - [ ] Upgrade test 0.10.0 -> 1.0.0 preserving data.
-- [ ] Performance: dataset grid and polling with 1,000+ images; dataset scan
-      and validation timing; Jobs page with many rows.
+- [x] Performance: dataset grid and polling with 1,000+ images; dataset scan
+      and validation timing; Jobs page with many rows. (0.15:
+      `scan_dataset` walks `img/` once and passes the precomputed fingerprint
+      to `validation_state`; `validate_dataset` reuses tag coverage; the
+      coverage model skips zero-coefficient ranges with identical values;
+      `GET /api/jobs?include_curves=false` (default true) is used by the list
+      poll, shrinking 200 x 400-point history from ~3.5 MB to ~71 KB;
+      ImageGrid renders 120-tile pages with Show more and resets on
+      filter/name change; Jobs renders 50-row pages extended to include the
+      open job; `tests/test_performance.py`, `lib/grid.test.ts`.)
 - [ ] Backend API tests for every new route (settings, models, presets,
       delete dataset, diagnostics, jobs history) and for destructive ops.
 - [ ] Frontend `bun test` coverage for new pure helpers; lightbox, dialogs

@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { api, type Dataset, type ImageEntry } from "../api";
 import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
 import ImageGrid from "../components/ImageGrid";
@@ -9,6 +9,7 @@ import StoragePanel from "../components/StoragePanel";
 import ValidationChip from "../components/ValidationChip";
 import ValidationReport from "../components/ValidationReport";
 import { readableError } from "../lib/errors";
+import { sameImageList } from "../lib/grid";
 import { usePolling } from "../lib/usePolling";
 import { isDatasetMissingError } from "../lib/validation";
 
@@ -36,6 +37,25 @@ export default function DatasetDetail({
   const [captionFilter, setCaptionFilter] = useState<"all" | "missing" | "captioned">("all");
   const [folderFilter, setFolderFilter] = useState("");
 
+  // Grid filters: captioning status and subset folder. Memoized so an
+  // unchanged poll keeps the same array identity for ImageGrid's memo.
+  const folderImages = useMemo(
+    () =>
+      (images ?? []).filter(
+        (i) => folderFilter === "" || i.subfolder === folderFilter,
+      ),
+    [images, folderFilter],
+  );
+  const filteredImages = useMemo(
+    () =>
+      folderImages.filter(
+        (i) =>
+          captionFilter === "all" ||
+          (captionFilter === "missing" ? !i.has_caption : i.has_caption),
+      ),
+    [folderImages, captionFilter],
+  );
+
   const refresh = useCallback(() => {
     api
       .dataset(name)
@@ -55,7 +75,9 @@ export default function DatasetDetail({
     Promise.all([api.dataset(name), api.datasetImages(name)])
       .then(([d, r]) => {
         setDs(d);
-        setImages(r.images);
+        setImages((prev) =>
+          prev && sameImageList(prev, r.images) ? prev : r.images,
+        );
         setError(null);
         setMissing(false);
         // Keep the lightbox's entry fresh, and drop it if its image was
@@ -117,17 +139,9 @@ export default function DatasetDetail({
 
   const validation = ds?.validation ?? null;
 
-  // Grid filters: captioning status and subset folder. Caption counts are
-  // scoped to the selected folder so the chips match what the grid shows.
-  const folderImages = (images ?? []).filter(
-    (i) => folderFilter === "" || i.subfolder === folderFilter,
-  );
+  // Caption counts are scoped to the selected folder so the chips match
+  // what the grid shows.
   const missingCount = folderImages.filter((i) => !i.has_caption).length;
-  const filteredImages = folderImages.filter(
-    (i) =>
-      captionFilter === "all" ||
-      (captionFilter === "missing" ? !i.has_caption : i.has_caption),
-  );
   const selectedIndex = selected
     ? filteredImages.findIndex((i) => i.path === selected.path)
     : -1;
@@ -271,7 +285,12 @@ export default function DatasetDetail({
 
       {images &&
         (filteredImages.length > 0 ? (
-          <ImageGrid images={filteredImages} name={name} onSelect={setSelected} />
+          <ImageGrid
+            images={filteredImages}
+            name={name}
+            onSelect={setSelected}
+            resetKey={`${name}|${folderFilter}|${captionFilter}`}
+          />
         ) : (
           <EmptyState>
             {images.length === 0 ? "No images in img/" : "No images match the filter."}
