@@ -47,12 +47,12 @@ def _write_images(img: Path, count: int, data: bytes) -> None:
         (img / f"{i:04d}.txt").write_text("1girl, solo", encoding="utf-8")
 
 
-def _quiet_validate(dataset: Path) -> tuple[bool, list[str]]:
+def _quiet_validate(dataset: Path, batch_size: int = 4) -> tuple[bool, list[str]]:
     with (
         contextlib.redirect_stdout(io.StringIO()),
         contextlib.redirect_stderr(io.StringIO()),
     ):
-        return validate_dataset(str(dataset))
+        return validate_dataset(str(dataset), batch_size=batch_size)
 
 
 @pytest.fixture(scope="module")
@@ -171,6 +171,40 @@ def test_validate_dataset_on_1000_images(big_dataset):
     assert status["validated"] is True
     assert status["validation_stale"] is False
     assert status["validation_stale_reason"] is None
+
+
+def test_validate_dataset_on_1000_images_batch_size_2(big_dataset):
+    """batch_size=2 needs large repeats per epoch for 1000 images; the
+    coverage model used to overflow computing min_steps_for_coverage."""
+    dataset = big_dataset / "big"
+    started = time.perf_counter()
+    ok, warnings = _quiet_validate(dataset, batch_size=2)
+    elapsed = time.perf_counter() - started
+
+    assert ok, warnings
+    assert elapsed < VALIDATE_BOUND, elapsed
+    marker = ds._read_json(dataset / "out" / ".validation.json")
+    assert marker["params"]["batch_size"] == 2
+
+
+def test_validate_route_on_1000_images_batch_size_2(big_dataset, monkeypatch):
+    """The API path behind Validate must not 500 on the large-repeats case."""
+    from app.backend import config, main
+
+    monkeypatch.setattr(config, "DATASETS_DIR", big_dataset)
+    client = TestClient(main.app)
+
+    started = time.perf_counter()
+    response = client.post(
+        "/api/datasets/big/validate",
+        json={"training_type": "character", "batch_size": 2},
+    )
+    elapsed = time.perf_counter() - started
+
+    assert response.status_code == 200, response.text
+    assert response.json()["valid"] is True
+    assert response.json()["validation"]["params"]["batch_size"] == 2
+    assert elapsed < VALIDATE_BOUND, elapsed
 
 
 def test_edits_after_warm_scan_still_make_validation_stale(

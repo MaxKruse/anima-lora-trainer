@@ -12,6 +12,7 @@ module-scoped; each test uses its own dataset name.
 
 import json
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -380,6 +381,86 @@ def test_caption_save_and_delete(studio):
     assert response.status_code == 200, response.text
     assert response.json()["caption"] is None
     assert not (img / "one.txt").exists()
+
+
+def test_dataset_file_route_serves_images_and_rejects_bad_paths(studio):
+    dataset = studio.datasets / "file-ds"
+    img = dataset / "img"
+    img.mkdir(parents=True)
+    (img / "one.jpg").write_bytes(b"image-bytes")
+
+    ok = studio.client.get(
+        "/api/datasets/file-ds/file", params={"p": "img/one.jpg"}
+    )
+    assert ok.status_code == 200, ok.text
+    assert ok.content == b"image-bytes"
+    assert ok.headers["cache-control"] == "no-cache"
+
+    traversal = studio.client.get(
+        "/api/datasets/file-ds/file", params={"p": "../outside"}
+    )
+    assert traversal.status_code == 400
+    missing = studio.client.get(
+        "/api/datasets/file-ds/file", params={"p": "img/missing.jpg"}
+    )
+    assert missing.status_code == 400
+
+
+def test_dataset_open_route_opens_the_folder_without_a_file_manager(
+    studio, monkeypatch
+):
+    from app.backend.routers import datasets_api
+
+    dataset = studio.datasets / "open-ds"
+    (dataset / "img").mkdir(parents=True)
+    opened: list[Path] = []
+    monkeypatch.setattr(datasets_api, "open_path", opened.append)
+
+    root = studio.client.post("/api/datasets/open-ds/open")
+    assert root.status_code == 200, root.text
+    assert root.json() == {"opened": "open-ds"}
+    sub = studio.client.post(
+        "/api/datasets/open-ds/open", params={"p": "img"}
+    )
+    assert sub.status_code == 200, sub.text
+    assert sub.json() == {"opened": str(Path("open-ds") / "img")}
+    assert [path.resolve() for path in opened] == [
+        dataset.resolve(),
+        (dataset / "img").resolve(),
+    ]
+
+    outside = studio.client.post(
+        "/api/datasets/open-ds/open", params={"p": "../other"}
+    )
+    assert outside.status_code == 400
+    missing = studio.client.post(
+        "/api/datasets/open-ds/open", params={"p": "nope"}
+    )
+    assert missing.status_code == 404
+    assert studio.client.post("/api/datasets/unknown/open").status_code == 404
+    assert len(opened) == 2
+
+
+def test_job_cancel_route_cancels_running_and_conflicts_otherwise(
+    studio, monkeypatch
+):
+    monkeypatch.setattr(studio.jm, "_GRACE_AFTER_CANCEL", 0)
+    job = studio.jm.start_sidecar(
+        "prep",
+        "cancel probe",
+        [sys.executable, "-c", "import time; time.sleep(10)"],
+    )
+    assert wait_for(lambda: job.status == "running", 10), job.status
+
+    cancelled = studio.client.post(f"/api/jobs/{job.id}/cancel")
+    assert cancelled.status_code == 200, cancelled.text
+    assert cancelled.json() == {"cancelled": True}
+    assert wait_for(lambda: job.status in TERMINAL, 15), job.status
+    assert job.status == "cancelled"
+
+    again = studio.client.post(f"/api/jobs/{job.id}/cancel")
+    assert again.status_code == 409, again.text
+    assert studio.client.post("/api/jobs/unknown-job/cancel").status_code == 409
 
 
 def test_validate_rejects_nonpositive_batch_size(studio):

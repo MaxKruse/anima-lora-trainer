@@ -540,6 +540,68 @@ class TestModelsRoutes:
         finally:
             jm._JOBS.pop(job.id, None)
 
+    def test_download_route_spawn_failure_is_a_500_and_job_fails(
+        self, client, models_dir, monkeypatch, tmp_path
+    ):
+        monkeypatch.setattr(jm, "JOBS_DIR", tmp_path / "jobs")
+        monkeypatch.setattr(
+            base_models,
+            "hub_listing",
+            lambda force=False: ({"vae": {"size": 1024, "sha256": None}}, None),
+        )
+        monkeypatch.setattr(base_models, "free_bytes", lambda path: 100 * 1024**3)
+
+        def fail_popen(*args, **kwargs):
+            raise OSError("no such executable")
+
+        monkeypatch.setattr(jm.subprocess, "Popen", fail_popen)
+        before = {job.id for job in jm.list_jobs()}
+
+        r = client.post("/api/models/download", json={"keys": ["vae"]})
+
+        assert r.status_code == 500, r.text
+        assert "failed to start job: no such executable" in r.json()["detail"]
+        added = [
+            job
+            for job in jm.list_jobs()
+            if job.id not in before and job.kind == "models"
+        ]
+        assert len(added) == 1
+        assert added[0].status == "failed"
+        assert added[0].finished_at is not None
+        for job in added:
+            jm._JOBS.pop(job.id, None)
+
+    def test_cancel_route_writes_the_models_cancel_file(
+        self, client, tmp_path, monkeypatch
+    ):
+        from app.backend import config as backend_config
+        from app.backend.job_runtime import Job
+
+        jobs_dir = tmp_path / "jobs"
+        jobs_dir.mkdir()
+        monkeypatch.setattr(backend_config, "JOBS_DIR", jobs_dir)
+        monkeypatch.setattr(jm, "JOBS_DIR", jobs_dir)
+        job = Job(
+            id="models-route-cancel",
+            kind="models",
+            label="download base models",
+            dataset="",
+            training_type="",
+            lora_names=[],
+            command=[],
+            status="running",
+        )
+        jm._JOBS[job.id] = job
+        try:
+            r = client.post(f"/api/jobs/{job.id}/cancel")
+
+            assert r.status_code == 200, r.text
+            assert r.json() == {"cancelled": True}
+            assert (jobs_dir / f"{job.id}.cancel").exists()
+        finally:
+            jm._JOBS.pop(job.id, None)
+
 
 class TestCancelContract:
     def test_models_job_cancel_writes_the_job_cancel_file(self, tmp_path, monkeypatch):

@@ -337,6 +337,12 @@ Run from the repo root:
   `GET /api/models/hub` - expected sizes/sha256 from the hub API (cached
   10 min, nulls offline); `POST /api/models/download` - disk preflight
   then a `models` job running the resumable downloader.
+- Route inventory (0.15): `tests/test_api_route_coverage.py` enumerates
+  every registered `/api` route (method + path template) from
+  `app.backend.main.app.routes` and compares it with an explicit
+  inventory mapping each route to the test files that cover it. A new
+  route without an inventory entry, or a mapping whose file no longer
+  references the route's literal path fragments, fails that test.
 
 ## Settings and environment wiring
 
