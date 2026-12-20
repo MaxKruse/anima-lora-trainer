@@ -101,6 +101,38 @@ def _is_saturated(n: int, B: int, R: int) -> bool:
     return d * math.log(num) < _SATURATION_LOG
 
 
+def _poly_rows(
+    R: int, B: int, f: list[float]
+) -> tuple[list[list[float]], list[float]]:
+    """Normalized rows[d][k] = [x^k]((1+x)^B - 1)^d plus log norms."""
+    rows = [[0.0] * (R + 1) for _ in range(R + 1)]
+    rows[0][0] = 1.0
+    log_norms = [0.0] * (R + 1)
+    for d in range(1, R + 1):
+        prev, row = rows[d - 1], rows[d]
+        # Row d-1 is nonzero only for k in [d-1, min(R, B*(d-1))];
+        # skipping the empty tail and head keeps the same values and
+        # addition order while avoiding the full R+1 scan per row.
+        lo = d - 1
+        hi = min(R, B * lo)
+        full_until = min(hi, R - B)
+        for k in range(lo, full_until + 1):
+            v = prev[k]
+            for j in range(1, B + 1):
+                row[k + j] += v * f[j]
+        for k in range(max(lo, full_until + 1), hi + 1):
+            v = prev[k]
+            for j in range(1, R - k + 1):
+                row[k + j] += v * f[j]
+        row_hi = min(R, B * d)
+        total = sum(row)
+        if total > 0.0:
+            for k in range(d, row_hi + 1):
+                row[k] /= total
+            log_norms[d] = log_norms[d - 1] + math.log(total)
+    return rows, log_norms
+
+
 def _q_epoch_exact(n: int, B: int, R: int) -> float:
     """Exact per-epoch pair-meet probability Q(n, B, R).
 
@@ -118,24 +150,8 @@ def _q_epoch_exact(n: int, B: int, R: int) -> float:
     last = m % B
     nfull = S if last == 0 else S - 1
 
-    # rows[d][k] = [x^k]((1+x)^B - 1)^d, normalized (sum == 1 for d > 0)
     f = [0.0] + [float(math.comb(B, j)) for j in range(1, B + 1)]
-    rows = [[0.0] * (R + 1) for _ in range(R + 1)]
-    rows[0][0] = 1.0
-    log_norms = [0.0] * (R + 1)
-    for d in range(1, R + 1):
-        prev, row = rows[d - 1], rows[d]
-        for k in range(R + 1):
-            v = prev[k]
-            if v == 0.0:
-                continue
-            for j in range(1, min(B, R - k) + 1):
-                row[k + j] += v * f[j]
-        total = sum(row)
-        if total > 0.0:
-            for k in range(R + 1):
-                row[k] /= total
-            log_norms[d] = log_norms[d - 1] + math.log(total)
+    rows, log_norms = _poly_rows(R, B, f)
 
     def log_poly(d: int, k: int) -> float:
         if k < 0 or k > R or d > R or rows[d][k] <= 0.0:

@@ -2,6 +2,36 @@ import type { JobView } from "../api";
 
 export type JobStatusTone = "active" | "ok" | "warn" | "danger";
 
+/** Job rows rendered per page; "Show more jobs" adds one page. */
+export const JOB_PAGE_SIZE = 50;
+
+/** Index of `id` in the newest-first job list, or -1. */
+export function jobIndex(jobs: JobView[], id: string | null): number {
+  if (id === null) return -1;
+  return jobs.findIndex((job) => job.id === id);
+}
+
+/**
+ * Rows to render for `total` jobs when `shown` was requested: whole pages,
+ * at least one page, extended to cover `requiredIndex` (the open job) so an
+ * expanded history row is never hidden by pagination, clamped to total.
+ */
+export function jobWindowSize(
+  total: number,
+  shown: number,
+  requiredIndex = -1,
+  pageSize = JOB_PAGE_SIZE,
+): number {
+  const safeTotal = Math.max(0, Math.floor(total));
+  const safePage = Math.max(1, Math.floor(pageSize));
+  const safeShown = Math.max(0, Math.floor(shown));
+  let count = Math.max(1, Math.ceil(safeShown / safePage)) * safePage;
+  if (requiredIndex >= count) {
+    count = (Math.floor(requiredIndex / safePage) + 1) * safePage;
+  }
+  return Math.min(safeTotal, count);
+}
+
 export const isActiveStatus = (status: string): boolean =>
   status === "starting" || status === "running";
 

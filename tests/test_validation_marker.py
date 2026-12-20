@@ -140,6 +140,32 @@ def test_non_object_marker_json_is_stale_invalid(tmp_path: Path):
     assert state.marker is None
 
 
+def test_precomputed_fingerprint_skips_the_rewalk(tmp_path: Path, monkeypatch):
+    import scripts.validation_marker as marker_module
+
+    dataset = _make_dataset(tmp_path)
+    marker = _marker(dataset)
+    _write_marker(dataset, marker)
+    calls = []
+    real = marker_module.dataset_fingerprint
+
+    def counting(img_dir):
+        calls.append(img_dir)
+        return real(img_dir)
+
+    monkeypatch.setattr(marker_module, "dataset_fingerprint", counting)
+
+    state = validation_state(dataset, fingerprint=marker["fingerprint"])
+    assert state.valid is True
+    assert state.stale is False
+    assert calls == []
+
+    changed = validation_state(dataset, fingerprint="different")
+    assert changed.valid is False
+    assert changed.reason == "changed"
+    assert calls == []
+
+
 @pytest.mark.skipif(os.name != "nt", reason="case-insensitive folder names are Windows-only")
 def test_windows_path_case_and_separators_normalize(tmp_path: Path):
     dataset = _make_dataset(tmp_path)

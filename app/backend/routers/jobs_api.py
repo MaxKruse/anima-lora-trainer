@@ -13,8 +13,10 @@ router = APIRouter()
 
 
 @router.get("/jobs")
-def jobs_list() -> list[dict]:
-    return [j.view() for j in jm.list_jobs()]
+def jobs_list(include_curves: bool = True) -> list[dict]:
+    """Job snapshots; ``include_curves=false`` omits loss/LR curve points
+    for list polling while keeping every other field."""
+    return [j.view(include_loss=include_curves) for j in jm.list_jobs()]
 
 
 @router.get("/jobs/{job_id}/log")
