@@ -246,7 +246,6 @@ class TestDownloadFile:
         md.download_file(spec, models_dir, meta_for(), None, out=lambda s: None)
         assert (models_dir / "text_encoder" / "qwen_3_06b_base.safetensors").is_file()
 
-
 class TestDownloadMain:
     def test_all_missing_downloads_everything(self, models_dir, http, monkeypatch, capsys):
         for spec in base_models.MODELS:
@@ -295,7 +294,6 @@ class TestDownloadMain:
         assert "skipped" in capsys.readouterr().out
         assert http.requests == []
 
-
 class TestClassifyError:
     def test_http_404_mentions_the_repo(self):
         message = base_models.classify_error(
@@ -319,7 +317,6 @@ class TestClassifyError:
             raise OSError(28, "No space left on device")
         except OSError as exc:
             assert "disk" in base_models.classify_error(exc).lower()
-
 
 # ── Routes ───────────────────────────────────────────────────────────────
 

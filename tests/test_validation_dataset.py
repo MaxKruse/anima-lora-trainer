@@ -6,8 +6,12 @@ no images of its own.
 """
 
 import json
+import os
 from pathlib import Path
 
+from PIL import Image
+
+from scripts import validation
 from scripts.validation import check_validation, validate_dataset
 
 
@@ -89,3 +93,68 @@ def test_validation_marker_uses_relative_subset_folders(tmp_path: Path):
     assert valid
     marker = json.loads((tmp_path / "out" / ".validation.json").read_text())
     assert {subset["folder"] for subset in marker["subsets"]} == {".", "outfit"}
+
+
+def _png(path: Path) -> bytes:
+    Image.new("RGB", (32, 32), (10, 20, 30)).save(path, format="PNG")
+    return path.read_bytes()
+
+
+def _fail_save_with_enospc(monkeypatch):
+    def fail(self, fp, format=None, **params):
+        Path(fp).write_bytes(b"partial")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Image.Image, "save", fail)
+
+
+def test_convert_to_jpg_success_replaces_png(tmp_path: Path):
+    png = tmp_path / "photo.png"
+    _png(png)
+
+    assert validation._convert_to_jpg(png) is True
+
+    jpg = tmp_path / "photo.jpg"
+    assert not png.exists()
+    with Image.open(jpg) as im:
+        assert im.size == (32, 32)
+    assert list(tmp_path.iterdir()) == [jpg]
+
+
+def test_convert_to_jpg_enospc_keeps_original_and_leaves_no_partial(
+    tmp_path: Path, monkeypatch, capsys
+):
+    png = tmp_path / "photo.png"
+    original = _png(png)
+    _fail_save_with_enospc(monkeypatch)
+
+    assert validation._convert_to_jpg(png) is False
+
+    assert png.read_bytes() == original
+    assert not (tmp_path / "photo.jpg").exists()
+    assert list(tmp_path.iterdir()) == [png]
+    assert "Failed to convert" in capsys.readouterr().err
+
+
+def test_convert_to_jpg_replace_failure_keeps_existing_jpg(
+    tmp_path: Path, monkeypatch, capsys
+):
+    png = tmp_path / "photo.png"
+    original = _png(png)
+    jpg = tmp_path / "photo.jpg"
+    jpg.write_bytes(b"existing-jpg")
+
+    def fail_replace(src, dst):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", fail_replace)
+
+    assert validation._convert_to_jpg(png) is False
+
+    assert png.read_bytes() == original
+    assert jpg.read_bytes() == b"existing-jpg"
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "photo.jpg",
+        "photo.png",
+    ]
+    assert "Failed to convert" in capsys.readouterr().err

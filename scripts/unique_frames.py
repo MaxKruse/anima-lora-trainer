@@ -41,7 +41,11 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 sys.path.insert(0, str(Path(__file__).parent))
+_project_root = Path(__file__).resolve().parent.parent
+if str(_project_root) not in sys.path:
+    sys.path.insert(0, str(_project_root))
 from dedupe_images import IMAGE_SUFFIXES, perceptual_hash  # noqa: E402
+from scripts.util import atomic_open, atomic_temp, report_disk_full  # noqa: E402
 
 VIDEO_SUFFIXES = {".mp4", ".webm", ".mov", ".mkv"}
 MOTION_SUFFIXES = VIDEO_SUFFIXES | {".gif"}
@@ -135,18 +139,23 @@ def extract_thumbs(path: Path, frames_dir: Path, thumb: int, base_id: str, dur: 
     # params instead of the limited-range defaults it rejects under default
     # strict compliance, and the JPEG stays range-standard.
     grid = "fps=1" if dur >= 1.0 else "select=eq(n\\,0)"
-    subprocess.run(
-        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
-         "-vf", f"{grid},scale='if(gt(a,1),-2,{thumb})':'if(gt(a,1),{thumb},-2)',format=yuvj444p",
-         "-q:v", "8",
-         str(frames_dir / out)],
-        check=True,
-    )
+    try:
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
+             "-vf", f"{grid},scale='if(gt(a,1),-2,{thumb})':'if(gt(a,1),{thumb},-2)',format=yuvj444p",
+             "-q:v", "8",
+             str(frames_dir / out)],
+            check=True,
+        )
+    except BaseException:
+        for partial in frames_dir.glob(f"{base_id}_f*.jpg"):
+            partial.unlink(missing_ok=True)
+        raise
     return len(list(frames_dir.glob(f"{base_id}_f*.jpg")))
 
 
 def _write_index(path: Path, rows: list[dict], root: Path | None = None) -> None:
-    with path.open("w", newline="", encoding="utf-8") as f:
+    with atomic_open(path, newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["id", "kind", "src", "w", "h", "dur_s", "t_s"])
         for r in rows:
@@ -186,6 +195,38 @@ def _read_index(path: Path, root: Path) -> list[dict]:
 
 def _candidate_image(scratch: Path, row: dict) -> Path:
     return row["src"] if row["kind"] == "still" else scratch / "frames" / f"{row['id']}.jpg"
+
+
+def _save_jpeg_atomic(im: Image.Image, dest: Path, quality: int = 90) -> None:
+    with atomic_temp(dest) as tmp:
+        im.save(tmp, format="JPEG", quality=quality)
+        os.replace(tmp, dest)
+
+
+def _materialize_one(job: tuple[int, Path, dict]) -> None:
+    _, dest, row = job
+    if row["kind"] == "still":
+        with ImageOps.exif_transpose(Image.open(row["src"])).convert("RGB") as im:
+            _save_jpeg_atomic(im, dest)
+        return
+    # fps=1 resample (not -ss seek): yields the exact frame the thumbnail
+    # pass hashed. Input seeking lands on black frames on some VFR
+    # social-media mp4s. Sub-1s clips have no 1fps slot and were hashed from
+    # frame 0, so re-extract frame 0 to match. format=yuvj444p: see
+    # extract_thumbs.
+    t = int(row["t"])
+    if row["dur"] < 1.0:
+        chain = "select=eq(n\\,0),format=yuvj444p"
+    else:
+        chain = f"fps=1,select=gte(n\\,{t}),format=yuvj444p"
+    with atomic_temp(dest, suffix=".jpg") as tmp:
+        subprocess.run(
+            ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+             "-i", str(row["src"]),
+             "-vf", chain, "-frames:v", "1", "-q:v", "2", str(tmp)],
+            check=True,
+        )
+        os.replace(tmp, dest)
 
 
 def luma_stats(p: Path) -> tuple[float, float, float, float]:
@@ -281,7 +322,7 @@ def cluster(scratch: Path, target: int, thresholds: list[int], dark_mean: float,
         print(f"  threshold {t:>3}: {len(keepers)} unique", file=sys.stderr)
 
     best_t, best_n, best_keepers = min(results, key=lambda r: (abs(r[1] - target), r[0]))
-    with (scratch / "survivors.csv").open("w", newline="", encoding="utf-8") as f:
+    with atomic_open(scratch / "survivors.csv", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["id"])
         for i in best_keepers:
@@ -316,31 +357,8 @@ def materialize(scratch: Path, out: Path, workers: int, sheet_cols: int, dark_me
         dest = out / f"{n:04d}.jpg"
         jobs.append((n, dest, rows[sid]))
 
-    def do(job: tuple[int, Path, dict]) -> None:
-        _, dest, row = job
-        if row["kind"] == "still":
-            with ImageOps.exif_transpose(Image.open(row["src"])).convert("RGB") as im:
-                im.save(dest, quality=90)
-        else:
-            # fps=1 resample (not -ss seek): yields the exact frame the
-            # thumbnail pass hashed. Input seeking lands on black frames on
-            # some VFR social-media mp4s. Sub-1s clips have no 1fps slot and
-            # were hashed from frame 0, so re-extract frame 0 to match.
-            # format=yuvj444p: see extract_thumbs.
-            t = int(row["t"])
-            if row["dur"] < 1.0:
-                chain = "select=eq(n\\,0),format=yuvj444p"
-            else:
-                chain = f"fps=1,select=gte(n\\,{t}),format=yuvj444p"
-            subprocess.run(
-                ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                 "-i", str(row["src"]),
-                 "-vf", chain, "-frames:v", "1", "-q:v", "2", str(dest)],
-                check=True,
-            )
-
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        list(pool.map(do, jobs))
+        list(pool.map(_materialize_one, jobs))
 
     _write_manifest(scratch, ids, rows)
     _contact_sheet(scratch, out, ids, sheet_cols)
@@ -350,7 +368,7 @@ def materialize(scratch: Path, out: Path, workers: int, sheet_cols: int, dark_me
 
 
 def _write_manifest(scratch: Path, ids: list[str], rows: dict) -> None:
-    with (scratch / "manifest.csv").open("w", newline="", encoding="utf-8") as f:
+    with atomic_open(scratch / "manifest.csv", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["file", "candidate_id", "source", "w", "h", "t_s"])
         for n, sid in enumerate(ids, start=1):
@@ -387,7 +405,10 @@ def _contact_sheet(scratch: Path, out: Path, ids: list[str], cols: int,
             sheet.paste(t, (x, y))
             x += TILE_W
         y += row_h[r]
-    sheet.save(scratch / "contact_sheet.png")
+    sheet_path = scratch / "contact_sheet.png"
+    with atomic_temp(sheet_path) as tmp:
+        sheet.save(tmp, format="PNG")
+        os.replace(tmp, sheet_path)
 
 
 # ── cli ────────────────────────────────────────────────────────────────────
@@ -428,15 +449,20 @@ def main(argv: list[str] | None = None) -> int:
 
     args = ap.parse_args(argv)
     workers = max(2, (os.cpu_count() or 4) // 2)
-    if args.cmd == "extract":
-        extract(args.src, args.scratch, args.min_long_edge, args.thumb, workers)
-    else:
-        # The luma flags only exist on the cluster/materialize subcommands.
-        luma = (args.dark_mean, args.min_contrast, args.dim_p50, args.dim_contrast)
-        if args.cmd == "cluster":
-            cluster(args.scratch, args.target, [int(t) for t in args.thresholds.split(",")], *luma)
+    try:
+        if args.cmd == "extract":
+            extract(args.src, args.scratch, args.min_long_edge, args.thumb, workers)
         else:
-            materialize(args.scratch, args.out, workers, args.sheet_cols, *luma)
+            # The luma flags only exist on the cluster/materialize subcommands.
+            luma = (args.dark_mean, args.min_contrast, args.dim_p50, args.dim_contrast)
+            if args.cmd == "cluster":
+                cluster(args.scratch, args.target, [int(t) for t in args.thresholds.split(",")], *luma)
+            else:
+                materialize(args.scratch, args.out, workers, args.sheet_cols, *luma)
+    except OSError as exc:
+        if report_disk_full(exc):
+            return 1
+        raise
     return 0
 
 

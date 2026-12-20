@@ -1,6 +1,9 @@
 """Tests for near-duplicate image detection (dedupe_images)."""
 
+from pathlib import Path
+
 import numpy as np
+import pytest
 from PIL import Image, ImageDraw, ImageFont
 
 from scripts.dedupe_images import (
@@ -275,3 +278,25 @@ class TestTrashMode:
         buried = _write(_make_image(256), scan / ".trash" / "batch-x" / "b.png")
         assert discover_images(scan) == [keep]
         assert buried.exists()
+
+    def test_apply_trash_move_failure_propagates_and_keeps_source(
+        self, tmp_path, monkeypatch
+    ):
+        import scripts.trash as trash_mod
+        from scripts.dedupe_images import main
+
+        scan = tmp_path / "downloads"
+        scan.mkdir()
+        _full, drop = self._duplicate_pair(scan)
+
+        def partial_move(src, dst):
+            Path(dst).write_bytes(b"partial")
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(trash_mod.shutil, "move", partial_move)
+
+        with pytest.raises(OSError):
+            main([str(scan), "--apply", "--trash"])
+
+        assert drop.exists()
+        assert not list((tmp_path / ".trash").rglob("drop.png"))

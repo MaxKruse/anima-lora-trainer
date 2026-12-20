@@ -5,8 +5,11 @@ moved under a .trash folder with a manifest instead of being unlinked,
 and restore_batch moves them back without ever overwriting.
 """
 
+from pathlib import Path
+
 import pytest
 
+import scripts.trash as trash_mod
 from scripts.trash import (
     MANIFEST_NAME,
     TRASH_DIRNAME,
@@ -178,3 +181,57 @@ def test_restore_rejects_a_non_batch(tmp_path):
     plain.mkdir()
     with pytest.raises(ValueError):
         restore_batch(plain)
+
+
+def test_add_move_failure_removes_partial_dst_and_keeps_source(tree, monkeypatch):
+    datasets, base = tree
+
+    def partial_move(src, dst):
+        Path(dst).write_bytes(b"part")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(trash_mod.shutil, "move", partial_move)
+    batch = TrashBatch(datasets / TRASH_DIRNAME)
+
+    with pytest.raises(OSError):
+        batch.add(base / "img" / "0001.jpg", base)
+
+    assert (base / "img" / "0001.jpg").read_bytes() == b"aaaa"
+    assert not (batch.dir / "img" / "0001.jpg").exists()
+    assert batch.count == 0
+
+
+def test_finish_write_failure_removes_tmp_manifest(tree, monkeypatch):
+    datasets, base = tree
+    batch = TrashBatch(datasets / TRASH_DIRNAME)
+    batch.add(base / "img" / "0001.jpg", base)
+
+    def failing_write_text(self, data, *args, **kwargs):
+        with self.open("w", encoding="utf-8") as handle:
+            handle.write("partial")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", failing_write_text)
+
+    with pytest.raises(OSError):
+        batch.finish()
+
+    assert not (batch.dir / MANIFEST_NAME).exists()
+    assert not list(batch.dir.glob("*.tmp"))
+
+
+def test_finish_replace_failure_removes_tmp_manifest(tree, monkeypatch):
+    datasets, base = tree
+    batch = TrashBatch(datasets / TRASH_DIRNAME)
+    batch.add(base / "img" / "0001.jpg", base)
+
+    def failing_replace(src, dst):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(trash_mod.os, "replace", failing_replace)
+
+    with pytest.raises(OSError):
+        batch.finish()
+
+    assert not (batch.dir / MANIFEST_NAME).exists()
+    assert not list(batch.dir.glob("*.tmp"))

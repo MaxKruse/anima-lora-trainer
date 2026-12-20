@@ -6,6 +6,7 @@ Converts non-JPG images to JPG during validation.
 
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
@@ -27,7 +28,7 @@ from scripts.coverage_model import plan_for_repeats
 from scripts.dataset_fingerprint import dataset_fingerprint
 from scripts.dataset_toml import discover_subsets
 from scripts.swap_metadata import check_tags_coverage
-from scripts.util import write_json
+from scripts.util import atomic_temp, write_json
 
 # Extensions that should be converted to .jpg during validation
 _CONVERTIBLE_EXTENSIONS = {".png", ".webp", ".bmp", ".tiff", ".tif", ".jfif", ".jif"}
@@ -39,28 +40,31 @@ _JPG_EXTENSIONS = {".jpg", ".jpeg"}
 def _convert_to_jpg(img_path: Path) -> bool:
     """Convert a single image file to JPG in place.
 
-    Renames the file to .jpg (compositing alpha onto white if needed).
-    Returns True if conversion succeeded, False otherwise.
+    Writes the JPEG to a hidden temp sibling and replaces the .jpg only
+    after the save succeeds (compositing alpha onto white if needed), so
+    a failed write leaves the original untouched and never exposes a
+    partial .jpg. Returns True if conversion succeeded, False otherwise.
     """
+    jpg_path = img_path.with_suffix(".jpg")
     try:
-        with Image.open(img_path) as img:
-            if img.mode in ("RGBA", "LA", "P"):
-                # Composite onto white background for formats with alpha
-                background = Image.new("RGB", img.size, (255, 255, 255))
-                if img.mode == "P":
-                    img = img.convert("RGBA")
-                if "A" in img.mode:
-                    background.paste(img, mask=img.split()[-1])
-                    img = background
-                else:
+        with atomic_temp(jpg_path) as tmp:
+            with Image.open(img_path) as img:
+                if img.mode in ("RGBA", "LA", "P"):
+                    # Composite onto white background for formats with alpha
+                    background = Image.new("RGB", img.size, (255, 255, 255))
+                    if img.mode == "P":
+                        img = img.convert("RGBA")
+                    if "A" in img.mode:
+                        background.paste(img, mask=img.split()[-1])
+                        img = background
+                    else:
+                        img = img.convert("RGB")
+                elif img.mode != "RGB":
                     img = img.convert("RGB")
-            elif img.mode != "RGB":
-                img = img.convert("RGB")
-
-            jpg_path = img_path.with_suffix(".jpg")
-            img.save(jpg_path, "JPEG", quality=95)
-            img_path.unlink()
-            return True
+                img.save(tmp, "JPEG", quality=95)
+            os.replace(tmp, jpg_path)
+        img_path.unlink()
+        return True
     except Exception as e:
         print(f"  WARNING: Failed to convert {img_path.name}: {e}", file=sys.stderr)
         return False

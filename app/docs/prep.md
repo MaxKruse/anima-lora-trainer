@@ -61,3 +61,26 @@ commands are built in `app/backend/routers/prep.py`:
   dirs) confirm with counts/bytes from `GET .../cleanup-plan?target=` and
   report freed bytes. Dataset deletion (`DELETE /api/datasets/<name>`)
   confirms with a typed name and a `GET .../delete-plan` listing.
+
+## Failure safety and disk full (0.15)
+
+- Validation's non-JPG conversion writes the JPEG to a hidden temp sibling
+  and replaces the `.jpg` only after a successful save. A failed write
+  removes the temp file, leaves the original image untouched, never exposes
+  a partial `.jpg`, and keeps the existing warning plus False behavior.
+- The crop sweep saves each crop to a temp sibling, moves the original into
+  `.scratch/fullres/`, then atomically replaces it with the crop. If the
+  final replace fails, the original is moved back from `fullres/`; failed
+  temp files are removed. `crops.csv` is written via a temp file and
+  replace, so a failed run keeps the previous CSV instead of truncating it.
+- `unique_frames` writes stills, ffmpeg frame outputs, `contact_sheet.png`,
+  `index.csv`, `survivors.csv` and `manifest.csv` through temp siblings and
+  replace. A failed thumbnail extraction removes that source's partial
+  frame files; other sources stay untouched.
+- Trash moves clean up a partial destination when the move fails (source
+  untouched), and a failed manifest write removes the temp manifest.
+- On ENOSPC the prep CLIs (`unique_frames`, `crop_sweep`) print
+  `error: disk full - free space and retry (...)` and exit non-zero; other
+  OSErrors still propagate. The dataset page cleanup actions (downloads,
+  .scratch, checkpoints, finished work dirs) can free space, and originals
+  moved by the crop sweep stay restorable.

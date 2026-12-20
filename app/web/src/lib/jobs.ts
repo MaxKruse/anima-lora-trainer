@@ -112,7 +112,11 @@ export function errorHint(kind: string, error: string | null): string | null {
   if (isOomError(error)) {
     return "CUDA out of memory - lower the batch size and retry.";
   }
-  if (/No space left|disk full|not enough space|ENOSPC/i.test(error)) {
+  if (
+    /No space left|disk full|not enough space|ENOSPC|ERROR_DISK_FULL|Disk quota exceeded/i.test(
+      error,
+    )
+  ) {
     return "The disk is full - free space and retry.";
   }
   if (/base model|Missing or incomplete/i.test(error)) {
