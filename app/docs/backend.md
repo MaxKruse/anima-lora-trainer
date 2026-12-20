@@ -18,13 +18,16 @@ Run from the repo root:
 - `paths.py` - `check_dataset_name` (traversal guard used by every route that
   accepts a dataset name) and `dataset_dir` (guard + 404).
 - `routers/datasets_api.py` - dataset list/status/images/file/caption/validate/open.
-- `routers/training.py` - `/defaults` preview and `/train` start plus run-plan
-  argument construction.
+- `routers/training.py` - `/defaults` preview and `/train` start plus
+  run-plan argument construction and the readiness gate.
 - `routers/prep.py` - prep command construction, preflight rules and the
   chained prep runner (`_start_prep_chain`).
 - `routers/download.py` - download start; on success chains
   extract -> cluster -> materialize -> dedupe(`img/`, applied) and opens `img/`.
 - `routers/jobs_api.py` - `/jobs` list, cancel, SSE stream.
+- `routers/settings_api.py` - `/settings` (GET/PUT), `/preflight`, `/about`.
+- `routers/models_api.py` - `/models` registry, `/models/hub` metadata,
+  `/models/download` job start with the disk preflight.
 - `datasets.py` - dataset scan, image listing, caption read/write, safe
   dataset-relative path resolution. It caches image dimensions keyed by
   `(path, mtime_ns, size)` because the grid polls every 3s.
@@ -36,6 +39,17 @@ Run from the repo root:
 - `platform_open.py` - open a folder in Explorer/Finder/xdg-open.
 - `stdio.py` - `force_utf8_stdio()` called at `main.py` import for consoles
   coding mismatches; also sets `PYTHONIOENCODING=utf-8` for job children.
+- `settings.py` - the versioned `config.json` store (schema_version, strict
+  validation, atomic writes, legacy migration, unknown-key preservation).
+  The backend is the single writer at runtime (docs/adr/0001).
+- `preflight.py` - the seven setup checks (gpu/disk/uv/webview2/env/models/
+  datasets) and the training gate (`train_gate_blockers`).
+- `base_models.py` - the base model registry, hub metadata (cached), and
+  the error classification shared by the downloader.
+- `model_download.py` - the resumable downloader CLI run as a job
+  (`python -m app.backend.model_download`; docs/adr/0002).
+- `about.py` - the About facts (app version, engine commit, Python,
+  torch/CUDA, uv.lock hash), computed once and cached.
 
 ## Job lifecycle and contracts
 
@@ -75,10 +89,46 @@ Run from the repo root:
 - `POST /api/train` - validation-gated, one GPU; optional `runs[]` plan
   serialized to `--run-plan` for independent A/B/C runs with per-run
   max_steps/learning_rate; flat/plan conflicts and duplicate labels are 400s.
+  Also readiness-gated: missing/incomplete base models, an unusable
+  environment or critically low disk answer 400 with the concrete
+  conditions before any job starts.
 - `POST /api/download` - dataset name must match `DATASET_NAME_PATTERN` and have
   no existing data; chains prep on completion as described above.
 - `POST /api/prep` - chained stages, eager all-stage preflight.
 - `GET /api/jobs`, `GET /api/jobs/<id>/stream`, `POST /api/jobs/<id>/cancel`.
+- `GET /api/settings`, `PUT /api/settings` - the versioned config.json
+  store. PUT takes a partial update of the owned keys (`dataset_dir`,
+  `models_dir`, `download`, `training`, `ui`), rejects unknown keys and
+  wrong types with 400s, writes atomically, preserves keys the app does
+  not own, and answers with `restart_required` (currently only
+  `dataset_dir`: the datasets root is fixed at startup).
+- `GET /api/preflight` - the setup checks (`ok`/`warning`/`blocking` with
+  one next action each) plus `ready`, `train_ready` and `train_blockers`.
+- `GET /api/about` - app version (`ANIMA_APP_VERSION`, injected by the
+  shell), sd-scripts engine commit, Python, torch/CUDA, uv.lock hash.
+- `GET /api/models` - the three base files under the resolved models dir
+  (`present`/`incomplete`/`missing`, sizes, `downloading` flag);
+  `GET /api/models/hub` - expected sizes/sha256 from the hub API (cached
+  10 min, nulls offline); `POST /api/models/download` - disk preflight
+  then a `models` job running the resumable downloader.
+
+## Settings and environment wiring
+
+- `config.json` lives in the app data root and is owned by the backend
+  (docs/adr/0001-config-ownership.md). The desktop shell reads it
+  read-only at startup and hands the backend `ANIMA_DATASETS_DIR`,
+  `ANIMA_DATA_DIR` and `ANIMA_APP_VERSION`.
+- `config.DATASETS_DIR` is bound once at startup: `ANIMA_DATASETS_DIR`
+  env, else the settings `dataset_dir`, else the repo's `datasets/`.
+  Changing the setting needs an app restart (the API says so).
+- `config.models_dir()` re-resolves per call (docs/adr/0003):
+  `ANIMA_MODELS_DIR` env (dev/CLI override - the shell never sets it) >
+  settings `models_dir` > `ANIMA_DATA_DIR/models` > the repo's `models/`.
+  `scripts/train.py` honors the same variable, so the fail-fast check
+  and the training run agree.
+- The env preflight compares `<venv>/.anima-sync-stamp` (written by the
+  shell after a bundled `uv sync`) against the sha256 of `uv.lock`; a
+  stamp-less venv (dev) is checked by existence only.
 
 ## Naming rules
 

@@ -75,7 +75,13 @@ lora-train --type character --dataset datasets/my-char/ --validate
 
 ### Model Setup
 
-Download these base models into the `models/` directory - all three live in one repo, [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima), under `split_files/`:
+In the Studio app this step is automatic: on first start the setup
+checklist offers **Download base models** (Settings → Base models), which
+fetches all three files resumable and hash-verified into the app's models
+folder. Placing them by hand works too - the app re-checks on demand.
+
+For CLI use, download these base models into the `models/` directory - all
+three live in one repo, [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima), under `split_files/`:
 
 | Model | Directory | File | Repo path |
 |-------|-----------|------|-----------|
@@ -141,7 +147,7 @@ powershell -ExecutionPolicy Bypass -File app/desktop/build.ps1
 
 The script builds the frontend, both sidecars, and the desktop shell, then bundles `Anima Studio_<version>_x64-setup.exe`. It preflights every bundled resource first, so a missing source fails with a clear error instead of a broken installer.
 
-**Requirement: [uv](https://docs.astral.sh/uv/).** The installer is self-contained - it ships the whole app runtime - and sets up its own Python environment with uv. The first launch downloads the PyTorch/CUDA stack (~3-4 GB, one-time; the app shows live progress). If uv is missing, the app tells you how to install it instead of failing obscurely. Everything the app writes lives under `%LOCALAPPDATA%\Anima Studio` - the same folder as the install: datasets (root configurable via `config.json` there), logs, the Python environment, and the WebView2 cache. The base models are *not* part of the installer: download them as described in [Model Setup](#model-setup); when they are missing, training fails immediately and names the exact files and paths it needs.
+**Requirement: [uv](https://docs.astral.sh/uv/).** The installer is self-contained - it ships the whole app runtime - and sets up its own Python environment with uv. The first launch downloads the PyTorch/CUDA stack (~3-4 GB, one-time; the app shows live progress). If uv is missing, the app tells you how to install it instead of failing obscurely. Everything the app writes lives under `%LOCALAPPDATA%\Anima Studio` - the same folder as the install: datasets (root configurable in the app's Settings), logs, the Python environment, and the WebView2 cache. On first start a setup checklist walks you through the rest (GPU, disk, environment, base models) - the base models are *not* part of the installer, but the app downloads them for you (resumable, hash-verified); see [Model Setup](#model-setup). Training is gated on this readiness, so it never fails on missing models without the app saying so first.
 
 Running from a repo checkout instead of the installer: the app uses the checkout's own `.venv` (via `uv run`) and finds it through the `ANIMA_ROOT` env var or the current working directory.
 

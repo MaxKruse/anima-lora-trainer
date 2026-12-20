@@ -1,6 +1,6 @@
 # Roadmap to 1.0
 
-Status: working document. Current release: **0.10.0**. Target: **1.0.0**.
+Status: working document. Current release: **0.11.0**. Target: **1.0.0**.
 
 This document is the plan for what Anima Studio needs before it can be called
 1.0.0. It is a brainstorm turned into milestones: what 1.0 promises, what is
@@ -90,7 +90,7 @@ the app.
 
 #### Settings page and settings store
 
-- [ ] Define a versioned `config.json` schema (`schema_version` first).
+- [x] Define a versioned `config.json` schema (`schema_version` first).
   Keys to support:
   - `dataset_dir` (existing)
   - `models_dir` (optional override; default `<data root>\models`)
@@ -98,22 +98,22 @@ the app.
     current download defaults: 2400/min, 1000 files)
   - `training`: default `type`, default `batch_size`, default `preset`
   - `ui`: last selected dataset, last active page (optional)
-- [ ] Backend owns reading/writing settings through `GET /api/settings` and
+- [x] Backend owns reading/writing settings through `GET /api/settings` and
       `PUT /api/settings` (atomic write, schema validation, reject unknown
       keys or unknown key types with clear 400s). The desktop shell reads the
       same file at startup for `dataset_dir` and env wiring.
-- [ ] Settings page in the nav: dataset folder picker, models folder, download
+- [x] Settings page in the nav: dataset folder picker, models folder, download
       limits, default training type/batch size, About section (app version,
       engine commit, Python, torch/CUDA versions).
-- [ ] Migration: existing hand-written `config.json` without
+- [x] Migration: existing hand-written `config.json` without
       `schema_version` is accepted as version 1; never overwrite keys the app
       does not own.
-- [ ] Tests: settings round-trip, invalid input, atomic write, shell still
+- [x] Tests: settings round-trip, invalid input, atomic write, shell still
       resolves `dataset_dir` from the same file.
 
 #### First-run checks and onboarding
 
-- [ ] Preflight checks surfaced in a first-run panel (and reachable later
+- [x] Preflight checks surfaced in a first-run panel (and reachable later
       from Settings -> Diagnostics):
   - NVIDIA GPU present and driver version (`nvidia-smi`, fallback warning)
   - free disk space on the data drive (threshold at least ~15 GB for env +
@@ -124,38 +124,38 @@ the app.
   - env synced (venv exists and matches `uv.lock` hash)
   - base models present and size-verified
   - dataset dir writable
-- [ ] Each check reports ok / warning / blocking with one clear next action.
-- [ ] Gate training Start on models and env readiness with an inline link
+- [x] Each check reports ok / warning / blocking with one clear next action.
+- [x] Gate training Start on models and env readiness with an inline link
       to the setup action instead of a failure that only shows up in the job
       log.
-- [ ] First-run flow: on first start (no config, no models) show a setup
+- [x] First-run flow: on first start (no config, no models) show a setup
       checklist instead of an empty Datasets page. Dismissible, resumable,
       never blocks manual navigation.
 - [ ] Acceptance: clean VM, install -> setup checklist all green, no terminal.
 
 #### Base model manager
 
-- [ ] Backend model registry: `GET /api/models` returns the three expected
+- [x] Backend model registry: `GET /api/models` returns the three expected
       files (paths from `scripts/constants.py`), present/missing state, sizes,
       expected sizes/hashes, target directory.
-- [ ] Fetch from Hugging Face `circlestone-labs/Anima` into the models dir
+- [x] Fetch from Hugging Face `circlestone-labs/Anima` into the models dir
       with live progress. Proposed approach: `huggingface_hub` as a uv
       dependency, or a small resumable HTTP client if depending on the hub
       client for only three files is undesired. Decide before implementing.
-- [ ] Progress reporting as a job (reuse job records + SSE): one or both
+- [x] Progress reporting as a job (reuse job records + SSE): one or both
       files shown per-file with downloaded/total bytes and speed; cancel
       stops cleanly; partial files resume; finished files are verified
       (size first, sha256 from the hub metadata when available; on mismatch
       re-download and report).
-- [ ] Disk-space preflight before download; failure copy for no network,
+- [x] Disk-space preflight before download; failure copy for no network,
       proxy/DNS failure, 404/repo moved, hash mismatch, disk full.
-- [ ] Models folder resolved to the data root for installed builds (and
+- [x] Models folder resolved to the data root for installed builds (and
       `ANIMA_MODELS_DIR` or equivalent for dev/CLI overrides) so training
       finds what the manager downloaded. `scripts/train.py` keeps its fail-fast
       check and README instructions.
-- [ ] Manual fallback: users can still place files by hand; Settings shows
+- [x] Manual fallback: users can still place files by hand; Settings shows
       the expected paths and a "re-check" button.
-- [ ] Tests: mocked hub listing/download (no network in CI), resume logic,
+- [x] Tests: mocked hub listing/download (no network in CI), resume logic,
       verification failure, cancel, missing-dir creation.
 - [ ] Acceptance: on a clean VM the model download finishes or reports a
       precise, actionable error; training start never fails on missing models
@@ -391,17 +391,17 @@ short ADR under `docs/` (or a section here).
 3. **Update mechanism**: auto-update (Tauri updater, signed manifest) or a
    manual "update available" notice? Needs an update signing key and a
    reliable release cadence.
-4. **Config ownership**: backend writes settings and shell reads them at
-   startup (recommended, one writer during runtime), or shell owns the file
-   and the backend gets env vars only? Whichever is chosen, define the
-   startup order and the "changed folder requires restart?" behavior.
-5. **Model download implementation**: `huggingface_hub` dependency vs. a
-   small direct downloader. The hub client gives resume, hash verification
-   and repo metadata; the direct client avoids a runtime dependency and
-   works from a signed-off URL list.
-6. **Model storage**: download into the data root by default and allow
-   moving/pointing to an existing models folder usercase, or keep `models/`
-   next to the install? Keep one default plus an override.
+4. ~~**Config ownership**~~ - decided in 0.11: backend is the single writer
+   of a versioned `config.json`, shell reads it read-only at startup;
+   `dataset_dir` changes need a restart, `models_dir` does not. See
+   [ADR 0001](adr/0001-config-ownership.md).
+5. ~~**Model download implementation**~~ - decided in 0.11: small direct
+   downloader as a job (exact progress/resume/cancel semantics, one
+   injectable HTTP layer for network-free tests); sizes/hashes come from
+   the hub API, never hardcoded. See [ADR 0002](adr/0002-model-download-implementation.md).
+6. ~~**Model storage**~~ - decided in 0.11: one default (`<data root>\models`
+   installed, `<repo>\models` dev) plus the `models_dir` setting and
+   `ANIMA_MODELS_DIR` override. See [ADR 0003](adr/0003-model-storage.md).
 7. **Frozen contract set at 1.0**: is the CLI (`scripts/train.py`) part of
    the 1.0 contract or only the app? Recommended: freeze both, since
    `training_config.json` already promises CLI reproducibility.

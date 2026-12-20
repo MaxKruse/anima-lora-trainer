@@ -21,6 +21,12 @@ invariants below when touching them.
 4. Spawn the backend, wait for `/api/health` (child exit is detected via the
    shell event stream closing), then navigate the window to
    `http://127.0.0.1:10200`.
+   The backend child receives `ANIMA_DATASETS_DIR` (resolved from
+   `config.json`, created if absent), `ANIMA_DATA_DIR` (the app data root -
+   the backend resolves the models directory from it, settings first; the
+   shell deliberately never sets `ANIMA_MODELS_DIR`, so a settings change
+   applies without a restart - docs/adr/0001/0003) and `ANIMA_APP_VERSION`
+   (the crate version; the About panel shows it).
 5. Watch the child: a crash is respawned with 2/4/8s backoff, up to
    `MAX_FAILED_STARTS` (3) starts that do not stay healthy >=30s. After that
    the webview shows an error page with a **Retry** button (`retry_backend`
@@ -41,6 +47,11 @@ the repo root is `../../../`).
   `SYNC_CHILD` + taskkill. Then it runs
   `uv run --frozen -m app.backend.main` (frozen: the installed lock is never
   rewritten).
+  After a successful sync the shell writes `<venv>\.anima-sync-stamp` with
+  the sha256 of `uv.lock` (`file_sha256`/`write_sync_stamp` in
+  `runtime.rs`); the backend's env preflight compares it against the
+  current lock to flag a stale environment. A stamp-less venv (dev
+  checkouts) is checked by existence only.
 - Dev roots (`ANIMA_ROOT` / CWD / default) keep the old behavior: plain
   `uv run -m app.backend.main` maintains the repo's own `.venv`.
 - Gotcha: the install dir itself passes the CWD check (bundled resources
@@ -79,7 +90,10 @@ the repo root is `../../../`).
   resolve against the config dir) and handed to the backend as
   `ANIMA_DATASETS_DIR`; default `%LOCALAPPDATA%\Anima Studio\datasets`. The
   backend (`config.py`) honors the variable and falls back to the repo's
-  `datasets/` when absent (manual runs).
+  `datasets/` when absent (manual runs). Since 0.11 the backend owns
+  `config.json` (versioned, written through `PUT /api/settings` -
+  docs/adr/0001-config-ownership.md); the shell only reads it, so
+  `resolve_dataset_dir` must keep tolerating the added keys.
 - **App data root**: everything the app writes lives under
   `%LOCALAPPDATA%\Anima Studio` - the same folder the NSIS installer uses
   (productName). Contents: `datasets/`, `logs/`, `config.json`, `venv/`,
@@ -94,5 +108,10 @@ the repo root is `../../../`).
   Tauri otherwise forces the WebView2 cache into the identifier's data dir,
   and the config only accepts relative paths under `%LOCALAPPDATA%\<window
   label>`.
-- The base models (`models/`, resolved by `scripts/train.py` relative to the
-  runtime root) also live in that folder for installed builds.
+- The base models live in `<app data>\models` for installed builds: the
+  backend resolves them from the settings `models_dir`, then
+  `ANIMA_DATA_DIR\models`, then the repo's `models/` (docs/adr/0003), and
+  passes `ANIMA_MODELS_DIR` to training jobs so `scripts/train.py` finds
+  exactly what the in-app model manager downloaded. They are not bundled;
+  the Settings page downloads them (resumable, verified) or the user places
+  them by hand per README Model Setup.

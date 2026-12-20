@@ -38,6 +38,12 @@ proxies `/api` to `127.0.0.1:10200`.
   log and cancel (shows "Cancelling...") are available. If the stream drops,
   the detail falls back to the 2s list poll without letting stale snapshots
   overwrite fresher state.
+- **Settings** (`pages/Settings.tsx`) - the setup checklist (shared
+  `components/SetupChecklist.tsx`), dataset/models folder settings with
+  resolved paths and the restart notice, the base model manager (per-file
+  state + expected sizes, download-missing, re-check), download and
+  training defaults, and the About panel. Saving PUTs only the changed
+  top-level keys and surfaces `restart_required`.
 
 ## Shared behavior
 
@@ -54,6 +60,20 @@ proxies `/api` to `127.0.0.1:10200`.
   monotonic `LatestGate` used to discard stale async results.
 - `lib/usePolling.ts` runs immediately and every interval, paused while
   `document.hidden`.
+- `lib/setup.ts` holds the 0.11 pure helpers (`checkTone`, `formatBytes`,
+  `isFirstRun`, `missingModelKeys`, `queryHint`, `setupInstructions`);
+  `components/SetupChecklist.tsx` renders the preflight checks with their
+  status chips and copyable install instructions (the webview has no
+  external-link permission, so fixes are selectable text, never links).
+- First run: while the backend owns no config file and the models are
+  missing, the Datasets page shows the setup checklist above the grid -
+  dismissible (sticky `anima-studio:setup-dismissed`), resumable (state
+  always comes from `/api/preflight`), never blocking manual navigation.
+- The Train page gates Start on `/api/preflight` `train_ready` (the same
+  gate POST /api/train enforces) with an Open Settings action, and seeds
+  type/batch-size/default-preset from `/api/settings` on a fresh draft;
+  the Download page fills rate/max-files and the query hint from
+  settings. A saved draft always wins over the settings defaults.
 - The App header polls `/api/jobs` and shows a running-job indicator (label,
   extra count, elapsed) linking to Jobs; transitions from active to terminal
   produce dismissible completion toasts. Nav buttons expose `aria-current`.
