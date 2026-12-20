@@ -1,5 +1,6 @@
 """Constants and defaults for LoRA training."""
 
+import os
 from pathlib import Path
 
 # ── Project root ─────────────────────────────────────────────────────────
@@ -65,6 +66,27 @@ MODEL_PATHS = {
     "vae": "models/vae/qwen_image_vae.safetensors",
     "text_encoder": "models/text_encoder/qwen_3_06b_base.safetensors",
 }
+
+
+def model_paths(root: Path | None = None) -> dict[str, Path]:
+    """Absolute base-model paths for a runtime root.
+
+    ANIMA_MODELS_DIR (set by the Studio backend from the app settings,
+    docs/adr/0003-model-storage.md) replaces the <root>/models directory;
+    the subfolder layout underneath is unchanged, so manual placement and
+    the in-app model manager agree. An explicit *root* argument (tests,
+    tooling) wins over the environment override.
+    """
+    if root is None:
+        override = os.environ.get("ANIMA_MODELS_DIR")
+        if override:
+            base = Path(override)
+            return {
+                key: base / Path(rel).relative_to("models")
+                for key, rel in MODEL_PATHS.items()
+            }
+        root = PROJECT_ROOT
+    return {key: root / rel for key, rel in MODEL_PATHS.items()}
 
 # ── Image extensions ─────────────────────────────────────────────────────
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tiff", ".tif", ".jfif", ".jif"}

@@ -43,7 +43,7 @@ from scripts.cli_args import (  # noqa: E402
 )
 from scripts.constants import (  # noqa: E402
     IMAGE_EXTENSIONS,
-    MODEL_PATHS,
+    model_paths,
 )
 from scripts.naming import (  # noqa: E402
     PLAN_RUN_LABELS,
@@ -378,9 +378,12 @@ def _build_kohya_args(
     """Build the kohya-ss Namespace for the single training run."""
     p = params
     args = kohya_parser.parse_args([])
-    args.pretrained_model_name_or_path = MODEL_PATHS["diffusion_model"]
-    args.qwen3 = MODEL_PATHS["text_encoder"]
-    args.vae = MODEL_PATHS["vae"]
+    # Absolute paths: ANIMA_MODELS_DIR (the app's models-dir override) must
+    # also redirect what kohya loads, not just the preflight check.
+    models = model_paths()
+    args.pretrained_model_name_or_path = str(models["diffusion_model"])
+    args.qwen3 = str(models["text_encoder"])
+    args.vae = str(models["vae"])
     args.dataset_config = p["dataset_config"]
     args.output_dir = p["output_dir"]
     args.output_name = phase_output_name
@@ -891,15 +894,10 @@ def _run_single(
 
 def missing_base_models(root: Path | None = None) -> list[str]:
     """Absolute paths of the base model files absent under `root` (default:
-    the project root). Empty when all three are in place. A fresh install
-    without them would otherwise die deep inside kohya, so main() fails fast
-    on this list instead."""
-    root = _project_root if root is None else root
-    return [
-        str(root / rel)
-        for rel in MODEL_PATHS.values()
-        if not (root / rel).is_file()
-    ]
+    the project root, or ANIMA_MODELS_DIR when set). Empty when all three
+    are in place. A fresh install without them would otherwise die deep
+    inside kohya, so main() fails fast on this list instead."""
+    return [str(path) for path in model_paths(root).values() if not path.is_file()]
 
 
 def main() -> None:
