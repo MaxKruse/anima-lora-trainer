@@ -1,7 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type JobView } from "../api";
+import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
 import Sparkline from "../components/Sparkline";
 import { readableError } from "../lib/errors";
+import {
+  appendLogLine,
+  classifyEventId,
+  formatDuration,
+  isActiveStatus,
+  isTerminalStatus,
+  mergeJobView,
+} from "../lib/jobs";
+import { usePolling } from "../lib/usePolling";
 
 export default function Jobs({
   openJob,
@@ -11,24 +21,31 @@ export default function Jobs({
   onOpenChange: (id: string | null) => void;
 }) {
   const [jobs, setJobs] = useState<JobView[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    const load = () => api.jobs().then(setJobs).catch(() => {});
-    load();
-    const timer = setInterval(load, 2000);
-    return () => clearInterval(timer);
+  const load = useCallback(() => {
+    api
+      .jobs()
+      .then((list) => {
+        setJobs(list);
+        setError(null);
+      })
+      .catch((e) => setError(readableError(e)));
   }, []);
+  usePolling(load, 2000);
 
+  if (!jobs && error) return <ErrorBox message={error} onRetry={load} />;
   if (!jobs) return <div className="text-muted">Loading…</div>;
   if (jobs.length === 0)
     return (
-      <div className="text-sm text-muted">
+      <EmptyState>
         No jobs yet. Downloads, prep, and training runs appear here.
-      </div>
+      </EmptyState>
     );
 
   return (
     <div className="space-y-2">
+      {error && <ErrorBanner message={error} />}
       {jobs.map((j) => (
         <JobRow
           key={j.id}
@@ -41,17 +58,31 @@ export default function Jobs({
   );
 }
 
-function statusColor(status: string): string {
+function statusTextClass(status: string): string {
   switch (status) {
-    case "running":
     case "starting":
-      return "var(--color-accent)";
+    case "running":
+      return "text-accent";
     case "completed":
-      return "var(--color-ok)";
+      return "text-ok";
     case "cancelled":
-      return "var(--color-warn)";
+      return "text-warn";
     default:
-      return "var(--color-danger)";
+      return "text-danger";
+  }
+}
+
+function statusDotClass(status: string): string {
+  switch (status) {
+    case "starting":
+    case "running":
+      return "bg-accent";
+    case "completed":
+      return "bg-ok";
+    case "cancelled":
+      return "bg-warn";
+    default:
+      return "bg-danger";
   }
 }
 
@@ -67,14 +98,20 @@ function JobRow({
   const active = job.runs[0] ?? null;
   const pct =
     active && active.total > 0 ? Math.min(100, (active.step / active.total) * 100) : 0;
-  const running = job.status === "running" || job.status === "starting";
+  const running = isActiveStatus(job.status);
+  const elapsed = formatDuration(
+    (job.finished_at ?? Date.now() / 1000) - job.started_at,
+  );
 
   return (
     <div className="panel overflow-hidden">
-      <button className="flex w-full cursor-pointer items-center gap-3 p-3 text-left" onClick={onToggle}>
+      <button
+        className="flex w-full cursor-pointer items-center gap-3 p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
+        onClick={onToggle}
+        aria-expanded={open}
+      >
         <span
-          className="h-2.5 w-2.5 shrink-0 rounded-full"
-          style={{ background: statusColor(job.status) }}
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass(job.status)}`}
         />
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm">
@@ -88,13 +125,20 @@ function JobRow({
             )}
           </span>
           <span className="block text-xs text-muted">
-            {job.dataset} · {new Date(job.started_at * 1000).toLocaleTimeString()}
+            {job.dataset} · {new Date(job.started_at * 1000).toLocaleTimeString()} ·{" "}
+            {elapsed}
             {job.chain &&
               ` · stage ${job.chain.index + 1}/${job.chain.stages.length}: ${job.chain.stages[job.chain.index]}`}
-            {active && running ? ` · ${active.step}/${active.total} (phase ${active.phase + 1}/${active.phase_count})` : ""}
+            {active && running
+              ? ` · ${active.step}/${active.total}${
+                  active.phase_count > 1
+                    ? ` (phase ${active.phase + 1}/${active.phase_count})`
+                    : ""
+                }`
+              : ""}
           </span>
           {job.chain?.error && (
-            <span className="block truncate text-xs" style={{ color: "var(--color-danger)" }}>
+            <span className="block truncate text-xs text-danger">
               {job.chain.error}
             </span>
           )}
@@ -106,11 +150,12 @@ function JobRow({
             </div>
           </div>
         )}
-        <span className="chip shrink-0" style={{ color: statusColor(job.status) }}>
+        <span className={"chip shrink-0 " + statusTextClass(job.status)}>
           {job.status}
         </span>
-        {open && <span className="shrink-0 text-xs text-muted">▴</span>}
-        {!open && <span className="shrink-0 text-xs text-muted">▾</span>}
+        <span className="shrink-0 text-xs text-muted" aria-hidden="true">
+          {open ? "▴" : "▾"}
+        </span>
       </button>
       {open && <JobDetail job={job} />}
     </div>
@@ -119,77 +164,127 @@ function JobRow({
 
 function JobDetail({ job }: { job: JobView }) {
   const [live, setLive] = useState<JobView>(job);
-  const [logs, setLogs] = useState<string[]>(job.log_tail);
+  const [logs, setLogs] = useState<string[]>([]);
+  const [streamClosed, setStreamClosed] = useState(false);
+  const [cancelMsg, setCancelMsg] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [autoScroll, setAutoScroll] = useState(true);
+  const [now, setNow] = useState(() => Date.now());
   const logRef = useRef<HTMLPreElement>(null);
 
+  // Open the stream at cursor 0: the server replays the retained ring
+  // (logs + statuses), then continues live. Events carry `id: <seq>`, so a
+  // dropped connection reconnects with Last-Event-ID and does not replay.
   useEffect(() => {
     setLive(job);
-    setLogs(job.log_tail);
-    // Start the replay after the seeded tail so log lines are not
-    // duplicated (the poll seed and the replay cover the same ring).
-    const es = new EventSource(api.jobStreamUrl(job.id, job.event_count));
+    setLogs([]);
+    setStreamClosed(false);
+    let lastSeq = 0;
+    const es = new EventSource(api.jobStreamUrl(job.id));
     es.onmessage = (e) => {
-      const ev = JSON.parse(e.data) as { type: string; line?: string; view?: JobView };
-      if (ev.type === "log" && ev.line !== undefined) {
-        setLogs((prev) => {
-          const next = [...prev, ev.line!];
-          return next.length > 600 ? next.slice(-600) : next;
-        });
+      const gate = classifyEventId(lastSeq, e.lastEventId);
+      lastSeq = gate.seq;
+      if (!gate.accept) return;
+      let ev: { type?: string; line?: string; view?: JobView };
+      try {
+        ev = JSON.parse(e.data);
+      } catch {
+        return;
+      }
+      if (ev.type === "log" && typeof ev.line === "string") {
+        const line = ev.line;
+        setLogs((prev) => appendLogLine(prev, line, 2000));
       } else if (ev.type === "status" && ev.view) {
-        // 1 Hz status events carry no curves (sent every 4th tick); keep
-        // the last ones instead of blanking them.
         const view = ev.view;
-        setLive((prev) => ({
-          ...view,
-          loss: view.loss.length > 0 ? view.loss : prev.loss,
-          lr: view.lr.length > 0 ? view.lr : prev.lr,
-        }));
+        setLive((prev) => mergeJobView(prev, view));
       } else if (ev.type === "done") {
         es.close();
+        setStreamClosed(true);
       }
     };
+    es.onerror = () => {
+      // Fall back to the 2s list poll instead of an EventSource retry loop
+      // that would replay the same cursor forever against a dead backend.
+      es.close();
+      setStreamClosed(true);
+    };
     return () => es.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job.id]);
+
+  // While the stream is down the poll snapshot keeps the detail current,
+  // but never let an older poll overwrite fresher SSE state.
+  useEffect(() => {
+    if (!streamClosed) return;
+    setLive((prev) =>
+      job.event_count >= prev.event_count ? mergeJobView(prev, job) : prev,
+    );
+  }, [job, streamClosed]);
 
   useEffect(() => {
     const el = logRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [logs]);
+    if (el && autoScroll) el.scrollTop = el.scrollHeight;
+  }, [logs, autoScroll]);
 
-  const running = live.status === "running" || live.status === "starting";
-  const [cancelMsg, setCancelMsg] = useState<string | null>(null);
+  const running = isActiveStatus(live.status);
+
+  useEffect(() => {
+    if (!running) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
+
+  useEffect(() => {
+    if (isTerminalStatus(live.status)) setCancelling(false);
+  }, [live.status]);
+
   const cancel = async () => {
+    if (cancelling) return;
     try {
       await api.cancelJob(job.id);
-      setCancelMsg("cancel requested");
+      setCancelling(true);
+      setCancelMsg("cancel requested - waiting for the process to stop");
     } catch (e) {
       setCancelMsg(readableError(e));
     }
   };
 
-  // Cap an expanded job at 80% of the viewport height and scroll inside
-  // it, instead of letting long logs push the whole page down.
+  const copyLog = async () => {
+    try {
+      await navigator.clipboard.writeText(logs.join("\n"));
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch (e) {
+      setCancelMsg(readableError(e));
+    }
+  };
+
+  const elapsed = formatDuration(
+    ((live.finished_at ?? now / 1000) as number) - live.started_at,
+  );
+
   return (
     <div className="max-h-[80vh] overflow-y-auto border-t border-border p-3">
       <div className="flex flex-wrap items-center gap-3">
+        <span className="text-xs text-muted">
+          started {new Date(live.started_at * 1000).toLocaleString()} · elapsed {elapsed}
+        </span>
         {live.runs.map((r) => {
           const p = r.total > 0 ? Math.min(100, (r.step / r.total) * 100) : 0;
           return (
             <div key={r.name} className="w-64">
               <div className="flex justify-between text-xs">
-                <span className="font-mono truncate">{r.name}</span>
-                <span className="text-muted">
+                <span className="truncate font-mono">{r.name}</span>
+                <span className={statusTextClass(r.status)}>
                   {r.status}
-                  {r.phase_count > 0 ? ` · p${r.phase + 1}/${r.phase_count}` : ""}
+                  {r.phase_count > 1 ? ` · p${r.phase + 1}/${r.phase_count}` : ""}
                 </span>
               </div>
               <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-track">
                 <div
-                  className="h-full"
-                  style={{
-                    width: `${p}%`,
-                    background: statusColor(r.status === "running" ? "running" : r.status),
-                  }}
+                  className={`h-full ${statusDotClass(r.status)}`}
+                  style={{ width: `${p}%` }}
                 />
               </div>
               <div className="mt-0.5 text-[11px] text-muted">
@@ -200,10 +295,18 @@ function JobDetail({ job }: { job: JobView }) {
           );
         })}
         <div className="ml-auto flex items-center gap-2">
-          {cancelMsg && <span className="text-xs text-warn">{cancelMsg}</span>}
-          {running && !job.disk_job && (
-            <button className="btn btn-sm btn-danger" onClick={cancel}>
-              Cancel
+          {cancelMsg && (
+            <span className="text-xs text-warn" role="status">
+              {cancelMsg}
+            </span>
+          )}
+          {running && !live.disk_job && (
+            <button
+              className="btn btn-sm btn-danger"
+              onClick={() => void cancel()}
+              disabled={cancelling}
+            >
+              {cancelling ? "Cancelling…" : "Cancel"}
             </button>
           )}
         </div>
@@ -216,13 +319,13 @@ function JobDetail({ job }: { job: JobView }) {
           {live.kind === "train" && !live.disk_job && (
             <>
               <div className="panel p-3">
-                <div className="label">Loss (current phase)</div>
+                <div className="label">Loss (current run)</div>
                 <div className="mt-2">
                   <Sparkline points={live.loss} />
                 </div>
               </div>
               <div className="panel p-3">
-                <div className="label">LR (current phase)</div>
+                <div className="label">LR (current run)</div>
                 <div className="mt-2">
                   <Sparkline
                     points={live.lr}
@@ -244,13 +347,50 @@ function JobDetail({ job }: { job: JobView }) {
           )}
         </div>
         <div className="panel flex flex-col p-3">
-          <div className="label">Log</div>
+          <div className="flex items-center gap-2">
+            <div className="label">Log</div>
+            {!autoScroll && (
+              <button
+                className="btn btn-sm"
+                onClick={() => {
+                  setAutoScroll(true);
+                  const el = logRef.current;
+                  if (el) el.scrollTop = el.scrollHeight;
+                }}
+              >
+                Follow output
+              </button>
+            )}
+            <button
+              className="btn btn-sm ml-auto"
+              onClick={() => void copyLog()}
+              disabled={logs.length === 0}
+            >
+              {copied ? "Copied" : "Copy log"}
+            </button>
+          </div>
           <pre
             ref={logRef}
+            onScroll={() => {
+              const el = logRef.current;
+              if (!el) return;
+              const atBottom =
+                el.scrollHeight - el.scrollTop - el.clientHeight < 12;
+              if (atBottom !== autoScroll) setAutoScroll(atBottom);
+            }}
             className="mt-2 h-48 min-h-0 flex-1 overflow-auto whitespace-pre-wrap bg-bg p-2 font-mono text-[11px] leading-relaxed text-fg"
           >
-            {logs.length ? logs.join("\n") : "(no output yet)"}
+            {logs.length
+              ? logs.join("\n")
+              : streamClosed
+                ? "(no output)"
+                : "(replaying output…)"}
           </pre>
+          {streamClosed && !isTerminalStatus(live.status) && (
+            <p className="mt-1 text-[11px] text-warn">
+              live stream disconnected - refreshing from poll
+            </p>
+          )}
         </div>
       </div>
     </div>

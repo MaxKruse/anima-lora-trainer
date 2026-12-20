@@ -49,7 +49,6 @@ export interface Dataset {
   validation: ValidationMarker | null;
   training_type: string | null;
   loras: Lora[];
-  chart: string | null;
   has_downloads: boolean;
   scratch: { frames: boolean; clustered: boolean };
   scratch_index: boolean;
@@ -57,8 +56,8 @@ export interface Dataset {
 
 // Same-origin in production (backend serves dist/); the Vite dev server
 // proxies /api to the backend, so no base prefix is needed in either mode.
-async function get<T>(path: string): Promise<T> {
-  const res = await fetch(`/api${path}`);
+async function get<T>(path: string, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(`/api${path}`, signal ? { signal } : undefined);
   if (!res.ok) throw new ApiError(res.status, await res.text());
   return res.json() as Promise<T>;
 }
@@ -107,7 +106,6 @@ export interface JobView {
   exit_code: number | null;
   error: string | null;
   disk_job: boolean;
-  log_tail: string[];
   event_count: number;
   chain?: JobChain | null;
 }
@@ -124,7 +122,6 @@ export interface TrainDefaults {
     steps: number;
     learning_rate: number;
     scheduler: string;
-    init_from_previous?: boolean;
   }[];
 }
 
@@ -181,9 +178,10 @@ export const api = {
   dataset: (name: string) => get<Dataset>(`/datasets/${encodeURIComponent(name)}`),
   datasetImages: (name: string) =>
     get<{ images: ImageEntry[] }>(`/datasets/${encodeURIComponent(name)}/images`),
-  datasetCaption: (name: string, p: string) =>
+  datasetCaption: (name: string, p: string, signal?: AbortSignal) =>
     get<{ caption: string | null }>(
       `/datasets/${encodeURIComponent(name)}/caption?p=${encodeURIComponent(p)}`,
+      signal,
     ),
   saveCaption: (name: string, p: string, caption: string) =>
     post<{ caption: string | null }>(

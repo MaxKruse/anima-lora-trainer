@@ -1,0 +1,78 @@
+import type { JobView } from "../api";
+
+export type JobStatusTone = "active" | "ok" | "warn" | "danger";
+
+export const isActiveStatus = (status: string): boolean =>
+  status === "starting" || status === "running";
+
+export const isTerminalStatus = (status: string): boolean =>
+  status === "completed" || status === "failed" || status === "cancelled";
+
+export function appendLogLine(prev: string[], line: string, cap = 600): string[] {
+  const next = [...prev, line];
+  return next.length > cap ? next.slice(-cap) : next;
+}
+
+/** Status snapshot events may omit curves (sent every 4th tick); keep them. */
+export function mergeJobView(prev: JobView, view: JobView): JobView {
+  return {
+    ...view,
+    loss: view.loss.length > 0 ? view.loss : prev.loss,
+    lr: view.lr.length > 0 ? view.lr : prev.lr,
+  };
+}
+
+/**
+ * SSE events carry their server seq as event id. A reconnect can replay
+ * events the client already applied; those must not duplicate log lines.
+ */
+export function classifyEventId(
+  lastSeq: number,
+  eventId: string,
+): { accept: boolean; seq: number } {
+  if (!eventId) return { accept: true, seq: lastSeq };
+  const seq = Number(eventId);
+  if (!Number.isFinite(seq)) return { accept: true, seq: lastSeq };
+  return { accept: seq > lastSeq, seq: Math.max(lastSeq, seq) };
+}
+
+export interface FinishedJobToast {
+  id: string;
+  label: string;
+  status: string;
+}
+
+/**
+ * Compare the previous status map with the latest job list and report only
+ * active -> terminal transitions (jobs that were already finished when the
+ * app opened must not toast).
+ */
+export function detectFinishedJobs(
+  previous: Record<string, string>,
+  jobs: JobView[],
+): { toasts: FinishedJobToast[]; next: Record<string, string> } {
+  const next: Record<string, string> = {};
+  const toasts: FinishedJobToast[] = [];
+  for (const job of jobs) {
+    next[job.id] = job.status;
+    const before = previous[job.id];
+    if (before && isActiveStatus(before) && isTerminalStatus(job.status)) {
+      toasts.push({ id: job.id, label: job.label, status: job.status });
+    }
+  }
+  return { toasts, next };
+}
+
+/** Human duration for a job: "45s", "2m 05s", "2h 03m". */
+export function formatDuration(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  if (total < 60) return `${total}s`;
+  if (total < 3600) {
+    const minutes = Math.floor(total / 60);
+    const rest = total % 60;
+    return `${minutes}m ${String(rest).padStart(2, "0")}s`;
+  }
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  return `${hours}h ${String(minutes).padStart(2, "0")}m`;
+}

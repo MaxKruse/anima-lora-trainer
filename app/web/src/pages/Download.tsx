@@ -1,30 +1,61 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, NumField } from "../components/fields";
 import { api, type DownloadRequest } from "../api";
 import { readableError } from "../lib/errors";
+import { isValidDatasetName } from "../lib/naming";
+import { loadStored, saveStored } from "../lib/storage";
+
+const DRAFT_KEY = "anima-studio:download-draft";
+
+const DEFAULT_OPTS = {
+  per_minute: "2400",
+  parallel: "8",
+  max_pages: "300",
+  max_files: "1000",
+  blocked_tags: "vore,gore,scat",
+  caption_file: false,
+  dryrun: false,
+};
+
+interface DownloadDraft {
+  dataset?: string;
+  query?: string;
+  opts?: Partial<typeof DEFAULT_OPTS>;
+}
+
+const loadDraft = (): DownloadDraft => {
+  const stored = loadStored<DownloadDraft | null>(DRAFT_KEY, null);
+  return stored && typeof stored === "object" ? stored : {};
+};
 
 export default function Download({ onStarted }: { onStarted: (jobId: string) => void }) {
-  const [dataset, setDataset] = useState("");
-  const [query, setQuery] = useState("");
-  const [opts, setOpts] = useState({
-    per_minute: "2400",
-    parallel: "8",
-    max_pages: "300",
-    max_files: "1000",
-    blocked_tags: "vore,gore,scat",
-    caption_file: false,
-    dryrun: false,
-  });
+  const [initial] = useState(loadDraft);
+  const [dataset, setDataset] = useState(initial.dataset ?? "");
+  const [query, setQuery] = useState(initial.query ?? "");
+  const [opts, setOpts] = useState({ ...DEFAULT_OPTS, ...(initial.opts ?? {}) });
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
 
+  useEffect(() => {
+    saveStored(DRAFT_KEY, { dataset, query, opts });
+  }, [dataset, query, opts]);
+
+  const trimmedName = dataset.trim();
+  const nameError =
+    trimmedName && !isValidDatasetName(trimmedName)
+      ? "Dataset name: letters, digits, _ - and space only, up to 64 characters."
+      : null;
+  const desktop =
+    typeof window !== "undefined" &&
+    ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
+
   const start = async () => {
-    if (!dataset.trim() || !query.trim() || starting) return;
+    if (!trimmedName || !query.trim() || starting || nameError) return;
     setStarting(true);
     setError(null);
     const num = (v: string) => (v === "" ? undefined : Number(v));
     const body: DownloadRequest = {
-      dataset: dataset.trim(),
+      dataset: trimmedName,
       query: query.trim(),
       per_minute: num(opts.per_minute),
       parallel: num(opts.parallel),
@@ -55,10 +86,13 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
             className="input mt-1 w-full"
             value={dataset}
             placeholder="e.g. trevobutevil"
+            maxLength={64}
+            aria-invalid={nameError ? true : undefined}
             onChange={(e) => setDataset(e.target.value)}
           />
-          <p className="mt-1 text-xs text-muted">
-            Files land in datasets/{dataset.trim() || "…"}/downloads/
+          <p className={`mt-1 text-xs ${nameError ? "text-danger" : "text-muted"}`}>
+            {nameError ??
+              `Files land in datasets/${trimmedName || "…"}/downloads/`}
           </p>
         </div>
 
@@ -73,10 +107,26 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
         </div>
 
         <div className="grid grid-cols-2 gap-3 border-t border-border pt-3">
-          <NumField label="rate (files/min)" value={opts.per_minute} onChange={(v) => setOpts((o) => ({ ...o, per_minute: v }))} />
-          <NumField label="parallel downloads" value={opts.parallel} onChange={(v) => setOpts((o) => ({ ...o, parallel: v }))} />
-          <NumField label="max pages" value={opts.max_pages} onChange={(v) => setOpts((o) => ({ ...o, max_pages: v }))} />
-          <NumField label="max files" value={opts.max_files} onChange={(v) => setOpts((o) => ({ ...o, max_files: v }))} />
+          <NumField
+            label="rate (files/min)"
+            value={opts.per_minute}
+            onChange={(v) => setOpts((o) => ({ ...o, per_minute: v }))}
+          />
+          <NumField
+            label="parallel downloads"
+            value={opts.parallel}
+            onChange={(v) => setOpts((o) => ({ ...o, parallel: v }))}
+          />
+          <NumField
+            label="max pages"
+            value={opts.max_pages}
+            onChange={(v) => setOpts((o) => ({ ...o, max_pages: v }))}
+          />
+          <NumField
+            label="max files"
+            value={opts.max_files}
+            onChange={(v) => setOpts((o) => ({ ...o, max_files: v }))}
+          />
           <div className="col-span-2">
             <div className="label">blocked tags (comma-separated)</div>
             <input
@@ -85,23 +135,39 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
               onChange={(e) => setOpts((o) => ({ ...o, blocked_tags: e.target.value }))}
             />
           </div>
-          <Check label="write caption .txt files" checked={opts.caption_file} onChange={(v) => setOpts((o) => ({ ...o, caption_file: v }))} />
-          <Check label="dry run (plan only)" checked={opts.dryrun} onChange={(v) => setOpts((o) => ({ ...o, dryrun: v }))} />
+          <Check
+            label="write caption .txt files"
+            checked={opts.caption_file}
+            onChange={(v) => setOpts((o) => ({ ...o, caption_file: v }))}
+          />
+          <Check
+            label="dry run (plan only)"
+            checked={opts.dryrun}
+            onChange={(v) => setOpts((o) => ({ ...o, dryrun: v }))}
+          />
         </div>
 
-        {error && <p className="text-xs text-danger">{error}</p>}
+        {error && (
+          <p className="text-xs text-danger" role="alert">
+            {error}
+          </p>
+        )}
 
         <button
           className="btn btn-primary w-full"
-          onClick={start}
-          disabled={starting || !dataset.trim() || !query.trim()}
+          onClick={() => void start()}
+          disabled={
+            starting || !trimmedName || !query.trim() || nameError !== null
+          }
         >
           {starting ? "Starting…" : opts.dryrun ? "Plan download (dry run)" : "Start download"}
         </button>
         <p className="text-xs text-muted">
-          When the download finishes, the prep pipeline runs automatically (extract - cluster -
-          materialize - dedupe) and the result folder opens. Closing the window keeps the
-          job running in the tray; quit it only via the tray menu.
+          When the download finishes, the prep pipeline runs automatically (extract -
+          cluster - materialize - dedupe). That dedupe stage is applied and deletes
+          duplicate images from img/; the result folder then opens.
+          {desktop &&
+            " Closing the window keeps the job running in the tray; quit it only via the tray menu."}
         </p>
       </div>
     </div>
