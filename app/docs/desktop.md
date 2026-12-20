@@ -170,3 +170,15 @@ dataset download and the enhance prep stage (docs/sidecars.md).
   exactly what the in-app model manager downloaded. They are not bundled;
   the Settings page downloads them (resumable, verified) or the user places
   them by hand per README Model Setup.
+
+## Release verification
+
+The manual clean-machine checklist for a release (installer hash and
+Authenticode signature, SmartScreen, fresh per-user install, first
+launch and env sync, setup checks, model download, dataset prep,
+training close gate/tray behavior, diagnostics, port conflict pages,
+uninstall leaving data and the 0.10.0 -> 1.0.0 in-place upgrade) is in
+[../../docs/release-checklist.md](../../docs/release-checklist.md).
+`tests/test_clean_vm_workflow.py` covers the non-GPU backend happy path;
+`tests/test_upgrade_compat.py` covers the old-data-root read paths;
+`tests/e2e_desktop_shell.py` covers the built shell's supervision.

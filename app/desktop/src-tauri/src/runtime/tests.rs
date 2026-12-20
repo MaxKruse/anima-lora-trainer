@@ -74,6 +74,31 @@ fn config_without_dataset_dir_falls_back_to_default() {
     std::fs::remove_dir_all(&app_data).ok();
 }
 
+#[test]
+fn config_with_schema_version_and_extra_keys_resolves_dataset_dir() {
+    // The backend owns and versions config.json; the shell's read-only
+    // resolver must ignore schema_version and keys it does not know.
+    let app_data = temp_app_data("schema");
+    let target = std::env::temp_dir().join("anima-studio-cfg-schema-target");
+    let cfg = serde_json::json!({
+        "schema_version": 1,
+        "dataset_dir": target.to_str().expect("utf-8 path"),
+        "legacy_key": {"enabled": true},
+        "training": {"default_type": "character", "default_batch_size": 4},
+        "ui": {"last_dataset": null, "last_page": null}
+    });
+    std::fs::write(app_data.join("config.json"), cfg.to_string()).expect("write config");
+    assert_eq!(resolve_dataset_dir(&app_data), target);
+
+    std::fs::write(
+        app_data.join("config.json"),
+        r#"{"schema_version": 1, "dataset_dir": "my-datasets", "extra": 1}"#,
+    )
+    .expect("write config");
+    assert_eq!(resolve_dataset_dir(&app_data), app_data.join("my-datasets"));
+    std::fs::remove_dir_all(&app_data).ok();
+}
+
 /// sha256("abc") - the canonical test vector; the stamp must match
 /// the backend's hashlib comparison byte for byte.
 const ABC_SHA256: &str =

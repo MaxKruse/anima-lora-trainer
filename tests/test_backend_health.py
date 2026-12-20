@@ -51,3 +51,20 @@ def test_health_payload_is_json_serializable():
     encoded = json.dumps(main.health())
 
     assert json.loads(encoded)["service"] == "anima-studio"
+
+
+def test_health_route_over_http(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("ANIMA_APP_VERSION", "route-test")
+    monkeypatch.setenv("ANIMA_DATA_DIR", str(tmp_path / "data"))
+
+    response = TestClient(main.app).get("/api/health")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["ok"] is True
+    assert body["service"] == "anima-studio"
+    assert body["version"] == "route-test"
+    assert body["pid"] == os.getpid()
+    assert body["data_dir"] == str(tmp_path / "data")

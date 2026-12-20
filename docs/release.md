@@ -231,3 +231,14 @@ There is no Tauri auto-updater for 1.0 (docs/adr/0005). Users update by
 running the new installer, which installs in place and leaves the data
 folders untouched. The GitHub release notes and the installer on the
 release page are the update path.
+
+## Release verification
+
+Before publishing a release, run the ordered manual clean-machine
+checklist in [release-checklist.md](release-checklist.md): artifact
+hashes and Authenticode signature, SmartScreen behavior, fresh
+per-user install, first launch (uv/WebView2, env sync), setup checks,
+model download, dataset import/prep, validation, a tiny GPU training
+run, diagnostics export, update check, port 10200 conflict behavior,
+uninstall leaving data, and the 0.10.0 -> 1.0.0 in-place upgrade. The
+checklist also lists the automated tests that cover the non-manual parts.

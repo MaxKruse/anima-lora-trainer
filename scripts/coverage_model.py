@@ -33,8 +33,16 @@ For a bucket with n images, R repeats per epoch, batch size B:
   Epochs are independent (fresh shuffle seed), so T epochs give
       s = 1 - (1 - Q)^T.
 
-  Q is computed exactly for non-saturated cases and returns 1.0 when
-  the independent-batch lower bound on coverage shows P(never) < 1e-12.
+  Q is computed exactly for non-saturated cases up to _EXACT_MAX_REPEATS
+  (512) repeats per epoch, and returns 1.0 when the independent-batch
+  lower bound on coverage shows P(never) < 1e-12. Above that threshold
+  the exact O(R^2) tables lose precision in the log-space sum (and become
+  too expensive), so Q uses the independent-batch model directly:
+  P(never) = num^d, where num is the chance that one i-batch avoids the
+  partner and d is the expected number of i-batches per epoch. In the
+  large-R region the model overestimates P(never), so its Q is a lower
+  bound on coverage; it stays within ~0.02 of the exact value for buckets
+  of 50+ images at feasible repeat counts (tests pin the comparison).
 
 Recommended split for a budget M:
   The total exposure mu = M*B/n drives coverage; the (R, T) split
@@ -67,6 +75,10 @@ from functools import lru_cache
 _SATURATION_LOG = math.log(1e-12)
 _INF = float("inf")
 _NEG_INF = float("-inf")
+# Exact block-occupancy rows cost O(R^2) memory and time and lose
+# precision in the log-space sum at large R; above this many repeats per
+# epoch the independent-batch approximation is used instead.
+_EXACT_MAX_REPEATS = 512
 
 
 def _log_comb(a: int, b: int) -> float:
@@ -99,6 +111,51 @@ def _is_saturated(n: int, B: int, R: int) -> bool:
         num2 *= (m - R - t) / (m - t)
     d = s * (1.0 - num2)
     return d * math.log(num) < _SATURATION_LOG
+
+
+def _log_absent_ratio(slots: int, special: int, draws: int) -> float:
+    """log P(`draws` slots drawn without replacement from `slots` avoid
+    all `special` marked slots). Summing log1p terms keeps 1 - ratio
+    accurate at large slot counts; -inf when a draw must hit one."""
+    log_p = 0.0
+    for t in range(draws):
+        remaining = slots - t
+        if special >= remaining:
+            return _NEG_INF
+        log_p += math.log1p(-special / remaining)
+    return log_p
+
+
+def _q_epoch_independent(n: int, B: int, R: int) -> float:
+    """Q(n, B, R) from the independent-batch model (large-R fallback).
+
+    P(never) = num^d with num the chance that one i-batch's partner slots
+    avoid the partner image and d the expected number of i-batches per
+    epoch. In the large-R fallback region the model overestimates
+    P(never), so Q is a lower bound on coverage; the difference from the
+    exact value is small for real bucket sizes and repeats (see the
+    module docstring and tests)."""
+    m = n * R
+    log_num = _log_absent_ratio(m - 1, R, B - 1)
+    if log_num == _NEG_INF:
+        return 1.0
+    log_num2 = _log_absent_ratio(m, R, B)
+    batches = math.ceil(m / B)
+    if log_num2 == _NEG_INF:
+        expected_batches = float(batches)
+    else:
+        expected_batches = batches * (-math.expm1(log_num2))
+    log_never = expected_batches * log_num
+    if log_never >= 0.0:
+        return 0.0
+    return min(1.0, max(0.0, -math.expm1(log_never)))
+
+
+@lru_cache(maxsize=256)
+def _q_epoch_at_threshold(n: int, B: int) -> float:
+    """Exact Q at the largest exact repeat count: the fallback never goes
+    below this floor, so coverage does not dip at the switch-over."""
+    return _q_epoch_exact(n, B, _EXACT_MAX_REPEATS)
 
 
 def _poly_rows(
@@ -197,6 +254,11 @@ def per_epoch_pair_probability(
         return None
     if _is_saturated(num_images, batch_size, repeats):
         return 1.0
+    if repeats > _EXACT_MAX_REPEATS:
+        return max(
+            _q_epoch_independent(num_images, batch_size, repeats),
+            _q_epoch_at_threshold(num_images, batch_size),
+        )
     return _q_epoch_exact(num_images, batch_size, repeats)
 
 

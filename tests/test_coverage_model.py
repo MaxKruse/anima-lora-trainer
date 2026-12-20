@@ -11,9 +11,14 @@ slicing, batch-order shuffle, max_steps cap) to within <= 0.002.
 """
 
 import math
+import time
+
 import pytest
 
 from scripts.coverage_model import (
+    _EXACT_MAX_REPEATS,
+    _q_epoch_exact,
+    _q_epoch_independent,
     binom_tail,
     min_steps_for_coverage,
     pair_coverage_probability,
@@ -229,3 +234,76 @@ def test_min_steps_reasonable_range():
 
 def test_min_steps_batch_one_returns_none():
     assert min_steps_for_coverage(12, 1, target_fraction=0.95) is None
+
+
+# -- large repeats (0.15 performance fix) ---------------------------------
+def test_min_steps_for_1000_images_batch_2_is_computed():
+    """The exact path overflowed at the large repeats a 1000-image, bs=2
+    validation needs; the fallback must answer quickly and meet the target."""
+    started = time.perf_counter()
+    m_star = min_steps_for_coverage(1000, 2, target_fraction=0.95, confidence=0.95)
+    elapsed = time.perf_counter() - started
+
+    assert isinstance(m_star, int)
+    assert 1 <= m_star <= 10_000_000
+    assert elapsed < 10.0, elapsed
+    repeats = max(1, math.ceil(m_star * 2 / 1000))
+    s = pair_coverage_probability(1000, 2, repeats, m_star)
+    assert s is not None
+    k = math.ceil(0.95 * 999)
+    assert binom_tail(k, 999, s) >= 0.95
+
+
+def test_large_repeat_plans_return_finite_values():
+    for n, batch in ((2000, 2), (1000, 3)):
+        plan = plan_coverage(n, batch, 1000)
+        assert plan.pair_meet_probability is not None
+        assert 0.0 <= plan.pair_meet_probability <= 1.0
+        assert math.isfinite(plan.expected_partners_seen)
+        m_star = min_steps_for_coverage(n, batch)
+        assert isinstance(m_star, int) and m_star > 0
+    plan = plan_for_repeats(1000, 2, 1000, 1000)
+    assert 0.0 <= plan.pair_meet_probability <= 1.0
+    assert math.isfinite(plan.expected_partners_seen)
+
+
+def test_fallback_is_monotone_across_the_threshold():
+    repeats = (
+        _EXACT_MAX_REPEATS - 1,
+        _EXACT_MAX_REPEATS,
+        _EXACT_MAX_REPEATS + 1,
+        _EXACT_MAX_REPEATS + 2,
+        1000,
+    )
+    values = [per_epoch_pair_probability(50, 2, r) for r in repeats]
+    assert all(v is not None for v in values)
+    assert values == sorted(values)
+    assert len(set(values)) > 1
+
+
+def test_exact_path_is_kept_up_to_the_threshold():
+    assert _EXACT_MAX_REPEATS == 512
+    n, batch, repeats = 50, 2, _EXACT_MAX_REPEATS
+    assert per_epoch_pair_probability(n, batch, repeats) == pytest.approx(
+        _q_epoch_exact(n, batch, repeats), abs=1e-12
+    )
+
+
+def test_fallback_approximates_exact_for_feasible_sizes():
+    """The independent-batch model stays within a few points of the exact
+    value at the sizes where both are feasible."""
+    worst_small = 0.0
+    worst_large = 0.0
+    for n, batch in ((50, 2), (50, 4), (100, 8), (12, 4)):
+        for repeats in (1, 8, 50, 100, 200):
+            if batch >= n * repeats:
+                continue
+            exact = _q_epoch_exact(n, batch, repeats)
+            approx = _q_epoch_independent(n, batch, repeats)
+            diff = abs(exact - approx)
+            if n >= 50:
+                worst_large = max(worst_large, diff)
+            else:
+                worst_small = max(worst_small, diff)
+    assert worst_large < 0.02
+    assert worst_small < 0.05

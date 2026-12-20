@@ -317,8 +317,12 @@ distributable.
       the sidecars. (0.14: `licenses/` bundle - app MIT, sd-scripts
       Apache-2.0, sidecars MIT first-party works; bundled as resources,
       listed by `GET /api/about` and shown in Settings -> About.)
-- [ ] Upgrade check: installing 1.0 over 0.10 leaves `datasets/`, `models/`,
+- [x] Upgrade check: installing 1.0 over 0.10 leaves `datasets/`, `models/`,
       `venv/`, `config.json` and logs intact (covered by the E2E below).
+      (0.15: `tests/test_upgrade_compat.py` builds a 0.10-era data root and
+      verifies config migration, datasets/markers/models/venv/logs/jobs
+      read paths; the real NSIS in-place upgrade remains manual in
+      `docs/release-checklist.md`.)
 - [ ] Acceptance: clean clone with public access builds everything; tagging
       produces a signed installer and release notes without manual file
       copying; installed app never references the build machine's checkout.
@@ -373,11 +377,16 @@ paths, and rough edges are gone.
 
 #### Testing and performance
 
-- [ ] Clean-VM E2E script (or documented manual release checklist) covering
+- [x] Clean-VM E2E script (or documented manual release checklist) covering
       install -> env -> models -> import/prep -> validate -> tiny training
       run -> result -> diagnostics export. GPU-dependent steps can be a
       manual checklist on a release machine; the rest automated.
-- [ ] Upgrade test 0.10.0 -> 1.0.0 preserving data.
+      (0.15: `docs/release-checklist.md` manual clean-VM checklist +
+      `tests/test_clean_vm_workflow.py` automated non-GPU happy path;
+      GPU/installer/env-sync steps are manual with an automated test map.)
+- [x] Upgrade test 0.10.0 -> 1.0.0 preserving data.
+      (0.15: `tests/test_upgrade_compat.py` + Rust resolver test; real NSIS
+      upgrade is manual in the release checklist.)
 - [x] Performance: dataset grid and polling with 1,000+ images; dataset scan
       and validation timing; Jobs page with many rows. (0.15:
       `scan_dataset` walks `img/` once and passes the precomputed fingerprint
@@ -388,8 +397,11 @@ paths, and rough edges are gone.
       ImageGrid renders 120-tile pages with Show more and resets on
       filter/name change; Jobs renders 50-row pages extended to include the
       open job; `tests/test_performance.py`, `lib/grid.test.ts`.)
-- [ ] Backend API tests for every new route (settings, models, presets,
+- [x] Backend API tests for every new route (settings, models, presets,
       delete dataset, diagnostics, jobs history) and for destructive ops.
+      (0.15: `tests/test_api_route_coverage.py` pins an inventory of all 38
+      `/api` routes to covering tests; missing file/open/cancel/models/health
+      route tests were added; destructive ops stay covered.)
 - [ ] Frontend `bun test` coverage for new pure helpers; lightbox, dialogs
       and settings form keyboard/focus behavior.
 
