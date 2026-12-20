@@ -136,6 +136,8 @@ the app.
       checklist instead of an empty Datasets page. Dismissible, resumable,
       never blocks manual navigation.
 - [ ] Acceptance: clean VM, install -> setup checklist all green, no terminal.
+      (Deferred to the manual clean-reinstall pass in
+      `docs/release-checklist.md`.)
 
 #### Base model manager
 
@@ -163,7 +165,8 @@ the app.
       verification failure, cancel, missing-dir creation.
 - [ ] Acceptance: on a clean VM the model download finishes or reports a
       precise, actionable error; training start never fails on missing models
-      without the UI saying so first.
+      without the UI saying so first. (Deferred to the manual clean-reinstall
+      pass in `docs/release-checklist.md`.)
 
 ### 0.12 - Data safety and lifecycle (M)
 
@@ -213,7 +216,8 @@ disk usage is visible.
       size accounting matches fixture directories, delete route guarded.
 - [ ] Acceptance: every delete/move the app performs is either trash-backed,
       confirmed with counts, or derivable from an existing backup; storage
-      view matches the filesystem.
+      view matches the filesystem. (Deferred to the manual clean-reinstall
+      pass in `docs/release-checklist.md`.)
 
 ### 0.13 - Persistent state, history and diagnostics (M)
 
@@ -261,7 +265,9 @@ can be answered with a zip file.
 - [x] Tests: bundle contents, redaction, size caps, missing files tolerated.
 - [ ] Acceptance: after restarting the app mid-history, previous jobs and
       presets are still listed; a fresh install with a broken training run
-      produces a diagnostic bundle without the terminal.
+      produces a diagnostic bundle without the terminal. (Deferred to the
+      manual clean-reinstall pass in `docs/release-checklist.md`; the
+      automated restart test is green.)
 
 ### 0.14 - Release engineering and distribution (L)
 
@@ -326,6 +332,9 @@ distributable.
 - [ ] Acceptance: clean clone with public access builds everything; tagging
       produces a signed installer and release notes without manual file
       copying; installed app never references the build machine's checkout.
+      (Deferred: the signing certificate secrets must be provisioned and the
+      release workflow run from the pushed tag; see `docs/release.md` and
+      `docs/release-checklist.md`.)
 
 ### 0.15 - Hardening, quality and UX pass (M)
 
@@ -450,21 +459,36 @@ paths, and rough edges are gone.
 
 Release checklist:
 
-- [ ] All 0.11-0.15 items complete or explicitly deferred with an entry in
-      "Known limitations".
+- [x] All 0.11-0.15 items complete or explicitly deferred with an entry in
+      "Known limitations". (All code, test, CI and documentation items are
+      complete; the manual clean-reinstall acceptance passes are deferred to
+      `docs/release-checklist.md` and listed in
+      `docs/known-limitations.md`.)
 - [ ] Clean-VM E2E passes; upgrade test passes; all test suites green.
+      (Automated suites and the 0.10 upgrade compatibility test are green;
+      the manual clean-VM and in-place upgrade pass awaits the RC reinstall
+      using `docs/release-checklist.md`.)
 - [ ] Signed installer verified on a fresh machine (SmartScreen, first-run
       env setup, tray, close gate, uninstall leaving data behind).
+      (Pending: the local RC installer is unsigned; provision
+      `WINDOWS_CERT_PFX_BASE64`/`WINDOWS_CERT_PFX_PASSWORD` and run the
+      release workflow from the tag, then verify on the fresh machine.)
 - [x] Contracts frozen and documented: app data layout, `config.json`
       schema, `training_config.json`, preset format, CLI flags, job artifact
       schema. Any future change gets a migration path. (`docs/contracts.md`
       + `schema_version: 1` on config, presets, job records,
       `training_config.json` and `job_manifest.json`; legacy files still
       load; `tests/test_contracts_docs.py`.)
-- [ ] Changelog and "What is new in 1.0" written; known limitations listed.
+- [x] Changelog and "What is new in 1.0" written; known limitations listed.
+      (`CHANGELOG.md`, `docs/whats-new-1.0.md`,
+      `docs/known-limitations.md`.)
 - [ ] Version bumped to 1.0.0 in `Cargo.toml`, `Cargo.lock` and
       `tauri.conf.json` in one commit; tag created from the release build.
-- [ ] License/NOTICE bundle present in the installer.
+      (Version bumped in one commit; local 1.0.0 RC installer built. The
+      local `v1.0.0` tag and the signed release workflow run are deferred
+      until after the clean-reinstall sign-off.)
+- [x] License/NOTICE bundle present in the installer. (`licenses/` is
+      bundled and verified in the built RC installer resources.)
 
 ## 4. Out of scope for 1.0
 

@@ -144,7 +144,8 @@ your data intact.
 - **Logs:** `%LOCALAPPDATA%\Anima Studio\logs` holds
   `backend-<epoch>-gen<N>.log` (last 10 kept) and `env-setup.log`; job logs
   are readable in the app and stored in the jobs folder.
-- **Read next:** [Known limitations](docs/known-limitations.md),
+- **Read next:** [What is new in 1.0](docs/whats-new-1.0.md),
+  [Known limitations](docs/known-limitations.md),
   [frozen 1.0 contracts](docs/contracts.md),
   [release checklist](docs/release-checklist.md) and
   [CLI quickstart](README_SCRIPTS.md).

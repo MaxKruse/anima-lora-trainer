@@ -6,6 +6,68 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-20
+
+Anima Studio 1.0 is the complete, supportable release for a clean Windows
+machine: install, finish setup, get the base models, prepare and validate a
+dataset, train a LoRA and find the result without a terminal.
+
+This release closes the 0.11 to 0.15 milestones. See
+[docs/whats-new-1.0.md](docs/whats-new-1.0.md) for the user-facing tour and
+[docs/known-limitations.md](docs/known-limitations.md) for the scope and
+limits.
+
+### Added
+
+- **First-run completeness** (0.11): Settings page and versioned backend
+  settings store, preflight checks, first-run setup checklist, base model
+  manager with resumable verified downloads and progress, and the training
+  readiness gate.
+- **Data safety** (0.12): trash-backed deletes with manifest and restore,
+  typed-name dataset delete, storage inventory and confirmed cleanup actions,
+  crop-sweep restore, and job artifacts under the data root.
+- **Persistent state** (0.13): persisted job records and per-job log files,
+  job history across backend restarts, backend-owned training presets,
+  diagnostics bundle export and job error hints.
+- **Release engineering** (0.14): optional sidecars with graceful disable,
+  license bundle in the installer and About page, CI, signed release
+  workflow, version/changelog tooling, manual update check, and release
+  builds without a build-machine checkout fallback.
+- **Hardening and UX** (0.15): OOM retry at a lower batch size, disk-full
+  safety, moved-dataset validation reasons, cancellation cleanup, backend
+  identity and foreign-listener protection, job progress and dataset last
+  activity, performance work for 1,000+ images and long job histories,
+  restart/SSE coverage, accessibility and DOM tests, and the clean-VM and
+  upgrade checklists.
+- **Frozen contracts**: `docs/contracts.md` documents the 1.0 data layout,
+  schema versions (`config.json`, `presets.json`, job records,
+  `training_config.json`, `job_manifest.json`), CLI flags, API routes and
+  SSE shapes.
+
+### Changed
+
+- Training jobs receive the settings-resolved models directory as
+  `ANIMA_MODELS_DIR`.
+- Job records left non-terminal by a killed backend are rewritten as
+  terminal failed on startup.
+- The desktop app is Windows 10/11 x64 only; Linux/macOS are explicitly
+  unsupported for the app.
+
+### Fixed
+
+- The coverage model no longer overflows at large image counts with small
+  batch sizes (for example 1,000 images at batch size 2).
+- Dropped job streams reconnect with the last event cursor instead of
+  staying closed.
+- Jobs no longer stay starting or running after a spawn failure or an
+  unexpected watcher error.
+
+### Known limitations
+
+- See [docs/known-limitations.md](docs/known-limitations.md). Manual
+  clean-VM install, signed-installer verification and the in-place upgrade
+  check are tracked in [docs/release-checklist.md](docs/release-checklist.md).
+
 ## [0.15.0] - 2026-12-20
 
 Hardening, quality and UX pass: known failure modes fail cleanly, the test
@@ -254,7 +316,8 @@ ready" entirely in the app. Decisions recorded as ADRs under `docs/adr/`.
   install, self-contained runtime resources, uv-managed venv, tray, close
   gate while a job runs, backend crash respawn.
 
-[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.15.0...HEAD
+[Unreleased]: https://github.com/MaxKruse/anima-lora-trainer/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.15.0...v1.0.0
 [0.15.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/MaxKruse/anima-lora-trainer/compare/v0.12.0...v0.13.0
