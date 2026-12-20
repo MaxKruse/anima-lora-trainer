@@ -32,6 +32,11 @@ Thumbs.db
 # training job artifacts
 /jobs
 
+# dev-run fallbacks when no data dir is configured (installed builds
+# keep these under the app data root)
+/presets.json
+/diagnostics/
+
 # app (Anima Studio)
 app/web/node_modules/
 app/bin/

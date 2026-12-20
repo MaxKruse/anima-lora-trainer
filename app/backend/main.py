@@ -24,6 +24,7 @@ from app.backend.routers import (
     jobs_api,
     models_api,
     prep,
+    presets_api,
     settings_api,
     training,
 )
@@ -91,6 +92,7 @@ for area in (
     jobs_api.router,
     settings_api.router,
     models_api.router,
+    presets_api.router,
 ):
     app.include_router(area, prefix="/api")
 

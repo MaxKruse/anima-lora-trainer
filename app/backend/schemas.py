@@ -120,3 +120,22 @@ class DeleteDatasetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     confirm_name: str
+
+
+class PresetSpec(BaseModel):
+    """One saved training preset. Draft-shaped (the client owns the
+    semantics of advanced/runs); the top level is strict so a drifted
+    payload fails loudly instead of storing junk."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=128)
+    type: Literal["character", "style", "concept"]
+    advanced: dict
+    runs: list[dict]
+
+
+class PresetsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    presets: list[PresetSpec]

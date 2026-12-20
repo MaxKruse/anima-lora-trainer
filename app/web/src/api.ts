@@ -1,4 +1,5 @@
 import { ApiError } from "./lib/errors";
+import type { TrainPreset } from "./lib/train";
 
 export interface Lora {
   name: string;
@@ -448,6 +449,11 @@ export const api = {
   settings: () => get<SettingsView>("/settings"),
   saveSettings: (body: Partial<SettingsEffective>) =>
     put<SettingsView & { restart_required: string[] }>("/settings", body),
+  // Training presets live on the backend since 0.13 (localStorage was
+  // lost with the WebView profile); PUT replaces the whole list.
+  presets: () => get<{ presets: TrainPreset[] }>("/presets"),
+  savePresets: (presets: TrainPreset[]) =>
+    put<{ presets: TrainPreset[] }>("/presets", { presets }),
   preflight: () => get<PreflightView>("/preflight"),
   models: () => get<ModelsView>("/models"),
   modelsHub: () => get<ModelsHubView>("/models/hub"),

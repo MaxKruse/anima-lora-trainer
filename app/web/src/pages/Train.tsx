@@ -90,9 +90,38 @@ export default function Train({
   // Resolved plan preview per run id (undefined = pending, null = failed).
   const [runPlans, setRunPlans] = useState<Record<number, TrainDefaults | null | undefined>>({});
 
-  const [presets, setPresets] = useState<TrainPreset[]>(loadPresets);
+  const [presets, setPresets] = useState<TrainPreset[]>([]);
   const [presetName, setPresetName] = useState("");
   const [selectedPreset, setSelectedPreset] = useState("");
+
+  // Presets live on the backend since 0.13. A localStorage stash from
+  // earlier versions migrates once (then the key is cleared); if the
+  // backend is unreachable the local stash keeps the page working.
+  useEffect(() => {
+    let stale = false;
+    api
+      .presets()
+      .then((r) => {
+        if (stale) return;
+        if (r.presets.length > 0) {
+          setPresets(r.presets);
+          return;
+        }
+        const local = loadPresets();
+        if (local.length === 0) return;
+        return api.savePresets(local).then((saved) => {
+          if (stale) return;
+          saveStored(PRESETS_KEY, []);
+          setPresets(saved.presets);
+        });
+      })
+      .catch(() => {
+        if (!stale) setPresets(loadPresets());
+      });
+    return () => {
+      stale = true;
+    };
+  }, []);
 
   // Readiness gate: missing base models / environment must be visible here
   // (with the setup action), not as a failure that only shows in the job
@@ -221,9 +250,16 @@ export default function Train({
     refreshDefaults(t, dataset, advanced.batch_size);
   };
 
-  const persistPresets = (next: TrainPreset[]) => {
+  const persistPresets = async (next: TrainPreset[]) => {
+    const prev = presets;
     setPresets(next);
-    saveStored(PRESETS_KEY, next);
+    try {
+      const saved = await api.savePresets(next);
+      setPresets(saved.presets);
+    } catch (e) {
+      setPresets(prev);
+      setError(readableError(e));
+    }
   };
 
   const savePreset = () => {
@@ -244,7 +280,7 @@ export default function Train({
       advanced: { ...advanced },
       runs: runs.map((r) => ({ ...r })),
     };
-    persistPresets([...presets.filter((p) => p.name !== nm), preset]);
+    void persistPresets([...presets.filter((p) => p.name !== nm), preset]);
     setSelectedPreset(nm);
     setError(null);
   };
@@ -271,7 +307,7 @@ export default function Train({
 
   const deletePreset = (nm: string) => {
     if (!window.confirm(`Delete preset "${nm}"?`)) return;
-    persistPresets(presets.filter((x) => x.name !== nm));
+    void persistPresets(presets.filter((x) => x.name !== nm));
     if (selectedPreset === nm) setSelectedPreset("");
   };
 
