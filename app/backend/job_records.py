@@ -24,6 +24,8 @@ from scripts.util import write_json
 
 TERMINAL = ("completed", "failed", "cancelled")
 
+SCHEMA_VERSION = 1
+
 MAX_JOB_RECORDS = 200
 MAX_JOBS_BYTES = 500 * 1024 * 1024  # records + per-job logs together
 
@@ -56,6 +58,7 @@ def write_record(job: Job, jobs_dir: Path, log_file: str | None = None) -> Path:
     if not transitions or transitions[0][0] != "starting":
         transitions.insert(0, ["starting", job.started_at])
     payload = {
+        "schema_version": SCHEMA_VERSION,
         "id": job.id,
         "kind": job.kind,
         "label": job.label,
@@ -164,10 +167,12 @@ def _to_job(data: dict) -> Job | None:
 def _persist_interrupted(path: Path, data: dict, job: Job) -> None:
     """Write the interrupted terminal state back over a non-terminal
     record. Every other field (request, log_file, runs, ...) stays as
-    stored; a failed write must not block startup - the in-memory entry
-    still surfaces the interruption."""
+    stored, and a legacy record without schema_version is stamped with the
+    current version; a failed write must not block startup - the in-memory
+    entry still surfaces the interruption."""
     updated = {
         **data,
+        "schema_version": data.get("schema_version", SCHEMA_VERSION),
         "status": job.status,
         "finished_at": job.finished_at,
         "error": job.error,

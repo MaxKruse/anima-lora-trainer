@@ -438,9 +438,13 @@ paths, and rough edges are gone.
       controls, Cancel-focused trapped dialogs with focus restore, a token
       contrast test (all text tokens >= 4.5:1, no token changes needed),
       global reduced-motion CSS and base focus-visible outlines.)
-- [ ] In `README.md`: user-facing install/requirements/how to get help
+- [x] In `README.md`: user-facing install/requirements/how to get help
       (no file layout or design rationale). Update `app/AGENTS.md` and
-      `app/docs/*` for every new module, route and invariant.
+      `app/docs/*` for every new module, route and invariant. (1.0 docs cut:
+      README rewritten; `docs/contracts.md` adds `schema_version: 1` to
+      presets, job records, `training_config.json` and `job_manifest.json`;
+      `docs/known-limitations.md`, `tests/test_contracts_docs.py`; training
+      jobs now receive the settings-resolved `ANIMA_MODELS_DIR`.)
 
 ### 1.0.0 - Cut
 
@@ -451,9 +455,12 @@ Release checklist:
 - [ ] Clean-VM E2E passes; upgrade test passes; all test suites green.
 - [ ] Signed installer verified on a fresh machine (SmartScreen, first-run
       env setup, tray, close gate, uninstall leaving data behind).
-- [ ] Contracts frozen and documented: app data layout, `config.json`
+- [x] Contracts frozen and documented: app data layout, `config.json`
       schema, `training_config.json`, preset format, CLI flags, job artifact
-      schema. Any future change gets a migration path.
+      schema. Any future change gets a migration path. (`docs/contracts.md`
+      + `schema_version: 1` on config, presets, job records,
+      `training_config.json` and `job_manifest.json`; legacy files still
+      load; `tests/test_contracts_docs.py`.)
 - [ ] Changelog and "What is new in 1.0" written; known limitations listed.
 - [ ] Version bumped to 1.0.0 in `Cargo.toml`, `Cargo.lock` and
       `tauri.conf.json` in one commit; tag created from the release build.

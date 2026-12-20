@@ -11,6 +11,8 @@ Use the downloaded release assets: `Anima Studio_<version>_x64-setup.exe`
 and `SHA256SUMS.txt`. Everything the app writes lives under
 `%LOCALAPPDATA%\Anima Studio` (the install folder and the data root are
 the same folder; the installer only overwrites the files it installed).
+User-facing scope and limits: [known-limitations.md](known-limitations.md).
+Frozen contracts: [contracts.md](contracts.md).
 
 ## 0. Pre-flight artifacts (release machine)
 
@@ -342,6 +344,10 @@ this checklist.
       needs `cargo build --release`).
 - [ ] `tests/test_api_route_coverage.py`: every `/api` route has an
       inventory entry mapped to existing covering tests.
+- [ ] `tests/test_contracts_docs.py`: frozen artifact schema_version
+      constants match the docs, `docs/contracts.md` and
+      `docs/known-limitations.md` exist with the required statements, and
+      all relative markdown links in the README and docs resolve.
 
 Manual-only on the release machine: signed installer download/hash/
 Authenticode/SmartScreen check, fresh NSIS install, WebView2/uv first

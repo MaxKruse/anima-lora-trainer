@@ -45,6 +45,7 @@ def test_write_record_round_trips(tmp_path):
     job.chain_index = 0
     path = job_records.write_record(job, tmp_path, log_file="logs/train-abc123.log")
     data = json.loads(path.read_text(encoding="utf-8"))
+    assert data["schema_version"] == 1
     assert data["id"] == "train-abc123"
     assert data["status"] == "completed"
     # The initial transition is implicit when the job never noted it.
@@ -93,6 +94,58 @@ def test_load_records_tolerates_missing_or_invalid_request(tmp_path):
         "train-req-0": None,
         "train-req-1": None,
     }
+
+
+def test_legacy_record_without_schema_version_loads(tmp_path):
+    job = _job(id="train-legacy", label="Legacy (character)")
+    job.status = "completed"
+    job.finished_at = 2.0
+    path = job_records.write_record(job, tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("schema_version")
+    data["future_field"] = {"kept": True}
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    jobs, _ = job_records.load_records(tmp_path)
+
+    assert [j.id for j in jobs] == ["train-legacy"]
+    assert jobs[0].status == "completed"
+    assert jobs[0].finished_at == 2.0
+
+
+def test_interrupted_rewrite_versions_a_legacy_record_and_keeps_unknown_fields(
+    tmp_path,
+):
+    stuck = _job(id="train-legacy", label="Legacy (character)")
+    stuck.note_transition("running")
+    path = job_records.write_record(stuck, tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data.pop("schema_version")
+    data["future_field"] = {"kept": True}
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    job_records.load_records(tmp_path)
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == 1
+    assert raw["future_field"] == {"kept": True}
+    assert raw["status"] == "failed"
+
+
+def test_interrupted_rewrite_keeps_an_existing_schema_version(tmp_path):
+    stuck = _job(id="train-stuck", label="Stuck (character)")
+    stuck.note_transition("running")
+    path = job_records.write_record(stuck, tmp_path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["schema_version"] = 1
+    data["future_field"] = "kept"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    job_records.load_records(tmp_path)
+
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    assert raw["schema_version"] == 1
+    assert raw["future_field"] == "kept"
 
 
 def test_record_round_trips_job_progress(tmp_path):

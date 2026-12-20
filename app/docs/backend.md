@@ -5,6 +5,11 @@ Run from the repo root:
 
     uv run --with fastapi --with uvicorn -m app.backend.main
 
+The frozen 1.0 contracts (data layout, schema versions, CLI flags, API/SSE
+shapes, trash batches) are in
+[../../docs/contracts.md](../../docs/contracts.md); user-facing limits are
+in [../../docs/known-limitations.md](../../docs/known-limitations.md).
+
 ## Module map
 
 - `main.py` - builds the FastAPI app, CORS allow-list (`http://tauri.localhost`
@@ -79,6 +84,10 @@ Run from the repo root:
 - `dataset_delete.py` - the typed-name dataset delete: plan listing,
   trash-backed folder move, stale job-record purge.
 - `jobs.py` - job manager: spawn, poll, finalize, cancel, disk wrappers.
+  Training children receive the settings-resolved models directory as
+  `ANIMA_MODELS_DIR` at spawn (so `scripts/train.py` finds what the app's
+  model manager downloaded; a models-folder change applies without a
+  restart).
   A failed spawn is finalized terminal failed at once; an unexpected
   watcher error finalizes failed too, so no job stays starting/running.
   `cancel_job` writes `<job-id>.cancel` for sidecar jobs (prep stages,
@@ -99,10 +108,12 @@ Run from the repo root:
   the Jobs UI: `is_oom_error` (CUDA/torch out-of-memory shapes) and
   `JobSpawnError` (a process that could not start; the job is terminal).
 - `job_records.py` - persisted job records (0.13): every job writes
-  `<jobs>/<job-id>.json` (metadata, the saved training `request` when
-  present, status transitions, final
+  `<jobs>/<job-id>.json` with `schema_version: 1` (metadata, the saved
+  training `request` when present, status transitions, final
   runs/curves, error tail, log file path); startup loads them into the
-  registry (non-terminal records surface as interrupted); retention caps
+  registry (non-terminal records surface as interrupted; legacy records
+  without `schema_version` load as version 1, and the interrupted rewrite
+  preserves unknown fields and keeps/sets `schema_version`); retention caps
   record count + jobs-dir size, oldest first, never live jobs.
 - `job_logs.py` - per-job log files: streamed lines tee'd to
   `<jobs>/logs/<job-id>.log`, size-capped (the tail survives: past the
@@ -111,7 +122,10 @@ Run from the repo root:
   (legacy scheme) and read-only interrupted job entries from manifests
   the records do not cover.
 - `presets.py` - backend-owned training presets (0.13):
-  `<data base>/presets.json` next to `config.json`, atomic writes.
+  `<data base>/presets.json` next to `config.json`, atomic writes, file
+  shape `{"schema_version": 1, "presets": [...]}` (the API exposes only
+  `presets`; a missing version is read as 1 and unknown extra fields are
+  ignored).
 - `diagnostics.py` - the support bundle (0.13): facts, redacted config,
   recent backend logs, newest job records + log tails; also a CLI
   (`python -m app.backend.diagnostics`) for when the backend will not
@@ -329,7 +343,8 @@ Run from the repo root:
   SSE status snapshots still carry them.
 - `GET/PUT /api/presets` - backend-owned training presets (0.13): PUT
   replaces the whole list (strict shape, 422s; duplicate names, 400s),
-  stored at `<data base>/presets.json`. The frontend migrates a
+  stored at `<data base>/presets.json` with `schema_version: 1` (the API
+  shape stays `{"presets": [...]}`). The frontend migrates a
   localStorage stash once.
 - `POST /api/diagnostics/export` - the support bundle (0.13): facts,
   redacted config, recent backend logs, newest job records + log tails
@@ -380,7 +395,9 @@ Run from the repo root:
   `ANIMA_MODELS_DIR` env (dev/CLI override - the shell never sets it) >
   settings `models_dir` > `ANIMA_DATA_DIR/models` > the repo's `models/`.
   `scripts/train.py` honors the same variable, so the fail-fast check
-  and the training run agree.
+  and the training run agree; the job manager passes the resolved
+  directory to training jobs as `ANIMA_MODELS_DIR` at spawn, so a
+  settings change applies without a restart.
 - The env preflight compares `<venv>/.anima-sync-stamp` (written by the
   shell after a bundled `uv sync`) against the sha256 of `uv.lock`; a
   stamp-less venv (dev) is checked by existence only.

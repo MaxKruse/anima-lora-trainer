@@ -1,5 +1,9 @@
 """Single-run config, kohya argument, and checkpoint helpers."""
 
+import json
+import sys
+
+from scripts import train
 from scripts.train import (
     _build_config_from_params,
     _clear_cancel_file,
@@ -120,6 +124,36 @@ def test_run_config_has_per_run_artifact(tmp_path):
     _write_training_config(tmp_path, "Name-A", {"learning_rate": 0.0002}, "character")
     assert (tmp_path / "Name-A_training_config.json").exists()
     assert (tmp_path / "training_config.json").exists()
+    for name in ("Name-A_training_config.json", "training_config.json"):
+        config = json.loads((tmp_path / name).read_text(encoding="utf-8"))
+        assert config["schema_version"] == 1
+        assert config["lora_name"] == "Name-A"
+        assert config["training_type"] == "character"
+
+
+def test_job_manifest_has_schema_version(tmp_path, monkeypatch):
+    img = tmp_path / "dataset" / "img"
+    img.mkdir(parents=True)
+    (img / "a.jpg").write_bytes(b"not-a-real-image")
+    out = tmp_path / "dataset" / "out" / ".work"
+    monkeypatch.setenv("ANIMA_DATA_DIR", str(tmp_path / "data"))
+    # Stop before kohya loads: the manifest is written before training starts.
+    monkeypatch.setitem(sys.modules, "anima_train_network", None)
+    params = {
+        "training_images": str(img),
+        "output_dir": str(out),
+        "batch_size": 4,
+        "max_steps": 1,
+        "learning_rate": 0.0002,
+        "training_type": "character",
+        "lora_name": "Name-A",
+        "rebalance_buckets": False,
+    }
+
+    train.run_single_training(params, out, "Name-A")
+
+    manifest = json.loads((out / "job_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["schema_version"] == 1
 
 
 class TestCheckpointBookkeeping:

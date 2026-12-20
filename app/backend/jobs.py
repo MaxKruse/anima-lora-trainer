@@ -20,6 +20,7 @@ import time
 import uuid
 from pathlib import Path
 
+from app.backend import config
 from app.backend import job_logs
 from app.backend import job_records
 from app.backend import job_scan
@@ -410,6 +411,13 @@ def _spawn_error(job: Job, exc: Exception) -> JobSpawnError:
 def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
     """Start the job's process and the reader/watcher threads."""
     creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    # scripts/train.py resolves its base models through ANIMA_MODELS_DIR
+    # (docs/adr/0003); hand training children the directory the backend just
+    # checked in preflight (settings resolve per call, so this also applies
+    # a models-folder change without a restart).
+    env = {**os.environ, "ANIMA_STUDIO_JOB_ID": job.id}
+    if job.kind == "train":
+        env["ANIMA_MODELS_DIR"] = str(config.models_dir())
     try:
         job._process = subprocess.Popen(
             cmd,
@@ -419,7 +427,7 @@ def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
             bufsize=0,
             creationflags=creationflags,
             start_new_session=os.name != "nt",
-            env={**os.environ, "ANIMA_STUDIO_JOB_ID": job.id},
+            env=env,
         )
     except Exception as exc:
         raise _spawn_error(job, exc) from exc

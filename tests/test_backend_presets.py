@@ -41,6 +41,7 @@ def test_put_roundtrip_persists(client, tmp_path):
     assert r.status_code == 200, r.text
     assert r.json()["presets"][0]["name"] == "my-preset"
     stored = json.loads((tmp_path / "presets.json").read_text(encoding="utf-8"))
+    assert stored["schema_version"] == 1
     assert stored["presets"][0]["type"] == "character"
     # A fresh GET sees it.
     assert client.get("/api/presets").json()["presets"][0]["name"] == "my-preset"
@@ -54,6 +55,35 @@ def test_put_replaces_the_whole_list(client):
     r = client.put("/api/presets", json={"presets": [_preset("c")]})
     assert r.status_code == 200, r.text
     assert [p["name"] for p in r.json()["presets"]] == ["c"]
+
+
+def test_api_shape_stays_presets_only(client, tmp_path):
+    r = client.put("/api/presets", json={"presets": [_preset()]})
+    assert r.status_code == 200, r.text
+    assert set(r.json()) == {"presets"}
+    assert set(client.get("/api/presets").json()) == {"presets"}
+    stored = json.loads((tmp_path / "presets.json").read_text(encoding="utf-8"))
+    assert set(stored) == {"schema_version", "presets"}
+
+
+def test_legacy_file_without_schema_version_loads(client, tmp_path):
+    legacy = {"presets": [_preset("legacy")]}
+    (tmp_path / "presets.json").write_text(json.dumps(legacy), encoding="utf-8")
+    r = client.get("/api/presets")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"presets": legacy["presets"]}
+
+
+def test_unknown_extra_fields_are_ignored_on_read(client, tmp_path):
+    stored = {
+        "schema_version": 1,
+        "presets": [_preset("kept")],
+        "future_field": {"not": "understood"},
+    }
+    (tmp_path / "presets.json").write_text(json.dumps(stored), encoding="utf-8")
+    r = client.get("/api/presets")
+    assert r.status_code == 200, r.text
+    assert r.json() == {"presets": stored["presets"]}
 
 
 def test_empty_list_is_valid(client):

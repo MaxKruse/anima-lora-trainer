@@ -2,17 +2,18 @@
 
 ## Project Overview
 
-Python CLI tool for training Anima character and style LoRA models. Runs kohya-ss training **in-process** (imports `AnimaNetworkTrainer` directly, no subprocess or `accelerate launch`).
+Python CLI and Windows desktop app (Anima Studio) for training Anima character, style and concept LoRA models. Runs kohya-ss training **in-process** (imports `AnimaNetworkTrainer` directly, no subprocess or `accelerate launch`).
 
 ## Architecture
 
-- **Entry point**: `scripts/train.py` — unified CLI for character and style training
+- **Entry point**: `scripts/train.py` - unified CLI for character, style and concept training
 - **Training engine**: `sd-scripts/anima_train_network.py` (kohya-ss, imported in-process). The `sd-scripts/` submodule is the **MaxKruse/sd-scripts fork** (its `main`, rebased onto kohya-ss v0.12.3+): it vendors `library/automagic3.py` (the Automagic3 optimizer from ostris/ai-toolkit, MIT) and registers it in `library/optimizer.py` (`get_optimizer` branch + `is_self_adaptive_optimizer` dummy-scheduler guard in `get_scheduler_fix`). Upstream new kohya commits by rebasing the fork's single delta commit onto them - keep the fork's `main` linear (upstream base + one automagic3 commit)
 - **Core modules**:
   - `scripts/cli_args.py` — argument parser, param parsing
   - `scripts/constants.py` — character/style/concept defaults, model paths, validation limits
   - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place) + single-run training math: auto step budgets (`calculate_max_steps`, `calculate_concept_steps`), plan construction (`build_training_phases`), checkpoint placement (`relative_keep_points`, `compute_save_interval`)
   - `scripts/validation_marker.py` - single validation-marker staleness source (valid / missing / moved / changed / invalid / unreadable), shared by the backend scanner and `validation.check_validation`; stdlib only
+  - `scripts/dataset_fingerprint.py` - validation fingerprint (`relative path, size, mtime_ns` entries, sha256) shared by validation, the marker check and the backend scanner; one `img/` walk also reports the newest mtime
   - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target. `plan_for_repeats(num_images, batch_size, repeats, max_steps)` is the single math path from a (repeats, budget) plan to coverage stats; `plan_coverage` derives the auto repeats and delegates
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
@@ -22,7 +23,15 @@ Python CLI tool for training Anima character and style LoRA models. Runs kohya-s
   - `scripts/trash.py` - trash-backed delete batches: `.trash/` folders with a manifest + `restore_batch` (never overwrites). The delete mechanism for the dedupe `--trash` safe mode, app dataset deletion and crop-sweep restore (ADR 0004)
   - `scripts/cancel.py` - cooperative cancel check for prep and model-download children (`ANIMA_STUDIO_JOB_ID` + `<ANIMA_DATA_DIR or repo>/jobs/<job-id>.cancel`; manual CLI runs never cancel)
   - `scripts/frame_quality.py` - luminance drop rules (`luma_stats`, `drop_reason`) shared by the unique-frames stages
-- **Utility scripts**: `dedupe_images.py`, `list_loras.py`, `tag_extractor.py`, `setup_env.py`, `unique_frames.py`, `crop_sweep.py`
+  - `scripts/version.py` - stdlib-only desktop version tooling: `check` / `bump` / `notes` for `Cargo.toml`, `Cargo.lock` and `tauri.conf.json`; CI and the release workflow use it
+- **Utility scripts**: `dedupe_images.py`, `list_loras.py`, `tag_extractor.py`, `setup_env.py`, `unique_frames.py`, `crop_sweep.py`, `swap_metadata.py`
+
+## Contracts and Documentation
+
+- [docs/contracts.md](docs/contracts.md) - frozen 1.0 contracts: app data layout, `config.json` and `presets.json` (`schema_version: 1`), persisted job records (`schema_version: 1`), `training_config.json` and `job_manifest.json` (`schema_version: 1`), CLI flags, backend API/SSE, trash batches. `tests/test_contracts_docs.py` pins the version constants, documentation presence and relative links.
+- [docs/known-limitations.md](docs/known-limitations.md) - user-facing 1.0 limits (Windows 10/11 x64 only, NVIDIA GPU, manual updates, no checkpoint resume) and the explicit out-of-scope list.
+- [docs/release.md](docs/release.md) and [docs/release-checklist.md](docs/release-checklist.md) - release workflow, secrets, local builds and the manual clean-VM/upgrade checklist.
+- `app/docs/*.md` - backend, frontend, desktop, prep and sidecars detail; `docs/adr/*.md` - accepted decisions (config ownership, model download/storage, trash, release scope).
 
 ## Dataset Structure
 
@@ -115,11 +124,11 @@ Concept names derive with a `-Concept` suffix (`trap_doms_girl` -> `TrapDomsGirl
 
 **VAE**: image-only 2D Qwen-Image VAE by default (sd-scripts #2382, `library/qwen_image_autoencoder_kl_2d.py`). The official 3D causal Conv3d weights are converted on load (kernel `weight[:, :, -1]`, temporal `time_conv` dropped - 44.6M vs 126.9M params). For single-image inputs the conversion is numerically exact (verified against the real weights: max latent diff 4.6e-6 in float32; in bf16 the diff is pure conv-kernel rounding, mean 1.9e-5). ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE (with `vae_chunk_size=64` + `vae_disable_cache=True` tuning, which are no-ops on the 2D VAE). The 2D VAE hard-rejects T>1 inputs - fine here, training only ever encodes 4D image batches.
 
-**Resume**: a run is complete iff `{name}.safetensors` exists in the work dir. An incomplete run restarts from scratch (kohya state dirs are not saved, `save_state=False`). `job_manifest.json` carries `phase=0`, `phase_count=1`, and overall `current_step`/`total_steps`.
+**Resume**: a run is complete iff `{name}.safetensors` exists in the work dir. An incomplete run restarts from scratch (kohya state dirs are not saved, `save_state=False`). `job_manifest.json` carries `schema_version: 1`, `phase=0`, `phase_count=1`, and overall `current_step`/`total_steps`.
 
 **Output overwrite protection**: aborts if `{name}.safetensors` already exists at the output path.
 
-**Reproducibility**: writes `training_config.json` after successful training. Contains all effective params, a one-entry `phases` list, the exact CLI command (`cli_command`), and training type.
+**Reproducibility**: writes `training_config.json` (and `<Name>_training_config.json`) after successful training with `schema_version: 1`. Contains all effective params, a one-entry `phases` list, the exact CLI command (`cli_command`), and training type.
 
 ## Studio App (`app/`)
 

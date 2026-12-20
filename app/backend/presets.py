@@ -14,6 +14,8 @@ from pathlib import Path
 from app.backend import config, settings
 from scripts.util import write_json
 
+SCHEMA_VERSION = 1
+
 
 class PresetsError(Exception):
     """Invalid preset content; the message is user-facing (mapped to 400)."""
@@ -28,7 +30,9 @@ def presets_path() -> Path:
 
 def load_presets() -> list[dict]:
     """The stored preset list; a missing or corrupt file reads as empty
-    (the frontend migration then starts from scratch, never crashes)."""
+    (the frontend migration then starts from scratch, never crashes).
+    A file without ``schema_version`` is read as version 1; unknown extra
+    fields are ignored."""
     try:
         raw = json.loads(presets_path().read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
@@ -52,5 +56,5 @@ def save_presets(presets: list[dict]) -> list[dict]:
         names.add(name)
     path = presets_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    write_json(path, {"presets": presets})
+    write_json(path, {"schema_version": SCHEMA_VERSION, "presets": presets})
     return presets
