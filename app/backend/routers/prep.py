@@ -1,6 +1,5 @@
 """Prep pipeline stages: command construction, preflight and chaining."""
 
-import os
 import sys
 import uuid
 from collections.abc import Callable
@@ -8,6 +7,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 
+from app.backend import capabilities
 from app.backend import config
 from app.backend import jobs as jm
 from app.backend.paths import dataset_dir
@@ -18,14 +18,19 @@ router = APIRouter()
 _PY = sys.executable
 
 
-def _sidecar(name: str) -> str:
-    exe = config.BIN_DIR / (f"{name}.exe" if os.name == "nt" else name)
-    if not exe.is_file():
+def _sidecar(component: str) -> str:
+    if not capabilities.sidecar_available(component):
+        binary = capabilities.SIDECARS[component]
         raise HTTPException(
-            status_code=500,
-            detail=f"sidecar {name} missing in app/bin - rebuild it from tools/",
+            status_code=503,
+            detail=(
+                f"The {component} component is not included in this build: the "
+                f"{binary} sidecar is missing from app/bin/. Other prep stages, "
+                "validation and training still work; the release build includes "
+                "it when its sidecar sources are available."
+            ),
         )
-    return str(exe)
+    return str(capabilities.sidecar_path(component))
 
 
 def _stage_command(req: PrepRequest, ds_dir: Path, stage: str) -> list[str] | None:
@@ -57,7 +62,7 @@ def _stage_command(req: PrepRequest, ds_dir: Path, stage: str) -> list[str] | No
     if stage == "enhance":
         # JPEG, not the resizer's AVIF default: training wants JPG and an
         # AVIF pass would force a second conversion at validate time.
-        return [_sidecar("rust-image-resizer"), str(img),
+        return [_sidecar("enhance"), str(img),
                 "--codec", "jpeg", "--jpeg-quality", "8"]
     return None
 

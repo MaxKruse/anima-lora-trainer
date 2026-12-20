@@ -276,12 +276,14 @@ distributable.
   - sign the installer (Authenticode; pick the certificate/trusted-signing
     option early, since it has lead time and cost)
   - publish installer + `SHA256SUMS` + changelog to a GitHub release
-- [ ] Sidecar sourcing decision and execution: either make the `tools/`
+- [x] Sidecar sourcing decision and execution: either make the `tools/`
       repos public (preferred for a reproducible build), or CI builds them
       with a scoped token and publishes binaries, or the downloader becomes
       an optional component that is disabled gracefully when its binary is
       missing instead of returning a 500. Pick one path, document build
-      requirements for contributors.
+      requirements for contributors. (0.14: optional components -
+      `GET /api/capabilities`, 503s with actionable copy, build script
+      skips absent private sources.)
 - [ ] Remove the `C:\Dev\anima-lora-trainer` last-resort runtime root from
       release builds (compile-time gate in `runtime.rs`); installed builds
       must resolve bundled resources or fail with the existing error page.

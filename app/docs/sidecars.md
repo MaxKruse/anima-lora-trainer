@@ -1,16 +1,51 @@
 # Sidecar binaries (`app/bin/`)
 
-`app/bin/` is gitignored; binaries are built from the `tools/` submodules:
-`rust34-downloader.exe` and `rust-image-resizer.exe`. The repos are tracked as
-submodules under `tools/` with GitHub URLs
+`app/bin/` is gitignored. It holds two optional Rust sidecar binaries built
+from the `tools/` submodules: `rust34-downloader.exe` (`download` component)
+and `rust-image-resizer.exe` (`enhance` component). The source repos are
+private GitHub repositories
 (`git@github.com:MaxKruse/rust34-downloader.git`,
-`git@github.com:MaxKruse/rust-image-resizer.git`); `protocol.file.allow=always`
-is set in the repo's local git config. A dev machine that clones them from
-local paths (e.g. on E:) overrides the URLs locally - that is machine setup,
-not tracked config.
+`git@github.com:MaxKruse/rust-image-resizer.git`) and carry no license files,
+so the 1.0 public clone treats both as optional components: a clean public
+clone builds and runs the app without them, with dataset download and the
+enhance prep stage disabled. A release build with the private submodules
+checked out still builds and bundles both. `protocol.file.allow=always` is set
+in the repo's local git config. A dev machine that clones them from local
+paths (e.g. on E:) overrides the URLs locally - that is machine setup, not
+tracked config.
 
-Rebuild: `cargo build --release` inside the submodule, then copy
-`target/release/*.exe` to `app/bin/`.
+## Availability
+
+- The backend is the source of truth: `app/backend/capabilities.py` checks
+  `config.BIN_DIR` for `rust34-downloader` and `rust-image-resizer` (with the
+  platform-aware `.exe` suffix). `GET /api/capabilities` returns
+  `{"sidecars": {"download": bool, "enhance": bool}, "missing": [...],
+  "sidecars_dir": "..."}`; `missing` lists component ids (`download`, then
+  `enhance`).
+- A missing downloader makes `POST /api/download` answer 503 (Service
+  Unavailable) for both dry runs and real runs; a missing resizer makes the
+  `enhance` stage in `POST /api/prep` answer 503. No job is spawned. The
+  detail says the component is not included in this build, that other prep
+  stages, validation and training still work, and that the release build
+  includes it when its sidecar sources are available.
+- The frontend consumes `/api/capabilities`: the Download page disables its
+  action with a notice, and the prep panel disables enhance. Loading or a
+  failed capabilities request never disables anything (the backend 503 is the
+  fallback).
+
+## Building
+
+`app/desktop/build.ps1` builds each sidecar only when its source is present
+(`tools/<tool>/Cargo.toml`): `cargo build --release`, then copy
+`target/release/<tool>.exe` to `app/bin/`. If the source is absent the build
+prints a warning, removes a stale `app/bin/<tool>.exe` so it is not bundled,
+and continues with that feature disabled. A cargo failure or a missing built
+exe fails the build.
+
+`pwsh -File app/desktop/build.ps1 -PreflightOnly` reports the sidecar sources
+as present/missing without failing when they are absent and builds nothing.
+Manual rebuild on a machine with the submodules: `cargo build --release`
+inside `tools/<tool>/`, then copy `target/release/<tool>.exe` to `app/bin/`.
 
 ## Downloader behavior
 
@@ -29,5 +64,5 @@ Rebuild: `cargo build --release` inside the submodule, then copy
 
 Backend usage: `POST /api/download` builds the command in
 `app/backend/routers/download.py`, and the image resizer is invoked by the
-`enhance` prep stage (`app/backend/routers/prep.py`). Missing binaries produce
-a 500 with a rebuild hint.
+`enhance` prep stage (`app/backend/routers/prep.py`). Missing binaries answer
+503 with the copy above (not 500).

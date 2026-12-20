@@ -37,7 +37,9 @@ invariants below when touching them.
 `tauri.conf.json` bundles the runtime as resources (`scripts/`, `sd-scripts/`,
 `app/backend/`, `app/web/dist/`, `app/bin/`, `pyproject.toml`, `uv.lock`,
 placed under the resource dir; resource paths are relative to `src-tauri/`, so
-the repo root is `../../../`).
+the repo root is `../../../`). `app/bin/` may be empty in a public build: the
+two Rust sidecars are optional components, and a build without them disables
+dataset download and the enhance prep stage (docs/sidecars.md).
 
 - Bundled root: the shell owns the environment. It runs
   `uv sync --project <root> --frozen` into `<app data>\venv`
@@ -60,7 +62,26 @@ the repo root is `../../../`).
   the bundled sync path (venv in the data dir) only applies when launched with
   a different CWD. Both venvs stay inside the unified folder; keeping one
   canonical venv means matching whichever branch real launches hit.
-- `build.ps1` preflights every resource source before `tauri build`.
+- `build.ps1` preflights the build inputs before doing anything:
+  - Required runtime sources: `scripts/train.py`,
+    `sd-scripts/anima_train_network.py`, `app/backend/main.py`,
+    `pyproject.toml`, `uv.lock`; required frontend source:
+    `app/web/package.json` plus `app/web/src`. `licenses/` is checked when
+    present and is optional for now (a later task makes it required).
+    `bun` is required; `cargo` is required only when a sidecar source is
+    present (`tools/<tool>/Cargo.toml`). Sidecar sources are optional: they
+    are reported present/missing and never fail preflight.
+  - `pwsh -File app/desktop/build.ps1 -PreflightOnly` runs those checks only,
+    builds nothing, works on a clean public clone without `app/web/dist`,
+    `app/bin`, `tools/` or `licenses/`, prints a summary and exits 0/1.
+  - Full build: frontend (`bun install`, `bun run build`), then each sidecar
+    whose source exists (`cargo build --release`, copy the exe; a cargo
+    failure or missing exe fails the build). An absent sidecar source prints
+    a warning, removes any stale `app/bin/<tool>.exe` so it is not bundled,
+    and continues with that feature disabled. `app/bin/` is created even when
+    empty. The resource preflight then requires the runtime sources and
+    `app/web/dist/index.html` but not sidecar exes, followed by `tauri build`;
+    the installer path is printed at the end.
 - The 5.4 GB base models are **not** bundled: `scripts/train.py`
   (`missing_base_models`) fails fast listing the exact absolute paths that are
   missing; the user places them per README Model Setup.

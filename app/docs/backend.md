@@ -21,9 +21,14 @@ Run from the repo root:
 - `routers/training.py` - `/defaults` preview and `/train` start plus
   run-plan argument construction and the readiness gate.
 - `routers/prep.py` - prep command construction, preflight rules and the
-  chained prep runner (`_start_prep_chain`).
+  chained prep runner (`_start_prep_chain`). Sidecar-dependent stages answer
+  503 when their component is not in this build.
 - `routers/download.py` - download start; on success chains
   extract -> cluster -> materialize -> dedupe(`img/`, applied) and opens `img/`.
+  Answers 503 (no job spawned) when the downloader sidecar is absent, for both
+  dry runs and real runs.
+- `routers/capabilities_api.py` - `GET /capabilities`: the optional sidecar
+  snapshot (0.14).
 - `routers/jobs_api.py` - `/jobs` list, cancel, SSE stream.
 - `routers/settings_api.py` - `/settings` (GET/PUT), `/preflight`, `/about`.
 - `routers/models_api.py` - `/models` registry, `/models/hub` metadata,
@@ -73,6 +78,12 @@ Run from the repo root:
   (`python -m app.backend.model_download`; docs/adr/0002).
 - `about.py` - the About facts (app version, engine commit, Python,
   torch/CUDA, uv.lock hash), computed once and cached.
+- `capabilities.py` - optional sidecar capability detection (0.14): maps the
+  component ids `download` -> `rust34-downloader` and `enhance` ->
+  `rust-image-resizer` to platform-aware files in `config.BIN_DIR`, and builds
+  the `GET /api/capabilities` snapshot. The backend is the source of truth for
+  what a build includes; the check reads `config.BIN_DIR` per call so tests
+  can monkeypatch it.
 
 ## Job lifecycle and contracts
 
@@ -121,6 +132,14 @@ Run from the repo root:
 ## API routes
 
 - `GET /api/health`
+- `GET /api/capabilities` - optional sidecar availability (0.14):
+  `{"sidecars": {"download": bool, "enhance": bool}, "missing": [component...],
+  "sidecars_dir": "<app/bin>"}`. `missing` lists component ids in stable order
+  (`download`, then `enhance`). A missing binary is not an error: download and
+  the `enhance` prep stage answer 503 (Service Unavailable) with copy that the
+  component is not included in this build, other prep stages, validation and
+  training still work, and a release build includes it when the sidecar
+  sources are available. No job is spawned on a 503.
 - `GET /api/datasets`, `GET /api/datasets/<name>` (+ `/images`, `/file?p=`),
   `GET|POST /api/datasets/<name>/caption?p=`, `POST /api/datasets/<name>/validate`
   (accepts `training_type` and optional `batch_size`; stores both in the marker),
@@ -145,7 +164,9 @@ Run from the repo root:
   conditions before any job starts.
 - `POST /api/download` - dataset name must match `DATASET_NAME_PATTERN` and have
   no existing data; chains prep on completion as described above.
-- `POST /api/prep` - chained stages, eager all-stage preflight.
+- `POST /api/prep` - chained stages, eager all-stage preflight. The `enhance`
+  stage needs the optional `rust-image-resizer` sidecar and answers 503 when
+  it is absent; the other stages are unaffected.
 - `GET /api/jobs`, `GET /api/jobs/<id>/stream`, `POST /api/jobs/<id>/cancel`,
   `GET /api/jobs/<id>/log?tail=` (0.13: readable tail for live and
   disk-rebuilt jobs).
