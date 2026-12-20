@@ -13,7 +13,10 @@ import {
   isActiveStatus,
   isOomError,
   isTerminalStatus,
+  jobFailureReason,
   jobIndex,
+  jobProgress,
+  jobStageLabel,
   jobWindowSize,
   lowerBatchSize,
 } from "../lib/jobs";
@@ -126,12 +129,17 @@ function JobRow({
   onOpenJob: (id: string) => void;
 }) {
   const active = job.runs[0] ?? null;
-  const pct =
-    active && active.total > 0 ? Math.min(100, (active.step / active.total) * 100) : 0;
   const running = isActiveStatus(job.status);
   const elapsed = formatDuration(
     (job.finished_at ?? Date.now() / 1000) - job.started_at,
   );
+  const stage = jobStageLabel(job);
+  const failure = jobFailureReason(job);
+  const progress = jobProgress(job);
+  const progressText =
+    progress.percent !== null && progress.detail
+      ? `${progress.percent}% · ${progress.detail}`
+      : progress.detail;
 
   return (
     <div className="panel overflow-hidden">
@@ -157,8 +165,7 @@ function JobRow({
           <span className="block text-xs text-muted">
             {job.dataset} · {new Date(job.started_at * 1000).toLocaleTimeString()} ·{" "}
             {elapsed}
-            {job.chain &&
-              ` · stage ${job.chain.index + 1}/${job.chain.stages.length}: ${job.chain.stages[job.chain.index]}`}
+            {stage ? ` · ${stage}` : ""}
             {active && running
               ? ` · ${active.step}/${active.total}${
                   active.phase_count > 1
@@ -170,17 +177,43 @@ function JobRow({
               ? ` · ${job.runs.filter((r) => r.status === "completed").length}/${job.runs.length} runs done`
               : ""}
           </span>
-          {job.chain?.error && (
-            <span className="block truncate text-xs text-danger">
-              {job.chain.error}
+          {failure && (
+            <span
+              className="block truncate text-xs text-danger"
+              title={failure}
+            >
+              {failure}
             </span>
           )}
         </span>
-        {running && active && (
+        {running && (
           <div className="w-40 shrink-0">
-            <div className="h-1.5 w-full overflow-hidden rounded bg-track">
-              <div className="h-full bg-accent" style={{ width: `${pct}%` }} />
+            <div
+              className="h-1.5 w-full overflow-hidden rounded bg-track"
+              role="progressbar"
+              aria-label={`${job.label} progress`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={progress.percent ?? undefined}
+              aria-valuetext={progressText ?? undefined}
+            >
+              {progress.indeterminate ? (
+                <div className="progress-indeterminate h-full rounded bg-accent" />
+              ) : (
+                <div
+                  className="h-full bg-accent"
+                  style={{ width: `${progress.percent ?? 0}%` }}
+                />
+              )}
             </div>
+            {progressText && (
+              <div
+                className="mt-1 truncate text-[11px] text-muted"
+                title={progressText}
+              >
+                {progressText}
+              </div>
+            )}
           </div>
         )}
         <span className={"chip shrink-0 " + statusTextClass(job.status)}>
@@ -221,6 +254,11 @@ function JobDetail({
   const running = isActiveStatus(live.status);
   const hint = errorHint(live.kind, live.error);
   const retryBatch = isOomError(live.error) ? lowerBatchSize(live) : null;
+  const progress = jobProgress(live);
+  const progressText =
+    progress.percent !== null && progress.detail
+      ? `${progress.percent}% · ${progress.detail}`
+      : progress.detail;
 
   useEffect(() => {
     if (!running) return;
@@ -282,6 +320,11 @@ function JobDetail({
         <span className="text-xs text-muted">
           started {new Date(live.started_at * 1000).toLocaleString()} · elapsed {elapsed}
         </span>
+        {progressText && (
+          <span className="text-xs text-muted" title={progressText}>
+            {progressText}
+          </span>
+        )}
         {live.runs.map((r) => {
           const p = r.total > 0 ? Math.min(100, (r.step / r.total) * 100) : 0;
           return (

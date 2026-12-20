@@ -27,6 +27,8 @@ class Job:
     lora_names: list[str]  # cancel-file names (base output plus each run label)
     command: list[str]
     request: dict | None = None  # TrainRequest payload of a training start
+    # Latest parsed model download progress (0.15); see job_progress.py.
+    progress: dict | None = None
     status: str = "starting"  # starting|running|completed|failed|cancelled
     started_at: float = field(default_factory=time.time)
     finished_at: float | None = None
@@ -108,6 +110,11 @@ class Job:
                 "training_type": self.training_type,
                 "request": (
                     dict(self.request) if isinstance(self.request, dict) else None
+                ),
+                "progress": (
+                    dict(self.progress)
+                    if isinstance(self.progress, dict)
+                    else None
                 ),
                 "status": self.status,
                 "started_at": self.started_at,

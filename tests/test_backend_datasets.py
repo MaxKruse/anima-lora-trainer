@@ -1,6 +1,8 @@
 """Dataset status and result discovery regressions for Studio."""
 
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
@@ -224,6 +226,64 @@ def test_scan_reports_crop_sweep_originals(dataset_root: Path):
 
     (dataset / ".scratch" / "fullres" / "0001.jpg").write_bytes(b"x")
     assert ds.scan_dataset("sample")["originals_available"] is True
+
+
+def test_scan_last_activity_is_the_newest_known_artifact(dataset_root: Path):
+    """last_activity is the max mtime over the dataset's meaningful areas,
+    so an external edit to an image, caption or result shows up on the card."""
+    dataset = _make_valid_dataset(dataset_root)
+    downloads = dataset / "downloads"
+    downloads.mkdir()
+    job_json = downloads / "download_job.json"
+    job_json.write_text("{}", encoding="utf-8")
+    lora = dataset / "out" / "Sample-A.safetensors"
+    lora.write_bytes(b"model")
+    marker = dataset / "out" / ".validation.json"
+    img_file = dataset / "img" / "one.jpg"
+    tracked = [
+        dataset,
+        dataset / "img",
+        img_file,
+        downloads,
+        job_json,
+        dataset / "out",
+        marker,
+        lora,
+    ]
+    base = time.time() + 1000
+
+    for target in (img_file, downloads, job_json, lora, marker):
+        for path in tracked:
+            os.utime(path, (base, base))
+        os.utime(target, (base + 10, base + 10))
+
+        assert ds.scan_dataset("sample")["last_activity"] == pytest.approx(
+            base + 10
+        ), target
+
+
+def test_scan_last_activity_changes_when_an_image_is_edited(dataset_root: Path):
+    dataset = _make_valid_dataset(dataset_root)
+    image = dataset / "img" / "one.jpg"
+    os.utime(image, (time.time() - 3600, time.time() - 3600))
+    before = ds.scan_dataset("sample")["last_activity"]
+
+    newer = time.time() + 1000
+    os.utime(image, (newer, newer))
+    after = ds.scan_dataset("sample")["last_activity"]
+
+    assert after == pytest.approx(newer)
+    assert after > before
+
+
+def test_scan_last_activity_is_a_number_without_files(dataset_root: Path):
+    dataset = dataset_root / "empty"
+    dataset.mkdir()
+
+    status = ds.scan_dataset("empty")
+
+    assert isinstance(status["last_activity"], float)
+    assert status["last_activity"] > 0
 
 
 def test_list_images_caches_dimensions(dataset_root: Path, monkeypatch):

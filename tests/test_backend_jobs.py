@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 from conftest import STUB_TRAIN, TERMINAL, wait_for
 
+from app.backend import job_records
 from app.backend import jobs as jm
 
 
@@ -130,6 +131,46 @@ def test_sidecar_status_from_exit_code(job_env, monkeypatch):
     _wait_terminal(bad)
     assert bad.status == "failed"
     assert bad.exit_code == 3
+
+
+def test_models_job_progress_updates_view_and_record(job_env):
+    line = "[models] VAE 1.0 MB/10.0 MB (512 KB/s, 10%)"
+    cmd = [
+        sys.executable,
+        "-c",
+        f"import time; print({line!r}, flush=True); time.sleep(0.4)",
+    ]
+    job = jm.start_sidecar("models", "download base models", cmd)
+    assert wait_for(lambda: job.progress is not None, 10), "progress not parsed"
+    progress = job.view(include_loss=False)["progress"]
+    assert progress == {
+        "label": "VAE",
+        "done_bytes": 1024**2,
+        "total_bytes": 10 * 1024**2,
+        "speed_bytes_per_s": float(512 * 1024),
+        "percent": 10,
+    }
+    events = job.events_after(0)
+    assert any(
+        event.get("type") == "status"
+        and (event.get("view") or {}).get("progress") == progress
+        for event in events
+    )
+    _wait_terminal(job)
+    assert job.status == "completed"
+    jobs, _ = job_records.load_records(job_env["jobs_dir"])
+    persisted = next(j for j in jobs if j.id == job.id)
+    assert persisted.progress == progress
+
+
+def test_non_models_job_does_not_parse_progress(job_env):
+    line = "[models] VAE 1.0 MB/10.0 MB (512 KB/s, 10%)"
+    cmd = [sys.executable, "-c", f"print({line!r}, flush=True)"]
+    job = jm.start_sidecar("prep", "prep probe", cmd)
+    _wait_terminal(job)
+    assert job.status == "completed"
+    assert job.progress is None
+    assert job.view()["progress"] is None
 
 
 def test_disk_scan_completed_manifest_not_surfaced(job_env):

@@ -62,6 +62,27 @@ body {
   .chip-accent {
     @apply border-accent/40 text-accent;
   }
+  .progress-indeterminate {
+    width: 40%;
+    animation: progress-slide 1.4s ease-in-out infinite;
+  }
+}
+
+@keyframes progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(250%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progress-indeterminate {
+    width: 100%;
+    opacity: 0.6;
+    animation: none;
+  }
 }
 
 @layer base {

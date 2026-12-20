@@ -1,6 +1,8 @@
 import { ApiError } from "./lib/errors";
+import type { JobProgress } from "./lib/jobs";
 import type { TrainPreset } from "./lib/train";
 import type { UpdateCheckView } from "./lib/update";
+export type { JobProgress };
 export type { UpdateCheckView };
 
 export interface Lora {
@@ -62,6 +64,8 @@ export interface Dataset {
   scratch_index: boolean;
   /** Crop-sweep originals in .scratch/fullres (the restore path). */
   originals_available: boolean;
+  /** Newest meaningful change in the dataset (epoch seconds). */
+  last_activity?: number | null;
 }
 
 // Same-origin in production (backend serves dist/); the Vite dev server
@@ -142,6 +146,8 @@ export interface JobView {
   chain?: JobChain | null;
   /** Saved training request (train jobs only; absent on old records). */
   request?: JobRequest | null;
+  /** Latest parsed base-model download progress (models jobs only). */
+  progress?: JobProgress | null;
 }
 
 export interface RetryLowerResult {

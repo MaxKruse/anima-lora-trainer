@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { JobView } from "../api";
+import type { JobRun, JobView } from "../api";
 import {
   JOB_PAGE_SIZE,
   appendLogLine,
@@ -13,11 +13,15 @@ import {
   isActiveStatus,
   isOomError,
   isTerminalStatus,
+  jobFailureReason,
   jobIndex,
+  jobProgress,
+  jobStageLabel,
   jobWindowSize,
   lowerBatchSize,
   mergeJobView,
   streamReconnectDelay,
+  type JobProgress,
 } from "./jobs";
 
 const job = (patch: Partial<JobView> = {}): JobView => ({
@@ -36,6 +40,19 @@ const job = (patch: Partial<JobView> = {}): JobView => ({
   error: null,
   disk_job: false,
   event_count: 1,
+  ...patch,
+});
+
+const run = (patch: Partial<JobRun> = {}): JobRun => ({
+  name: "Sample-A",
+  status: "running",
+  phase: 0,
+  phase_count: 1,
+  step: 10,
+  total: 100,
+  avg_loss: null,
+  updated: 0,
+  work_dir: "",
   ...patch,
 });
 
@@ -316,5 +333,166 @@ describe("cancel confirmation copy", () => {
         cancelConfirmTitle(job({ kind })) + " " + cancelJobCopy(job({ kind }));
       expect(/[\u2013\u2014]/.test(text)).toBe(false);
     }
+  });
+});
+
+describe("jobStageLabel", () => {
+  const prepJob = (chain: Partial<NonNullable<JobView["chain"]>>) =>
+    job({
+      kind: "prep",
+      chain: { id: "chain-1", stages: [], index: 0, error: null, ...chain },
+    });
+
+  test("prep chains name the chain position and clamp the index", () => {
+    const stages = ["extract", "cluster", "materialize"];
+    expect(jobStageLabel(prepJob({ stages, index: 1 }))).toBe("stage 2/3: cluster");
+    expect(jobStageLabel(prepJob({ stages: ["extract"], index: 5 }))).toBe("stage 1/1: extract");
+    expect(jobStageLabel(job({ kind: "prep" }))).toBe("prep");
+  });
+
+  test("models and download jobs have fixed stage labels", () => {
+    expect(jobStageLabel(job({ kind: "models" }))).toBe("base model download");
+    expect(jobStageLabel(job({ kind: "download" }))).toBe("dataset download");
+  });
+
+  test("train jobs name the active run or fall back to training", () => {
+    const trainJob = (runs: JobRun[]) => job({ kind: "train", runs });
+    expect(jobStageLabel(trainJob([]))).toBe("training");
+    expect(jobStageLabel(trainJob([run()]))).toBe("run Sample-A: running");
+    const plan = [
+      run({ name: "Sample-B", status: "completed" }),
+      run({ name: "Sample-A", status: "running" }),
+    ];
+    expect(jobStageLabel(trainJob(plan))).toBe("run Sample-A: running");
+    expect(jobStageLabel(trainJob([run({ name: "Sample-B", status: "completed" })]))).toBe("run Sample-B: completed");
+  });
+
+  test("unknown kinds fall back to the kind", () => {
+    expect(jobStageLabel(job({ kind: "custom" }))).toBe("custom");
+  });
+});
+
+describe("jobFailureReason", () => {
+  const prepChain = (error: string) =>
+    job({
+      kind: "prep",
+      status: "failed",
+      chain: { id: "chain-1", stages: ["extract", "cluster"], index: 1, error },
+    });
+
+  test("takes the first non-empty trimmed line for failed and cancelled jobs", () => {
+    expect(jobFailureReason(job({ status: "failed", error: "\n  boom: bad  \nsecond line" }))).toBe("boom: bad");
+    expect(jobFailureReason(job({ status: "cancelled", error: "cancelled by user" }))).toBe(
+      "cancelled by user",
+    );
+  });
+
+  test("prefers the chain error when present", () => {
+    const failed = { ...prepChain("prep cluster failed: boom\nmore detail"), error: "raw tail" };
+    expect(jobFailureReason(failed)).toBe("prep cluster failed: boom");
+  });
+
+  test("is null for active or completed jobs and empty errors", () => {
+    for (const status of ["running", "starting", "completed"]) {
+      expect(jobFailureReason(job({ status, error: "not yet" }))).toBeNull();
+    }
+    expect(jobFailureReason(job({ status: "failed", error: null }))).toBeNull();
+    expect(jobFailureReason(job({ status: "failed", error: "  \n \n" }))).toBeNull();
+    expect(
+      jobFailureReason(
+        job({
+          kind: "prep",
+          status: "cancelled",
+          chain: { id: "chain-1", stages: ["extract"], index: 0, error: "prep extract cancelled" },
+        }),
+      ),
+    ).toBe("prep extract cancelled");
+  });
+
+  test("truncates long reasons with an ellipsis", () => {
+    const reason = jobFailureReason(job({ status: "failed", error: "x".repeat(500) }));
+    expect(reason).not.toBeNull();
+    expect(reason!.length).toBeLessThanOrEqual(160);
+    expect(reason!.endsWith("…")).toBe(true);
+  });
+});
+
+describe("jobProgress", () => {
+  const progress = (patch: Partial<JobProgress> = {}): JobProgress => ({
+    label: "VAE",
+    done_bytes: 1024 ** 2,
+    total_bytes: 10 * 1024 ** 2,
+    speed_bytes_per_s: 512 * 1024,
+    percent: 10,
+    ...patch,
+  });
+  const models = (patch: Partial<JobProgress> = {}, status = "running") =>
+    job({ kind: "models", status, progress: progress(patch) });
+
+  test("models with numeric progress carry percent and detail", () => {
+    expect(jobProgress(models())).toEqual({
+      percent: 10,
+      indeterminate: false,
+      detail: "VAE: 1.0 MB/10.0 MB · 512 KB/s",
+    });
+  });
+
+  test("models without a total or without a line stay indeterminate", () => {
+    const noTotal = models({
+      done_bytes: 2 * 1024 ** 2,
+      total_bytes: null,
+      speed_bytes_per_s: 1024 ** 2,
+      percent: null,
+    });
+    expect(jobProgress(noTotal)).toEqual({ percent: null, indeterminate: true, detail: "VAE: 2.0 MB · 1.0 MB/s" });
+    expect(jobProgress(job({ kind: "models", status: "starting" }))).toEqual({
+      percent: null,
+      indeterminate: true,
+      detail: null,
+    });
+  });
+
+  test("a finished file shows 100 percent without a speed", () => {
+    const done = 1.5 * 1024 ** 3;
+    const finished = models({ done_bytes: done, total_bytes: done, speed_bytes_per_s: null, percent: 100 });
+    expect(jobProgress(finished)).toEqual({ percent: 100, indeterminate: false, detail: "VAE: 1.5 GB/1.5 GB" });
+  });
+
+  test("train progress comes from the active run step and total", () => {
+    const train = (runs: JobRun[]) => job({ kind: "train", status: "running", runs });
+    expect(jobProgress(train([run()]))).toEqual({ percent: 10, indeterminate: false, detail: null });
+    const plan = [
+      run({ name: "Sample-B", status: "completed", step: 100, total: 100 }),
+      run({ step: 50, total: 200 }),
+    ];
+    expect(jobProgress(train(plan))).toEqual({ percent: 25, indeterminate: false, detail: null });
+    const none = { percent: null, indeterminate: true, detail: null };
+    expect(jobProgress(train([]))).toEqual(none);
+    expect(jobProgress(train([run({ total: 0 })]))).toEqual(none);
+  });
+
+  test("other active jobs are indeterminate", () => {
+    for (const kind of ["prep", "download", "enhance"]) {
+      expect(jobProgress(job({ kind, status: "running" }))).toEqual({
+        percent: null,
+        indeterminate: true,
+        detail: null,
+      });
+    }
+  });
+
+  test("terminal jobs report no progress", () => {
+    for (const status of ["completed", "failed", "cancelled"]) {
+      expect(jobProgress(models({ percent: 100 }, status))).toEqual({
+        percent: null,
+        indeterminate: false,
+        detail: null,
+      });
+    }
+  });
+
+  test("clamps out-of-range percents", () => {
+    expect(jobProgress(models({ percent: 150 })).percent).toBe(100);
+    expect(jobProgress(models({ percent: -5 })).percent).toBe(0);
   });
 });

@@ -35,7 +35,7 @@ Run from the repo root:
   `/models/download` job start with the disk preflight.
 - `datasets.py` - dataset scan, image listing, caption read/write, safe
   dataset-relative path resolution. `scan_dataset` walks `img/` once
-  (`scripts.dataset_fingerprint.img_tree_entries` +
+  (`scripts.dataset_fingerprint.img_tree_scan` +
   `fingerprint_entries`) to build the validation fingerprint and the
   image/caption/tag counts in the same pass, then passes that fingerprint
   into `validation_state`. It caches image dimensions keyed by
@@ -43,7 +43,16 @@ Run from the repo root:
   reports `validated`, `validation_stale` and `validation_stale_reason`
   (`moved` / `changed` / `invalid` / `unreadable`; `null` when valid or
   never validated) from `scripts/validation_marker.py`, with `validation`
-  carrying the raw marker dict (0.15).
+  carrying the raw marker dict (0.15). It also reports `last_activity`
+  (epoch seconds, 0.15): the newest mtime across the same single `img/`
+  walk (`img_tree_scan` tracks files and directories), `downloads/`
+  directory mtime plus `download_job.json` (no recursive walk of download
+  trees), the `out/` directory with `.validation.json`,
+  `training_config.json` and every LoRA's model, chart and config,
+  `.scratch/` with its key artifacts (`index.csv`, `survivors.csv`,
+  `manifest.csv`, `crops.csv`, `fullres`, `frames`), and the dataset root
+  directory, which is always a candidate so an existing dataset never
+  returns `null`. External edits to an image or caption move the value.
 - `scripts/validation_marker.py` (stdlib only, shared by the scanner and
   `scripts/validation.check_validation`) - reads
   `<dataset>/out/.validation.json` and returns
@@ -77,6 +86,12 @@ Run from the repo root:
   `cancel_grace_for(job)` returns the full `_GRACE_AFTER_CANCEL` for
   cooperative Python children and at most 2s for the Rust sidecars that
   cannot observe the file (0.15).
+- `job_progress.py` - parses the model downloader's progress lines
+  (`[models] <label> <done>/<total> (<speed>/s, <pct>%)` and the no-total
+  variant, plus the final `[models] <label>: done (<size>)` and
+  `already present (...) - skipped` lines, which complete at 100 percent)
+  into `{label, done_bytes, total_bytes, speed_bytes_per_s, percent}`.
+  Labels may contain spaces; non-matching lines return `None`.
 - `job_runtime.py` - `Job` record (event ring, log ring, condition
   variable, status transitions), stream reader, tree killer, JSON reader,
   curve decimation.
@@ -205,6 +220,14 @@ Run from the repo root:
   (500 MB) total, oldest evicted first with their logs; live jobs are
   protected via `keep_ids`. Every streamed line is tee'd to
   `logs/<job-id>.log` (`job_logs.JobLogWriter`, 8 MB cap, tail-preserving).
+- **Live job progress** (0.15): `Job.progress` holds the latest parsed base
+  model download progress; `view()` includes it as `progress` and persisted
+  records write/load it (old records without it or with a non-dict value
+  load as `null`). For `kind == "models"` jobs the `_spawn` log sink parses
+  every line through `job_progress.parse_model_progress`; on a match it
+  sets `job.progress` under the job lock and emits a status snapshot, so
+  SSE details update live. Progress lines arrive about every 2 seconds, so
+  there is no event storm. Other job kinds never set it.
 - **Restart (0.15)**: `tests/test_backend_restart.py` launches the real
   backend as a separate OS process on a free port with isolated temp dirs
   (`ANIMA_DATA_DIR`, `ANIMA_DATASETS_DIR`, `ANIMA_CONFIG`,
