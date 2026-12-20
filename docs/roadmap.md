@@ -85,6 +85,10 @@ each release. Sizes are rough: S = days, M = 1-2 weeks, L = more.
 
 ### 0.11 - First-run completeness (L)
 
+> **DONE** - shipped as 0.11.0 (2026-12-20); decisions 4-6 recorded as
+> ADRs 0001-0003. Remaining: the two acceptance items below need a
+> clean-VM verification pass.
+
 Goal: a fresh install reaches "models ready, environment ready" entirely in
 the app.
 
@@ -163,6 +167,10 @@ the app.
 
 ### 0.12 - Data safety and lifecycle (M)
 
+> **DONE** - shipped as 0.12.0 (2026-12-20); the trash mechanism recorded
+> as ADR 0004. Remaining: the acceptance item below needs a manual
+> delete/cleanup/restore pass.
+
 Goal: destructive operations are explicit, reversible where practical, and
 disk usage is visible.
 
@@ -208,6 +216,9 @@ disk usage is visible.
       view matches the filesystem.
 
 ### 0.13 - Persistent state, history and diagnostics (M)
+
+> **DONE** - shipped as 0.13.0 (2026-12-20). Remaining: the acceptance item
+> below needs a restart round-trip and a broken-run diagnostics pass.
 
 Goal: nothing important is lost when the app restarts, and a support request
 can be answered with a zip file.
