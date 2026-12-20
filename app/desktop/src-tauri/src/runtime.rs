@@ -211,6 +211,32 @@ pub(crate) fn resolve_dataset_dir(app_data: &Path) -> PathBuf {
     app_data.join("datasets")
 }
 
+/// sha256 hex digest of a file's bytes, streamed in chunks (the env sync
+/// stamp must match the backend's hashlib-based comparison exactly).
+pub(crate) fn file_sha256(path: &Path) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0u8; 64 * 1024];
+    loop {
+        let read = file.read(&mut buf).ok()?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+    }
+    Some(hex::encode(hasher.finalize()))
+}
+
+/// Record the synced uv.lock identity in the venv so the backend's env
+/// check can tell a current environment from a stale one. No stamp file
+/// means a dev venv, which the backend checks by existence only.
+pub(crate) fn write_sync_stamp(venv: &Path, lock: &Path) {
+    if let Some(hash) = file_sha256(lock) {
+        let _ = std::fs::write(venv.join(".anima-sync-stamp"), hash);
+    }
+}
+
 pub(crate) fn backend_base() -> String {
     format!("http://{BACKEND_HOST}:{BACKEND_PORT}")
 }
@@ -308,7 +334,10 @@ pub(crate) fn log_tail(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{app_data_dir, find_uv_in, pick_root, resolve_dataset_dir, RootSource};
+    use super::{
+        app_data_dir, file_sha256, find_uv_in, pick_root, resolve_dataset_dir,
+        write_sync_stamp, RootSource,
+    };
     use std::path::{Path, PathBuf};
 
     /// Fresh temp dir standing in for the app data dir; unique per test so
@@ -379,6 +408,35 @@ mod tests {
             .expect("write config");
         assert_eq!(resolve_dataset_dir(&app_data), app_data.join("datasets"));
         std::fs::remove_dir_all(&app_data).ok();
+    }
+
+    /// sha256("abc") - the canonical test vector; the stamp must match
+    /// the backend's hashlib comparison byte for byte.
+    const ABC_SHA256: &str =
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn file_sha256_matches_the_known_digest() {
+        let dir = temp_app_data("sha");
+        let file = dir.join("data.bin");
+        std::fs::write(&file, b"abc").expect("write file");
+        assert_eq!(file_sha256(&file).as_deref(), Some(ABC_SHA256));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn write_sync_stamp_records_the_lock_hash() {
+        let dir = temp_app_data("stamp");
+        let venv = dir.join("venv");
+        std::fs::create_dir_all(&venv).expect("create venv");
+        let lock = dir.join("uv.lock");
+        std::fs::write(&lock, b"abc").expect("write lock");
+        write_sync_stamp(&venv, &lock);
+        assert_eq!(
+            std::fs::read_to_string(venv.join(".anima-sync-stamp")).expect("read stamp"),
+            ABC_SHA256
+        );
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// Builds a directory that passes is_runtime_root().

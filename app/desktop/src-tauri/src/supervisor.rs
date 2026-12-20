@@ -16,8 +16,8 @@ use crate::pages::{
 };
 use crate::runtime::{
     app_data, backend_base, env_setup_log_path, find_uv, log_line, log_tail, open_backend_log,
-    probe_backend, resolve_dataset_dir, runtime_root, tee_event, RootSource, RuntimePlan,
-    BACKEND_PORT, HEALTHY_ENOUGH, MAX_FAILED_STARTS, SYNC_TIMEOUT,
+    probe_backend, resolve_dataset_dir, runtime_root, tee_event, write_sync_stamp, RootSource,
+    RuntimePlan, BACKEND_PORT, HEALTHY_ENOUGH, MAX_FAILED_STARTS, SYNC_TIMEOUT,
 };
 use crate::state::{Backend, FORCE_QUIT, GENERATION, SHUTTING_DOWN, SYNC_CHILD};
 
@@ -202,6 +202,11 @@ async fn sync_environment(
     *SYNC_CHILD.lock().expect("sync lock") = None;
 
     if status.success() {
+        // Record the synced lock identity so the backend's env check can
+        // tell a current venv from a stale one (docs/adr/0001).
+        if let Some(venv) = &plan.venv {
+            write_sync_stamp(venv, &plan.root.join("uv.lock"));
+        }
         Ok(())
     } else {
         Err(format!(
@@ -226,7 +231,10 @@ fn spawn_child(
     }
     // The shell owns the dataset location (config file / app data default);
     // the backend reads it from the environment and falls back to the
-    // repo's datasets/ when the variable is absent.
+    // repo's datasets/ when the variable is absent. ANIMA_DATA_DIR lets
+    // the backend resolve the models directory itself (settings first,
+    // then <data>\models - the shell must NOT pin ANIMA_MODELS_DIR, or a
+    // settings change would need a restart; docs/adr/0001/0003).
     let datasets = app_data().map(|dir| {
         let resolved = resolve_dataset_dir(&dir);
         let _ = std::fs::create_dir_all(&resolved);
@@ -248,6 +256,10 @@ fn spawn_child(
     if let Some(dir) = datasets {
         command = command.env("ANIMA_DATASETS_DIR", dir);
     }
+    if let Some(dir) = app_data() {
+        command = command.env("ANIMA_DATA_DIR", dir);
+    }
+    command = command.env("ANIMA_APP_VERSION", env!("CARGO_PKG_VERSION"));
     let (events, child) = command
         .spawn()
         .map_err(|e| format!("failed to start backend: {e}"))?;

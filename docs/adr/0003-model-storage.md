@@ -25,8 +25,11 @@ manual placement and the in-app manager agree.
 ## Consequences
 
 - Installed builds no longer depend on the runtime root coinciding with the
-  data dir for model resolution; the shell passes `ANIMA_DATA_DIR`/
-  `ANIMA_MODELS_DIR` explicitly.
+  data dir for model resolution; the shell passes `ANIMA_DATA_DIR` (and
+  `ANIMA_DATASETS_DIR`) explicitly. The shell deliberately does **not** set
+  `ANIMA_MODELS_DIR`: that variable stays a dev/CLI override, and the
+  backend re-resolves `settings.models_dir` from the config file per
+  request, so a models-folder change applies without a restart (ADR 0001).
 - Users who already placed models under `<repo>\models` in dev keep working
   (rule 4), and installed users who point `models_dir` at an existing folder
   (e.g. a shared drive) need no re-download (rule 2).
