@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import {
+  fakeApi,
+  sampleDataset,
+  sampleDefaults,
+  samplePreset,
+  samplePreflight,
+  sampleSettings,
+} from "../test/fakeApi";
+
+mock.module("../api", () => ({ api: fakeApi }));
+
+import type { TrainPreset } from "../lib/train";
+import Train from "./Train";
+
+beforeEach(() => {
+  localStorage.clear();
+  fakeApi.datasets.mockReset();
+  fakeApi.datasets.mockResolvedValue([sampleDataset()]);
+  fakeApi.presets.mockReset();
+  fakeApi.presets.mockResolvedValue({ presets: [samplePreset("alpha")] });
+  fakeApi.savePresets.mockReset();
+  fakeApi.savePresets.mockImplementation(
+    async (presets: TrainPreset[]) => ({ presets }),
+  );
+  fakeApi.preflight.mockReset();
+  fakeApi.preflight.mockResolvedValue(samplePreflight());
+  fakeApi.settings.mockReset();
+  fakeApi.settings.mockResolvedValue(sampleSettings());
+  fakeApi.trainDefaults.mockReset();
+  fakeApi.trainDefaults.mockResolvedValue(sampleDefaults());
+});
+
+async function renderTrain() {
+  const user = userEvent.setup();
+  render(
+    <Train
+      onStarted={mock((_id: string) => {})}
+      onOpenDataset={mock((_name: string) => {})}
+      onGoDownload={mock(() => {})}
+      onOpenSettings={mock(() => {})}
+    />,
+  );
+  await screen.findByLabelText("Dataset");
+  await waitFor(() =>
+    expect(screen.getByRole("option", { name: /alpha/ })).toBeTruthy(),
+  );
+  return user;
+}
+
+describe("Train form accessibility", () => {
+  test("labels the dataset, name, preset, run and advanced controls", async () => {
+    const user = await renderTrain();
+    expect(screen.getByLabelText("Dataset").tagName).toBe("SELECT");
+    expect(
+      screen.getByLabelText("LoRA name (default: derived from dataset + type)")
+        .tagName,
+    ).toBe("INPUT");
+    expect(screen.getByLabelText("Load preset").tagName).toBe("SELECT");
+    expect(screen.getByLabelText("Preset name").tagName).toBe("INPUT");
+    expect(screen.getByLabelText("max steps").tagName).toBe("INPUT");
+    expect(screen.getByLabelText("learning rate").tagName).toBe("INPUT");
+
+    await user.click(
+      screen.getByRole("button", { name: /advanced parameters/ }),
+    );
+    for (const label of [
+      "network dim",
+      "alpha",
+      "batch size",
+      "repeats (empty = auto)",
+      "rebalance buckets",
+      "2D Qwen VAE",
+      "compile (triton)",
+      "no gradient checkpointing",
+      "no cache latents",
+    ]) {
+      expect(screen.getByLabelText(label)).toBeTruthy();
+    }
+  });
+
+  test("replacing an existing preset confirms through ConfirmDialog", async () => {
+    const user = await renderTrain();
+    await user.type(screen.getByLabelText("Preset name"), "alpha");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: 'Replace preset "alpha"?' }),
+    ).toBeTruthy();
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Cancel" }),
+    );
+    expect(fakeApi.savePresets).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fakeApi.savePresets).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Replace preset" }),
+    );
+    await waitFor(() => expect(fakeApi.savePresets).toHaveBeenCalledTimes(1));
+    const saved = fakeApi.savePresets.mock.calls[0][0] as TrainPreset[];
+    expect(saved.map((p) => p.name)).toEqual(["alpha"]);
+  });
+
+  test("deleting a preset confirms through ConfirmDialog", async () => {
+    const user = await renderTrain();
+    await user.selectOptions(screen.getByLabelText("Load preset"), "alpha");
+    await user.click(screen.getByRole("button", { name: "Delete" }));
+
+    expect(
+      await screen.findByRole("dialog", { name: 'Delete preset "alpha"?' }),
+    ).toBeTruthy();
+    expect(fakeApi.savePresets).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Delete preset" }));
+    await waitFor(() => expect(fakeApi.savePresets).toHaveBeenCalledTimes(1));
+    expect(fakeApi.savePresets.mock.calls[0][0]).toEqual([]);
+  });
+});

@@ -8,6 +8,7 @@ import {
   type StorageView,
 } from "../api";
 import ConfirmDialog from "./ConfirmDialog";
+import { LoadingState } from "./Feedback";
 import { readableError } from "../lib/errors";
 import {
   AREA_LABELS,
@@ -171,7 +172,9 @@ export default function StoragePanel({
       </div>
 
       {storage === null ? (
-        <p className="mt-2 text-xs text-muted">Measuring disk usage…</p>
+        <div className="mt-2">
+          <LoadingState label="Measuring disk usage…" />
+        </div>
       ) : (
         <>
           <div className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">

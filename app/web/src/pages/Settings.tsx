@@ -10,9 +10,10 @@ import {
   type SettingsView,
   type TrainTypeSetting,
 } from "../api";
+import { ErrorBox, LoadingState } from "../components/Feedback";
 import SetupChecklist from "../components/SetupChecklist";
 import UpdateNotice from "../components/UpdateNotice";
-import { NumField, TextField } from "../components/fields";
+import { NumField, SelectField, TextField } from "../components/fields";
 import { readableError } from "../lib/errors";
 import { checkTone, formatBytes, missingModelKeys } from "../lib/setup";
 
@@ -94,6 +95,7 @@ export default function Settings({
   const [diag, setDiag] = useState<{ path: string; bytes: number } | null>(null);
   const [diagBusy, setDiagBusy] = useState(false);
   const [diagError, setDiagError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [restartRequired, setRestartRequired] = useState<string[]>([]);
@@ -101,13 +103,20 @@ export default function Settings({
   const [downloading, setDownloading] = useState(false);
 
   const refresh = useCallback(() => {
+    setLoadError(null);
     api
       .settings()
       .then((s) => {
+        setLoadError(null);
+        setError(null);
         setSettings(s);
         setForm(formFrom(s));
       })
-      .catch((e) => setError(readableError(e)));
+      .catch((e) => {
+        const message = readableError(e);
+        setLoadError(message);
+        setError(message);
+      });
     api.preflight().then(setPreflight).catch(() => setPreflight(null));
     api.models().then(setModels).catch(() => setModels(null));
     // Hub metadata may be slow or offline; never block the page on it.
@@ -170,7 +179,8 @@ export default function Settings({
   };
 
   if (!settings || !form) {
-    return <div className="text-muted">Loading…</div>;
+    if (loadError) return <ErrorBox message={loadError} onRetry={refresh} />;
+    return <LoadingState />;
   }
 
   const missing = models ? missingModelKeys(models.files) : [];
@@ -298,20 +308,12 @@ export default function Settings({
           />
         </div>
         <div>
-          <div className="label">default query mode</div>
-          <select
-            className="input mt-1 w-full"
+          <SelectField
+            label="default query mode"
             value={form.query_mode}
-            onChange={(e) =>
-              setForm((f) => f && { ...f, query_mode: e.target.value as QueryMode })
-            }
-          >
-            {QUERY_MODES.map((mode) => (
-              <option key={mode} value={mode}>
-                {mode}
-              </option>
-            ))}
-          </select>
+            options={QUERY_MODES.map((mode) => ({ value: mode, label: mode }))}
+            onChange={(mode) => setForm((f) => f && { ...f, query_mode: mode })}
+          />
           <p className="mt-1 text-xs text-muted">
             Guides the query input on the Download page (the downloader still
             auto-detects usernames, queries and file lists).
@@ -323,20 +325,12 @@ export default function Settings({
         <h2 className="text-sm font-semibold">Training defaults</h2>
         <div className="grid grid-cols-2 gap-3">
           <div>
-            <div className="label">default type</div>
-            <select
-              className="input mt-1 w-full"
+            <SelectField
+              label="default type"
               value={form.default_type}
-              onChange={(e) =>
-                setForm((f) => f && { ...f, default_type: e.target.value as TrainTypeSetting })
-              }
-            >
-              {TRAIN_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
+              options={TRAIN_TYPES.map((t) => ({ value: t, label: t }))}
+              onChange={(t) => setForm((f) => f && { ...f, default_type: t })}
+            />
           </div>
           <NumField
             label="default batch size"
@@ -400,7 +394,7 @@ export default function Settings({
             </dd>
           </dl>
         ) : (
-          <div className="text-xs text-muted">Loading…</div>
+          <LoadingState />
         )}
         <UpdateNotice />
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-2">

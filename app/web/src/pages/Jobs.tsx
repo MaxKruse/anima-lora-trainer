@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type JobView } from "../api";
 import ConfirmDialog from "../components/ConfirmDialog";
-import { EmptyState, ErrorBanner, ErrorBox } from "../components/Feedback";
+import {
+  EmptyState,
+  ErrorBanner,
+  ErrorBox,
+  LoadingState,
+} from "../components/Feedback";
 import Sparkline from "../components/Sparkline";
 import { readableError } from "../lib/errors";
 import {
@@ -46,7 +51,7 @@ export default function Jobs({
   usePolling(load, 2000);
 
   if (!jobs && error) return <ErrorBox message={error} onRetry={load} />;
-  if (!jobs) return <div className="text-muted">Loading…</div>;
+  if (!jobs) return <LoadingState />;
   if (jobs.length === 0)
     return (
       <EmptyState>

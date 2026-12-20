@@ -6,8 +6,9 @@ const FOCUSABLE =
 /**
  * Shared confirmation dialog for destructive actions (0.12 data safety):
  * the caller renders the counts/bytes/warnings as children; confirm is
- * opt-in via the button, Escape or backdrop cancels. Focus moves in, Tab
- * is trapped, focus restores on close - the Lightbox contract.
+ * opt-in via the button, Escape or backdrop cancels. Focus moves to the
+ * least destructive action (Cancel), Tab is trapped, focus restores on
+ * close - the Lightbox contract.
  */
 export default function ConfirmDialog({
   title,
@@ -29,11 +30,11 @@ export default function ConfirmDialog({
   onCancel: () => void;
 }) {
   const dialogRef = useRef<HTMLDivElement>(null);
-  const confirmRef = useRef<HTMLButtonElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const previouslyFocused = document.activeElement as HTMLElement | null;
-    confirmRef.current?.focus();
+    cancelRef.current?.focus();
     const onTab = (e: KeyboardEvent) => {
       if (e.key !== "Tab" || !dialogRef.current) return;
       const focusables = Array.from(
@@ -82,11 +83,10 @@ export default function ConfirmDialog({
         <h3 className="font-mono text-sm">{title}</h3>
         <div className="mt-2 space-y-2 text-xs text-muted">{children}</div>
         <div className="mt-4 flex justify-end gap-2">
-          <button className="btn btn-sm" onClick={onCancel}>
+          <button ref={cancelRef} className="btn btn-sm" onClick={onCancel}>
             {cancelLabel}
           </button>
           <button
-            ref={confirmRef}
             className={"btn btn-sm " + (danger ? "btn-danger" : "btn-primary")}
             onClick={onConfirm}
             disabled={confirmDisabled}

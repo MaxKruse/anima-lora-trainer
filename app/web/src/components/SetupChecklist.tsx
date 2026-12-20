@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { PreflightView } from "../api";
+import { LoadingState } from "./Feedback";
 import { checkTone, setupInstructions } from "../lib/setup";
 
 /**
@@ -19,7 +20,7 @@ export default function SetupChecklist({
   const [openAction, setOpenAction] = useState<string | null>(null);
 
   if (!preflight) {
-    return <div className="text-xs text-muted">Checking your system…</div>;
+    return <LoadingState label="Checking your system…" />;
   }
 
   const attention = preflight.checks.filter((c) => c.status !== "ok");

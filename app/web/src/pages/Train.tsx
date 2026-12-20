@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { EmptyState, ErrorBox } from "../components/Feedback";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+import ConfirmDialog from "../components/ConfirmDialog";
+import { EmptyState, ErrorBox, LoadingState } from "../components/Feedback";
 import TrainAdvanced from "../components/TrainAdvanced";
 import TrainPresets from "../components/TrainPresets";
 import TrainRuns from "../components/TrainRuns";
+import { SelectField } from "../components/fields";
 import { api, type Dataset, type PreflightView, type SettingsView, type TrainDefaults } from "../api";
 import { readableError } from "../lib/errors";
 import { deriveLoraName, freeLabel } from "../lib/naming";
@@ -35,6 +37,8 @@ interface StoredDraft {
 
 const PRESETS_KEY = "anima-studio:train-presets";
 const DRAFT_KEY = "anima-studio:train-draft";
+
+type PresetDialog = { kind: "replace" | "delete"; name: string };
 
 const loadPresets = (): TrainPreset[] => {
   const stored = loadStored<TrainPreset[]>(PRESETS_KEY, []);
@@ -94,6 +98,8 @@ export default function Train({
   const [presets, setPresets] = useState<TrainPreset[]>([]);
   const [presetName, setPresetName] = useState("");
   const [selectedPreset, setSelectedPreset] = useState("");
+  const [presetDialog, setPresetDialog] = useState<PresetDialog | null>(null);
+  const nameId = useId();
 
   // Presets live on the backend since 0.13. A localStorage stash from
   // earlier versions migrates once (then the key is cleared); if the
@@ -263,18 +269,7 @@ export default function Train({
     }
   };
 
-  const savePreset = () => {
-    const nm = presetName.trim();
-    if (!nm) {
-      setError("Give the preset a name first.");
-      return;
-    }
-    if (
-      presets.some((p) => p.name === nm) &&
-      !window.confirm(`Replace existing preset "${nm}"?`)
-    ) {
-      return;
-    }
+  const persistPreset = (nm: string) => {
     const preset: TrainPreset = {
       name: nm,
       type,
@@ -284,6 +279,19 @@ export default function Train({
     void persistPresets([...presets.filter((p) => p.name !== nm), preset]);
     setSelectedPreset(nm);
     setError(null);
+  };
+
+  const savePreset = () => {
+    const nm = presetName.trim();
+    if (!nm) {
+      setError("Give the preset a name first.");
+      return;
+    }
+    if (presets.some((p) => p.name === nm)) {
+      setPresetDialog({ kind: "replace", name: nm });
+      return;
+    }
+    persistPreset(nm);
   };
 
   const applyPreset = (nm: string) => {
@@ -307,9 +315,19 @@ export default function Train({
   }, [trainDefaults, presets]);
 
   const deletePreset = (nm: string) => {
-    if (!window.confirm(`Delete preset "${nm}"?`)) return;
-    void persistPresets(presets.filter((x) => x.name !== nm));
-    if (selectedPreset === nm) setSelectedPreset("");
+    setPresetDialog({ kind: "delete", name: nm });
+  };
+
+  const confirmPresetDialog = () => {
+    const pending = presetDialog;
+    setPresetDialog(null);
+    if (!pending) return;
+    if (pending.kind === "replace") {
+      persistPreset(pending.name);
+      return;
+    }
+    void persistPresets(presets.filter((x) => x.name !== pending.name));
+    if (selectedPreset === pending.name) setSelectedPreset("");
   };
 
   const start = async () => {
@@ -350,7 +368,7 @@ export default function Train({
       />
     );
   }
-  if (!datasets) return <div className="text-muted">Loading…</div>;
+  if (!datasets) return <LoadingState />;
 
   if (datasets.length === 0) {
     return (
@@ -368,26 +386,24 @@ export default function Train({
     <div className="mx-auto max-w-2xl">
       <div className="panel space-y-3 p-4">
         <div>
-          <div className="label">Dataset</div>
-          <select
-            className="input mt-1 w-full"
+          <SelectField
+            label="Dataset"
             value={dataset}
-            onChange={(e) => {
-              const d = datasets.find((x) => x.name === e.target.value);
-              const d0 = e.target.value;
+            options={datasets.map((d) => ({
+              value: d.name,
+              label: `${d.name} (${d.images} images${
+                d.validated ? "" : " - NOT validated"
+              })`,
+            }))}
+            onChange={(d0) => {
+              const d = datasets.find((x) => x.name === d0);
               const t = d?.training_type;
               const t0 = isTrainType(t) ? t : type;
               setDataset(d0);
               setType(t0);
               refreshDefaults(t0, d0, advanced.batch_size);
             }}
-          >
-            {datasets.map((d) => (
-              <option key={d.name} value={d.name}>
-                {d.name} ({d.images} images{d.validated ? "" : " - NOT validated"})
-              </option>
-            ))}
-          </select>
+          />
           {sel && !sel.validated && (
             <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-warn">
               <span>
@@ -419,8 +435,11 @@ export default function Train({
         </div>
 
         <div>
-          <div className="label">LoRA name (default: derived from dataset + type)</div>
+          <label className="label block" htmlFor={nameId}>
+            LoRA name (default: derived from dataset + type)
+          </label>
           <input
+            id={nameId}
             className="input mt-1 w-full"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -498,10 +517,7 @@ export default function Train({
         )}
 
         {gateBlocked && gate && (
-          <div
-            className="rounded-md border border-warn/40 bg-warn/10 p-3 text-xs text-warn"
-            role="alert"
-          >
+          <div className="notice-warn" role="alert">
             <p className="font-medium">Not ready to train:</p>
             <ul className="mt-1 list-inside list-disc">
               {gate.train_blockers.map((b) => (
@@ -533,6 +549,27 @@ export default function Train({
               : "Start training"}
         </button>
       </div>
+      {presetDialog && (
+        <ConfirmDialog
+          title={
+            presetDialog.kind === "replace"
+              ? `Replace preset "${presetDialog.name}"?`
+              : `Delete preset "${presetDialog.name}"?`
+          }
+          confirmLabel={
+            presetDialog.kind === "replace" ? "Replace preset" : "Delete preset"
+          }
+          danger={presetDialog.kind === "delete"}
+          onConfirm={confirmPresetDialog}
+          onCancel={() => setPresetDialog(null)}
+        >
+          <p>
+            {presetDialog.kind === "replace"
+              ? `The existing preset "${presetDialog.name}" will be overwritten with the current settings.`
+              : `The preset "${presetDialog.name}" is removed from the preset list.`}
+          </p>
+        </ConfirmDialog>
+      )}
     </div>
   );
 }

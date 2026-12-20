@@ -43,6 +43,7 @@ export default function TrainPresets({
           className="input flex-1"
           value={name}
           onChange={(e) => onNameChange(e.target.value)}
+          aria-label="Preset name"
           placeholder="preset name - saves type, runs and advanced params"
         />
         <button className="btn btn-sm" onClick={onSave}>
