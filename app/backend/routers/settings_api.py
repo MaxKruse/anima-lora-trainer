@@ -8,6 +8,7 @@ change only takes effect after an app restart are flagged in the reply.
 
 from fastapi import APIRouter, HTTPException, Request
 
+from app.backend import about as about_info
 from app.backend import config, preflight
 from app.backend import settings as store
 
@@ -19,6 +20,12 @@ def get_preflight() -> dict:
     """First-run/setup status: one ok/warning/blocking entry per check
     plus the training gate (models + environment + disk readiness)."""
     return preflight.view()
+
+
+@router.get("/about")
+def get_about() -> dict:
+    """App version, engine commit, Python and torch/CUDA facts."""
+    return about_info.about()
 
 
 def _view() -> dict:
