@@ -129,6 +129,7 @@ export default function App() {
               setOpenJob(jobId);
               setTab("Jobs");
             }}
+            onOpenSettings={() => setTab("Settings")}
           />
         ) : tab === "Train" ? (
           <Train

@@ -43,6 +43,11 @@ limits.
   schema versions (`config.json`, `presets.json`, job records,
   `training_config.json`, `job_manifest.json`), CLI flags, API routes and
   SSE shapes.
+- **Rule34 credentials**: dataset downloads require the user's own
+  rule34.xxx API key and user ID; no shared key is bundled. Settings >
+  Download defaults stores them (redacted from diagnostics), the download
+  job receives them only through environment variables, and the Download
+  page explains how to get a key and how to format tag searches.
 
 ### Changed
 

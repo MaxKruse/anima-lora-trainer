@@ -51,6 +51,15 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   (dataset prep from existing downloads/, validation and training still work)
   and disables the Download action. Loading or a failed capabilities request
   leaves the page usable and the action enabled.
+  It fetches settings to show whether rule34 API credentials are configured:
+  when `rule34_api_key` or `rule34_user_id` is missing it explains how to
+  get them at rule34.xxx Account > Options > API Access Credentials, offers
+  Open Settings and Open rule34 account options buttons, and disables Start.
+  A visible "Search syntax (rule34.xxx tags)" panel documents `+`-joined
+  tags, `-tag`, `(a~b)`, `*` wildcards, `user:name`, comma-separated
+  searches and the optional `tags=` prefix. The helpers live in
+  `lib/rule34.ts` (`hasRule34Credentials`, `RULE34_KEY_STEPS`,
+  `RULE34_SEARCH_SYNTAX`, the account options URL).
 - **Train** (`pages/Train.tsx`) - independent A/B/C run editor split into
   `components/TrainRuns.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`; live
   one-phase preview per run from `/api/defaults`; named presets persisted
@@ -121,8 +130,10 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
 - **Settings** (`pages/Settings.tsx`) - the setup checklist (shared
   `components/SetupChecklist.tsx`), dataset/models folder settings with
   resolved paths and the restart notice, the base model manager (per-file
-  state + expected sizes, download-missing, re-check), download and
-  training defaults, and the About panel with the diagnostics export
+  state + expected sizes, download-missing, re-check), download defaults
+  including the rule34 API key/user ID fields and key-setup steps (the key
+  is a password field) with an Open rule34 account options button, training
+  defaults, and the About panel with the diagnostics export
   button (0.13: `POST /api/diagnostics/export`, the bundle path shown as
   selectable text) and the manual update notice (0.14, docs/adr/0005): one
   auto-check when the About section loads plus a Check for updates / Check

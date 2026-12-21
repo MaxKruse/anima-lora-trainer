@@ -28,7 +28,11 @@ def data(tmp_path, monkeypatch):
             {
                 "schema_version": 1,
                 "dataset_dir": "datasets",
-                "download": {"api_token": "hunter2", "rate_limit": 2400},
+                "download": {
+                    "api_token": "hunter2",
+                    "rule34_api_key": "0123456789abcdef0123456789abcdef",
+                    "rate_limit": 2400,
+                },
             }
         ),
         encoding="utf-8",
@@ -82,6 +86,7 @@ def test_bundle_contents_and_redaction(data):
     cfg = json.loads(_read_zip(dest)["config.json"])
     assert cfg["dataset_dir"] == "datasets"
     assert cfg["download"]["api_token"] == "[redacted]"
+    assert cfg["download"]["rule34_api_key"] == "[redacted]"
     assert cfg["download"]["rate_limit"] == 2400
     # Recent logs + job records + job log tail.
     assert "logs/backend-1000-gen1.log" in names

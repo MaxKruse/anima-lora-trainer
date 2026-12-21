@@ -241,6 +241,8 @@ export interface SettingsEffective {
     rate_limit: number;
     max_files: number;
     default_query_mode: QueryMode;
+    rule34_api_key: string | null;
+    rule34_user_id: string | null;
   };
   training: {
     default_type: TrainTypeSetting;

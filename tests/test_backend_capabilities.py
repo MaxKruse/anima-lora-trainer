@@ -11,6 +11,9 @@ from fastapi.testclient import TestClient
 from app.backend import config
 from app.backend import datasets as ds_mod
 from app.backend import jobs as jm
+from app.backend import settings as settings_store
+
+TEST_API_KEY = "0123456789abcdef0123456789abcdef"
 
 
 @pytest.fixture()
@@ -23,6 +26,7 @@ def studio(tmp_path, monkeypatch):
     monkeypatch.setattr(ds_mod, "DATASETS_DIR", datasets)
     monkeypatch.setattr(config, "BIN_DIR", bin_dir)
     monkeypatch.setattr(jm, "_JOBS", {})
+    monkeypatch.setenv("ANIMA_CONFIG", str(tmp_path / "config.json"))
     from app.backend import main
 
     return SimpleNamespace(
@@ -36,6 +40,17 @@ def _sidecar_name(tool: str) -> str:
 
 def _install_sidecar(bin_dir, tool: str) -> None:
     (bin_dir / _sidecar_name(tool)).write_bytes(b"stub")
+
+
+def _save_credentials() -> None:
+    settings_store.save(
+        {
+            "download": {
+                "rule34_api_key": TEST_API_KEY,
+                "rule34_user_id": "12345",
+            }
+        }
+    )
 
 
 def _fake_start(calls: list):
@@ -105,6 +120,7 @@ def test_download_missing_sidecar_is_503_without_spawning_a_job(studio, dryrun):
 
 def test_download_with_sidecar_starts_the_downloader_job(studio, monkeypatch):
     _install_sidecar(studio.bin_dir, "rust34-downloader")
+    _save_credentials()
     calls: list = []
     monkeypatch.setattr(jm, "start_sidecar", _fake_start(calls))
 
@@ -119,6 +135,30 @@ def test_download_with_sidecar_starts_the_downloader_job(studio, monkeypatch):
     kind, _label, cmd, _kwargs = calls[0]
     assert kind == "download"
     assert cmd[0] == str(studio.bin_dir / _sidecar_name("rust34-downloader"))
+    assert TEST_API_KEY not in " ".join(cmd)
+    assert _kwargs["extra_env"] == {
+        "RULE34_API_KEY": TEST_API_KEY,
+        "RULE34_USER_ID": "12345",
+    }
+
+
+def test_download_without_credentials_is_400_with_help(studio, monkeypatch):
+    _install_sidecar(studio.bin_dir, "rust34-downloader")
+    calls: list = []
+    monkeypatch.setattr(jm, "start_sidecar", _fake_start(calls))
+
+    r = studio.client.post(
+        "/api/download",
+        json={"dataset": "newds", "query": "abc", "dryrun": True},
+    )
+
+    assert r.status_code == 400, r.text
+    detail = r.json()["detail"]
+    assert "Rule34 API credentials are not configured" in detail
+    assert "Settings > Download defaults" in detail
+    assert "https://rule34.xxx/index.php?page=account&s=options" in detail
+    assert "Account > Options > API Access Credentials" in detail
+    assert calls == []
 
 
 def test_download_cancel_does_not_start_the_prep_chain(studio, monkeypatch):
@@ -127,6 +167,7 @@ def test_download_cancel_does_not_start_the_prep_chain(studio, monkeypatch):
     from app.backend.routers import download as download_routes
     from app.backend.schemas import DownloadRequest
 
+    _save_credentials()
     job = SimpleNamespace(id="download-test", on_finish=None)
     chains: list = []
     monkeypatch.setattr(

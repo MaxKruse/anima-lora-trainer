@@ -21,7 +21,13 @@ export function sampleSettings(): SettingsView {
     settings: {
       dataset_dir: null,
       models_dir: null,
-      download: { rate_limit: 2400, max_files: 1000, default_query_mode: "auto" },
+      download: {
+        rate_limit: 2400,
+        max_files: 1000,
+        default_query_mode: "auto",
+        rule34_api_key: "0123456789abcdef0123456789abcdef",
+        rule34_user_id: "12345",
+      },
       training: {
         default_type: "character",
         default_batch_size: 4,

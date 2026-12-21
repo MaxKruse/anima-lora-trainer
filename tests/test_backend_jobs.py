@@ -130,6 +130,42 @@ def test_cancel_writes_file_and_kills_tree(job_env, monkeypatch):
     assert job._process.poll() is not None  # tree killed, not just signalled
 
 
+def test_sidecar_extra_env_reaches_child_without_being_persisted(job_env):
+    env_check = job_env["root"] / "env-check.txt"
+    cmd = [
+        sys.executable,
+        "-c",
+        "import os, pathlib, sys; "
+        "pathlib.Path(sys.argv[1]).write_text("
+        "os.environ.get('RULE34_API_KEY', '') + '|' + os.environ.get('RULE34_USER_ID', '')); "
+        "sys.exit(0 if os.environ.get('RULE34_API_KEY') and os.environ.get('RULE34_USER_ID') else 1)",
+        str(env_check),
+    ]
+    job = jm.start_sidecar(
+        "download",
+        "download probe",
+        cmd,
+        extra_env={"RULE34_API_KEY": "secret-key-value", "RULE34_USER_ID": "42"},
+    )
+    _wait_terminal(job)
+    assert job.status == "completed", job.error
+    record_path = job_env["jobs_dir"] / f"{job.id}.json"
+
+    def final_record():
+        try:
+            return json.loads(record_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+
+    assert wait_for(
+        lambda: (final_record() or {}).get("status") == "completed", 10
+    ), final_record()
+    record = final_record()
+    assert env_check.read_text(encoding="utf-8") == "secret-key-value|42"
+    assert "secret-key-value" not in json.dumps(record)
+    assert "secret-key-value" not in " ".join(record["command"])
+
+
 def test_poller_stops_after_finalize(job_env, monkeypatch):
     """Regression: the manifest poller used to run forever, emitting status
     snapshots at 1 Hz for the rest of the backend's life."""

@@ -408,7 +408,9 @@ def _spawn_error(job: Job, exc: Exception) -> JobSpawnError:
     return JobSpawnError(message)
 
 
-def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
+def _spawn(
+    job: Job, cmd: list[str], cwd: Path, extra_env: dict[str, str] | None = None
+) -> None:
     """Start the job's process and the reader/watcher threads."""
     creationflags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     # scripts/train.py resolves its base models through ANIMA_MODELS_DIR
@@ -416,6 +418,8 @@ def _spawn(job: Job, cmd: list[str], cwd: Path) -> None:
     # checked in preflight (settings resolve per call, so this also applies
     # a models-folder change without a restart).
     env = {**os.environ, "ANIMA_STUDIO_JOB_ID": job.id}
+    if extra_env:
+        env.update(extra_env)
     if job.kind == "train":
         env["ANIMA_MODELS_DIR"] = str(config.models_dir())
     try:
@@ -476,6 +480,7 @@ def start_sidecar(
     chain_id: str | None = None,
     chain_stages: list[str] | None = None,
     chain_index: int = 0,
+    extra_env: dict[str, str] | None = None,
 ) -> Job:
     """Track an external process (Rust tools, python prep scripts) by its
     stdout only - no manifest, no GPU. One stage of a chained pipeline
@@ -496,7 +501,7 @@ def start_sidecar(
         _JOBS[job.id] = job
     job.note_transition(job.status)
     job_records.write_record(job, JOBS_DIR, log_file=f"logs/{job.id}.log")
-    _spawn(job, cmd, PROJECT_ROOT)
+    _spawn(job, cmd, PROJECT_ROOT, extra_env=extra_env)
     return job
 
 

@@ -17,6 +17,10 @@ limitations.
   so missing models or an unusable environment are explained up front.
 - A Settings page owns folders, download defaults, training defaults,
   About facts and the manual update check.
+- Dataset download uses your own rule34.xxx API key and user ID (no
+  shared key ships); Settings > Download defaults and the Download tab
+  explain how to get them, and the Download tab documents rule34.xxx tag
+  search syntax.
 
 ## Data safety
 

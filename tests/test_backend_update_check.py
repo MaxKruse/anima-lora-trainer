@@ -19,6 +19,7 @@ RELEASE_TAG_URL = (
     "https://github.com/MaxKruse/anima-lora-trainer/releases/tag/v1.1.0"
 )
 RELEASES_PAGE = "https://github.com/MaxKruse/anima-lora-trainer/releases"
+RULE34_ACCOUNT_OPTIONS = "https://rule34.xxx/index.php?page=account&s=options"
 
 
 def release(tag="v1.1.0", **overrides):
@@ -334,6 +335,7 @@ def test_update_check_route_degrades_offline(client, current_version, github):
         RELEASES_PAGE,
         "https://github.com/MaxKruse/anima-lora-trainer/releases/latest",
         RELEASE_TAG_URL,
+        RULE34_ACCOUNT_OPTIONS,
     ],
 )
 def test_allowed_release_urls(url):
@@ -351,6 +353,11 @@ def test_allowed_release_urls(url):
         "https://evil.example/MaxKruse/anima-lora-trainer/releases",
         "https://github.com/MaxKruse/anima-lora-trainer/releases-evil",
         "https://user@github.com/MaxKruse/anima-lora-trainer/releases",
+        "http://rule34.xxx/index.php?page=account&s=options",
+        "https://rule34.xxx/index.php?page=account&s=login",
+        "https://rule34.xxx/index.php?page=post&s=list",
+        "https://rule34.xxx/index.php?page=account&s=options&extra=1",
+        "https://user@rule34.xxx/index.php?page=account&s=options",
         "file:///etc/passwd",
         "javascript:alert(1)",
         "//github.com/MaxKruse/anima-lora-trainer/releases",

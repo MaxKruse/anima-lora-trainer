@@ -31,7 +31,12 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
 - `routers/download.py` - download start; on success chains
   extract -> cluster -> materialize -> dedupe(`img/`, applied) and opens `img/`.
   Answers 503 (no job spawned) when the downloader sidecar is absent, for both
-  dry runs and real runs.
+  dry runs and real runs. Answers 400 with the rule34 account-page URL and
+  setup steps when `download.rule34_api_key`/`download.rule34_user_id` are
+  missing (Settings > Download defaults). The credentials are passed to the
+  downloader child as `RULE34_API_KEY`/`RULE34_USER_ID` environment variables
+  via `start_sidecar(..., extra_env=...)`; they never appear in the command
+  line or persisted job record.
 - `routers/capabilities_api.py` - `GET /capabilities`: the optional sidecar
   snapshot (0.14).
 - `routers/jobs_api.py` - `/jobs` list, cancel, SSE stream.
@@ -131,7 +136,8 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   (`python -m app.backend.diagnostics`) for when the backend will not
   start.
 - `platform_open.py` - open a folder in Explorer/Finder/xdg-open; `open_url`
-  opens an allowlisted Anima Studio release page in the default browser
+  opens an allowlisted Anima Studio release page or the exact rule34 account
+  options page (`https://rule34.xxx/index.php?page=account&s=options`) in the default browser
   (`browser_open` is module-level and injectable for tests).
 - `stdio.py` - `force_utf8_stdio()` called at `main.py` import for consoles
   coding mismatches; also sets `PYTHONIOENCODING=utf-8` for job children.
@@ -331,7 +337,8 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   Response: `{"job_id", "batch_size", "previous_batch_size"}`. The new job
   stores its request so repeated retries keep lowering.
 - `POST /api/download` - dataset name must match `DATASET_NAME_PATTERN` and have
-  no existing data; chains prep on completion as described above.
+  no existing data; requires configured rule34 API credentials (400 with help
+  otherwise); chains prep on completion as described above.
 - `POST /api/prep` - chained stages, eager all-stage preflight. The `enhance`
   stage needs the optional `rust-image-resizer` sidecar and answers 503 when
   it is absent; the other stages are unaffected.
@@ -368,7 +375,8 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   with `error` set (never a 500). Cached for 10 minutes.
 - `POST /api/open-url` - body `OpenUrlRequest {url}` (strict); opens only
   allowlisted `https://github.com/MaxKruse/anima-lora-trainer/releases...`
-  URLs in the default browser and returns `{"opened": url}`. Any other URL
+  URLs or the exact `https://rule34.xxx/index.php?page=account&s=options`
+  page in the default browser and returns `{"opened": url}`. Any other URL
   (http, other hosts, traversal) answers 400 without calling the opener.
 - `GET /api/models` - the three base files under the resolved models dir
   (`present`/`incomplete`/`missing`, sizes, `downloading` flag);

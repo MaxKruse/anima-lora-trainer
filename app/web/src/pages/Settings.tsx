@@ -15,6 +15,10 @@ import SetupChecklist from "../components/SetupChecklist";
 import UpdateNotice from "../components/UpdateNotice";
 import { NumField, SelectField, TextField } from "../components/fields";
 import { readableError } from "../lib/errors";
+import {
+  RULE34_ACCOUNT_OPTIONS_URL,
+  RULE34_KEY_STEPS,
+} from "../lib/rule34";
 import { checkTone, formatBytes, missingModelKeys } from "../lib/setup";
 
 const QUERY_MODES: QueryMode[] = ["auto", "user", "query", "file"];
@@ -26,6 +30,8 @@ interface FormState {
   rate_limit: string;
   max_files: string;
   query_mode: QueryMode;
+  rule34_api_key: string;
+  rule34_user_id: string;
   default_type: TrainTypeSetting;
   default_batch_size: string;
 }
@@ -36,6 +42,8 @@ const formFrom = (s: SettingsView): FormState => ({
   rate_limit: String(s.settings.download.rate_limit),
   max_files: String(s.settings.download.max_files),
   query_mode: s.settings.download.default_query_mode,
+  rule34_api_key: s.settings.download.rule34_api_key ?? "",
+  rule34_user_id: s.settings.download.rule34_user_id ?? "",
   default_type: s.settings.training.default_type,
   default_batch_size: String(s.settings.training.default_batch_size),
 });
@@ -56,12 +64,16 @@ function changedKeys(
   if (
     form.rate_limit !== base.rate_limit ||
     form.max_files !== base.max_files ||
-    form.query_mode !== base.query_mode
+    form.query_mode !== base.query_mode ||
+    form.rule34_api_key !== base.rule34_api_key ||
+    form.rule34_user_id !== base.rule34_user_id
   ) {
     patch.download = {
       rate_limit: Number(form.rate_limit),
       max_files: Number(form.max_files),
       default_query_mode: form.query_mode,
+      rule34_api_key: form.rule34_api_key.trim() || null,
+      rule34_user_id: form.rule34_user_id.trim() || null,
     };
   }
   if (
@@ -175,6 +187,14 @@ export default function Settings({
       setError(readableError(e));
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const openAccountOptions = async () => {
+    try {
+      await api.openUrl(RULE34_ACCOUNT_OPTIONS_URL);
+    } catch (e) {
+      setError(readableError(e));
     }
   };
 
@@ -306,6 +326,45 @@ export default function Settings({
             value={form.max_files}
             onChange={(v) => setForm((f) => f && { ...f, max_files: v })}
           />
+          <TextField
+            label="rule34 API key"
+            type="password"
+            value={form.rule34_api_key}
+            onChange={(v) => setForm((f) => f && { ...f, rule34_api_key: v })}
+          />
+          <TextField
+            label="rule34 user ID"
+            value={form.rule34_user_id}
+            onChange={(v) => setForm((f) => f && { ...f, rule34_user_id: v })}
+          />
+        </div>
+        <div className="space-y-1 rounded-md border border-border bg-panel2 p-3 text-xs text-muted">
+          <p className="font-semibold text-fg">Rule34 API credentials</p>
+          <p>
+            Dataset downloads need your own rule34.xxx API key and user ID.
+            The app does not ship a shared key; keep both private.
+          </p>
+          <ol className="list-decimal space-y-1 pl-4">
+            {RULE34_KEY_STEPS.map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+          <p>
+            Account options:{" "}
+            <span className="select-all font-mono">
+              {RULE34_ACCOUNT_OPTIONS_URL}
+            </span>
+          </p>
+          <button
+            className="btn btn-sm"
+            onClick={() => void openAccountOptions()}
+          >
+            Open rule34 account options
+          </button>
+          <p>
+            The key is stored in config.json on this PC and redacted from
+            diagnostics exports.
+          </p>
         </div>
         <div>
           <SelectField

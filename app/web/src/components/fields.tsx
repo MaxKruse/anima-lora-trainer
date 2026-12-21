@@ -34,11 +34,13 @@ export function TextField({
   value,
   onChange,
   placeholder,
+  type = "text",
 }: {
   label: string;
   value: string;
   onChange: (v: string) => void;
   placeholder?: string;
+  type?: "text" | "password";
 }) {
   const id = useId();
   return (
@@ -49,6 +51,7 @@ export function TextField({
       <input
         id={id}
         className="input mt-1 w-full"
+        type={type}
         value={value}
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}

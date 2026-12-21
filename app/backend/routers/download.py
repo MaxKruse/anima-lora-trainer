@@ -4,12 +4,30 @@ from fastapi import APIRouter, HTTPException
 
 from app.backend import config
 from app.backend import jobs as jm
+from app.backend import settings as settings_store
 from app.backend.job_errors import JobSpawnError
 from app.backend.platform_open import open_path
 from app.backend.routers.prep import _sidecar, _start_prep_chain
 from app.backend.schemas import DownloadRequest, PrepRequest
 
 router = APIRouter()
+
+RULE34_ACCOUNT_OPTIONS_URL = "https://rule34.xxx/index.php?page=account&s=options"
+
+
+def _rule34_credentials() -> tuple[str, str]:
+    download = settings_store.effective()["download"]
+    api_key = (download.get("rule34_api_key") or "").strip()
+    user_id = (download.get("rule34_user_id") or "").strip()
+    if not api_key or not user_id:
+        raise HTTPException(
+            400,
+            "Rule34 API credentials are not configured. Add your own rule34.xxx "
+            "API key and user ID in Settings > Download defaults. Get them at "
+            f"{RULE34_ACCOUNT_OPTIONS_URL} (Account > Options > API Access "
+            "Credentials: check Generate New Key and click Save).",
+        )
+    return api_key, user_id
 
 
 @router.post("/download")
@@ -19,6 +37,7 @@ def download_start(req: DownloadRequest) -> dict:
         raise HTTPException(409, "dataset already has data - pick another name")
     out = ds_dir / "downloads"
     exe = _sidecar("download")
+    api_key, user_id = _rule34_credentials()
     args = [
         exe, req.query,
         "-o", str(out),
@@ -35,7 +54,11 @@ def download_start(req: DownloadRequest) -> dict:
         args.append("--dryrun")
     try:
         job = jm.start_sidecar(
-            "download", f"download {req.dataset}", args, dataset=req.dataset
+            "download",
+            f"download {req.dataset}",
+            args,
+            dataset=req.dataset,
+            extra_env={"RULE34_API_KEY": api_key, "RULE34_USER_ID": user_id},
         )
     except JobSpawnError as exc:
         raise HTTPException(500, str(exc)) from exc

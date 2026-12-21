@@ -20,6 +20,8 @@ const LABELS = [
   "Models folder",
   "rate (files/min)",
   "max files",
+  "rule34 API key",
+  "rule34 user ID",
   "default query mode",
   "default type",
   "default batch size",

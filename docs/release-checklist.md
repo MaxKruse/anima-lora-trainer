@@ -149,8 +149,16 @@ verified).
 - [ ] **Download (only when the download sidecar is in the build):**
       Download tab starts a dataset job; without the sidecar the feature
       is disabled with the "not included in this build" copy and no job
-      starts. With the sidecar present, confirm a dry run and a real
-      download, and that the post-download prep chain runs on completion.
+      starts. With the sidecar present: before credentials are saved, the
+      Download tab explains how to get a rule34.xxx API key (Account >
+      Options > API Access Credentials), disables Start, and
+      `POST /api/download` answers 400; the Open rule34 account options
+      button opens the account options page. Save your own API key and
+      user ID in Settings > Download defaults; the password field masks
+      the key, diagnostics redact it, and the job command/record do not
+      contain it. Then confirm a dry run and a real download, the search
+      syntax help on the Download tab, and that the post-download prep
+      chain runs on completion.
 - [ ] Prep stages: dedupe (trash-backed, with confirmation counts),
       extract -> cluster -> materialize (media datasets), crop sweep,
       enhance (only when the enhance sidecar is present). Verify each

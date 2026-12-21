@@ -12,6 +12,11 @@ import {
 } from "../lib/capabilities";
 import { readableError } from "../lib/errors";
 import { isValidDatasetName } from "../lib/naming";
+import {
+  RULE34_ACCOUNT_OPTIONS_URL,
+  RULE34_SEARCH_SYNTAX,
+  hasRule34Credentials,
+} from "../lib/rule34";
 import { queryHint } from "../lib/setup";
 import { loadStored, saveStored } from "../lib/storage";
 
@@ -38,7 +43,13 @@ const loadDraft = (): DownloadDraft => {
   return stored && typeof stored === "object" ? stored : {};
 };
 
-export default function Download({ onStarted }: { onStarted: (jobId: string) => void }) {
+export default function Download({
+  onStarted,
+  onOpenSettings,
+}: {
+  onStarted: (jobId: string) => void;
+  onOpenSettings: () => void;
+}) {
   const [initial] = useState(loadDraft);
   const [dataset, setDataset] = useState(initial.dataset ?? "");
   const [query, setQuery] = useState(initial.query ?? "");
@@ -101,9 +112,26 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
     ("__TAURI_INTERNALS__" in window || "__TAURI__" in window);
   const downloadAvailable = sidecarAvailable(capabilities, "download");
   const unavailableNotice = downloadUnavailableNotice(capabilities);
+  const credentialsMissing =
+    settingsDownload !== null && !hasRule34Credentials(settingsDownload);
+
+  const openAccountOptions = async () => {
+    try {
+      await api.openUrl(RULE34_ACCOUNT_OPTIONS_URL);
+    } catch (e) {
+      setError(readableError(e));
+    }
+  };
 
   const start = async () => {
-    if (!trimmedName || !query.trim() || starting || nameError || !downloadAvailable)
+    if (
+      !trimmedName ||
+      !query.trim() ||
+      starting ||
+      nameError ||
+      !downloadAvailable ||
+      credentialsMissing
+    )
       return;
     setStarting(true);
     setError(null);
@@ -138,6 +166,36 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
           {unavailableNotice}
         </div>
       )}
+      {credentialsMissing && (
+        <div className="notice-warn mb-3 space-y-2" role="status">
+          <p>
+            Dataset downloads need your own rule34.xxx API key and user ID.
+            The app does not ship a shared key.
+          </p>
+          <p>
+            Sign in at rule34.xxx, open Account &gt; Options &gt; API Access
+            Credentials, check Generate New Key and click Save, then copy the
+            api_key and user_id into Settings &gt; Download defaults.
+          </p>
+          <p>
+            Account options:{" "}
+            <span className="select-all font-mono">
+              {RULE34_ACCOUNT_OPTIONS_URL}
+            </span>
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <button className="btn btn-sm" onClick={onOpenSettings}>
+              Open Settings
+            </button>
+            <button
+              className="btn btn-sm"
+              onClick={() => void openAccountOptions()}
+            >
+              Open rule34 account options
+            </button>
+          </div>
+        </div>
+      )}
       <div className="panel space-y-3 p-4">
         <div>
           <label className="label block" htmlFor={datasetId}>
@@ -169,6 +227,23 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
             placeholder={queryHint(settingsDownload?.default_query_mode ?? "auto")}
             onChange={(e) => setQuery(e.target.value)}
           />
+          <div className="mt-2 rounded-md border border-border bg-panel2 p-3 text-xs text-muted">
+            <p className="font-semibold text-fg">
+              Search syntax (rule34.xxx tags)
+            </p>
+            <ul className="mt-1 list-disc space-y-1 pl-4">
+              {RULE34_SEARCH_SYNTAX.map((item) => (
+                <li key={item.example}>
+                  <code className="font-mono text-fg">{item.example}</code> -{" "}
+                  {item.text}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-1">
+              Use tag names exactly as rule34.xxx shows them (usually
+              underscores, e.g. blonde_hair).
+            </p>
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 border-t border-border pt-3">
@@ -227,6 +302,7 @@ export default function Download({ onStarted }: { onStarted: (jobId: string) => 
           disabled={
             starting ||
             !downloadAvailable ||
+            credentialsMissing ||
             !trimmedName ||
             !query.trim() ||
             nameError !== null

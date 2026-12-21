@@ -49,6 +49,13 @@ platform and GPU paths are in [release-checklist.md](release-checklist.md).
   sidecar token/private sources are available. Both are first-party MIT
   works; redistribution rights are recorded in
   [licenses/SIDECARS_LICENSE.txt](../licenses/SIDECARS_LICENSE.txt).
+- **Dataset downloads need your own rule34.xxx API key.** No shared key
+  is bundled. Get your `api_key` and `user_id` from rule34.xxx **Account >
+  Options > API Access Credentials** (check Generate New Key, Save) and
+  add them in **Settings > Download defaults**. They are stored in
+  `config.json` on this PC and redacted from diagnostics exports. Respect
+  the rule34.xxx terms of service and the request limit shown on your
+  account page.
 
 ## Training and workflow scope
 

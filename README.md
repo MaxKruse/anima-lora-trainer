@@ -72,6 +72,21 @@ The navigation has **Datasets**, **Download**, **Train**, **Jobs** and
   download component is included in your build, or import a folder into
   the datasets folder: a dataset folder contains `img/` with images and a
   matching `.txt` caption per image. The app creates `out/` for results.
+  Dataset downloads use [rule34.xxx](https://rule34.xxx) and need **your
+  own** API key and user ID; the app does not ship a shared key. To get
+  them, sign in to rule34.xxx, open **Account > Options** (or
+  <https://rule34.xxx/index.php?page=account&s=options>), under **API
+  Access Credentials** check **Generate New Key** and click **Save**, then
+  copy the `api_key` and `user_id` into **Settings > Download defaults**.
+  Keep both private. The Download tab explains this setup and shows the
+  status when the credentials are missing.
+  - Search with rule34.xxx tag syntax, joining tags with `+` (or spaces):
+    `1girl+blonde_hair` or `artist:some_artist+character:some_character`.
+    Every tag must match; `-tag` excludes, `(cat~dog)` matches either,
+    `*_hair` is a wildcard, and `user:name` filters by uploader. The
+    `tags=` prefix is optional.
+  - Commas separate independent searches: `tags=foo,tags=bar+baz`. A
+    rule34.xxx listing URL also works as input.
 - **Prepare and validate.** Open the dataset to run prep stages (dedupe,
   extract -> cluster -> materialize for video/GIF sources, crop sweep, and
   enhance when the enhance component is included), edit captions, inspect

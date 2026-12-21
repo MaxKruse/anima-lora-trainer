@@ -35,7 +35,13 @@ _SECTIONS = ("download", "training", "ui")
 DEFAULTS = {
     "dataset_dir": None,
     "models_dir": None,
-    "download": {"rate_limit": 2400, "max_files": 1000, "default_query_mode": "auto"},
+    "download": {
+        "rate_limit": 2400,
+        "max_files": 1000,
+        "default_query_mode": "auto",
+        "rule34_api_key": None,
+        "rule34_user_id": None,
+    },
     "training": {
         "default_type": "character",
         "default_batch_size": 4,
@@ -107,6 +113,36 @@ def _check_value(section: str, key: str, value):
             if not isinstance(value, str) or value not in QUERY_MODES:
                 return False, "expected one of: " + ", ".join(QUERY_MODES)
             return True, value
+        if key == "rule34_api_key":
+            if value is None:
+                return True, None
+            if not isinstance(value, str):
+                return False, "expected a string or null"
+            text = value.strip()
+            if not text:
+                return True, None
+            if (
+                len(text) < 16
+                or len(text) > 256
+                or not text.isascii()
+                or not text.isalnum()
+            ):
+                return False, (
+                    "expected the rule34.xxx API key from Account > Options > "
+                    "API Access Credentials (letters and digits, 16-256 characters)"
+                )
+            return True, text
+        if key == "rule34_user_id":
+            if value is None:
+                return True, None
+            if not isinstance(value, str):
+                return False, "expected a string or null"
+            text = value.strip()
+            if not text:
+                return True, None
+            if len(text) > 20 or not text.isascii() or not text.isdigit():
+                return False, "expected the numeric rule34.xxx user ID shown next to the API key"
+            return True, text
     elif section == "training":
         if key == "default_type":
             if not isinstance(value, str) or value not in TRAINING_TYPES:

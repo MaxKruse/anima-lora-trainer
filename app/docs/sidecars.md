@@ -53,6 +53,13 @@ inside `tools/<tool>/`, then copy `target/release/<tool>.exe` to `app/bin/`.
 
 ## Downloader behavior
 
+- Dataset downloads need the user's own rule34.xxx API key and user ID (the
+  source no longer contains a baked-in key). `POST /api/download` passes
+  them to `rust34-downloader` as `RULE34_API_KEY` / `RULE34_USER_ID`
+  environment variables; the downloader CLI also accepts `--api-key` /
+  `--user-id` and fails with account-page instructions when they are
+  missing. Get them at rule34.xxx **Account > Options > API Access
+  Credentials**.
 - Routes MP4s from query results through the `ws-cdn-video` CDN with a trailing
   `?post_id`. The `api-cdn-mp4` image CDN throttles videos to ~200KB/s vs
   ~11MB/s on the video CDN; the old query-mode path made video-heavy runs take

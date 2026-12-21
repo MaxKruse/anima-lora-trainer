@@ -69,6 +69,8 @@ class TestEffective:
             "rate_limit": 2400,
             "max_files": 1000,
             "default_query_mode": "auto",
+            "rule34_api_key": None,
+            "rule34_user_id": None,
         }
         assert eff["training"] == {
             "default_type": "character",
@@ -138,6 +140,11 @@ class TestSave:
             {"download": {"rate_limit": True}},
             {"download": {"rate_limit": 0}},
             {"download": {"default_query_mode": "bogus"}},
+            {"download": {"rule34_api_key": 5}},
+            {"download": {"rule34_api_key": "short"}},
+            {"download": {"rule34_api_key": "not hex! " * 4}},
+            {"download": {"rule34_user_id": 123}},
+            {"download": {"rule34_user_id": "abc"}},
             {"training": {"default_type": "nope"}},
             {"training": {"default_batch_size": 0}},
             {"ui": {"last_page": 3}},
@@ -174,6 +181,19 @@ class TestSave:
         raw = json.loads(cfg.read_text(encoding="utf-8"))
         assert raw["schema_version"] == 1
         assert raw["download"]["rate_limit"] == 50
+
+    def test_rule34_credentials_round_trip_and_clear(self, cfg):
+        key = "0123456789abcdef0123456789abcdef"
+        settings.save(
+            {"download": {"rule34_api_key": f" {key} ", "rule34_user_id": " 12345 "}}
+        )
+        eff = settings.effective()["download"]
+        assert eff["rule34_api_key"] == key
+        assert eff["rule34_user_id"] == "12345"
+        settings.save({"download": {"rule34_api_key": "", "rule34_user_id": ""}})
+        eff = settings.effective()["download"]
+        assert eff["rule34_api_key"] is None
+        assert eff["rule34_user_id"] is None
 
 
 class TestResolvePath:

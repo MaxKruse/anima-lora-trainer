@@ -87,6 +87,10 @@ Installed vs dev checkout and environment variables:
 - `ANIMA_STUDIO_JOB_ID`: set by the job manager on every job child; the
   child uses it for `<jobs>/<job-id>.cancel` and records it as
   `studio_job_id` in `job_manifest.json`.
+- `RULE34_API_KEY` / `RULE34_USER_ID`: passed only to the dataset download
+  child by `POST /api/download` (from settings), never in its command line
+  or persisted job record. The downloader also accepts them from the
+  environment or `--api-key` / `--user-id` for standalone CLI use.
 
 Dataset folder layout:
 
@@ -129,6 +133,8 @@ Owned keys and defaults (`settings.DEFAULTS`):
 | `download.rate_limit` | integer | `2400` | >= 1 |
 | `download.max_files` | integer | `1000` | >= 1 |
 | `download.default_query_mode` | string | `"auto"` | one of `auto`, `user`, `query`, `file` |
+| `download.rule34_api_key` | string or null | `null` | null or 16-256 ASCII letters/digits (trimmed; empty clears; stored in `config.json`, redacted from diagnostics) |
+| `download.rule34_user_id` | string or null | `null` | null or 1-20 ASCII digits (trimmed; empty clears) |
 | `training.default_type` | string | `"character"` | one of `character`, `style`, `concept` |
 | `training.default_batch_size` | integer | `4` | >= 1 |
 | `training.default_preset` | string or null | `null` | non-empty string (trimmed) or null |
@@ -354,9 +360,9 @@ API route inventory (all 38 routes, pinned by
 | Health and capabilities | `GET /api/health` identity (`ok`, `service: "anima-studio"`, `version`, `pid`, `project_root`, `data_dir`, `datasets_dir`, `jobs_dir`; no torch/secrets); `GET /api/capabilities` sidecar snapshot `{sidecars, missing, sidecars_dir}`. |
 | Datasets (read, edit, validate) | `GET /api/datasets` list; `GET /api/datasets/{name}` scan; `GET /api/datasets/{name}/images`; `GET /api/datasets/{name}/file?p=`; `GET /api/datasets/{name}/caption?p=`; `POST /api/datasets/{name}/caption?p=` (`{caption}`, empty deletes); `POST /api/datasets/{name}/validate` (`{training_type, batch_size}`, rewrites the marker, answers `{valid, warnings, validation}`); `GET /api/datasets/{name}/storage`; `POST /api/datasets/{name}/open?p=`. |
 | Dataset lifecycle | `GET /api/datasets/{name}/cleanup-plan?target=`; `POST /api/datasets/{name}/cleanup` (409 active/unfinished, 404 nothing to clean); `GET /api/datasets/{name}/delete-plan`; `DELETE /api/datasets/{name}` (typed `confirm_name`, moves the folder to datasets-root `.trash`, 409 while referenced); `GET /api/datasets/{name}/dedupe-plan?target=`; `POST /api/datasets/{name}/restore-originals` (replaced crops go to `.trash`). |
-| Training, prep, download | `GET /api/defaults` one-phase plan preview; `POST /api/train` validation/readiness/one-GPU gated, stores the request for retry; `POST /api/jobs/{job_id}/retry-lower` half batch size for a failed OOM train job (`{job_id, batch_size, previous_batch_size}`, 404/400/409); `POST /api/prep` chained stages, eager preflight, sidecar stages 503 when absent; `POST /api/download` new dataset only (`DATASET_NAME_PATTERN`), 503 without the downloader, chains prep on success. |
+| Training, prep, download | `GET /api/defaults` one-phase plan preview; `POST /api/train` validation/readiness/one-GPU gated, stores the request for retry; `POST /api/jobs/{job_id}/retry-lower` half batch size for a failed OOM train job (`{job_id, batch_size, previous_batch_size}`, 404/400/409); `POST /api/prep` chained stages, eager preflight, sidecar stages 503 when absent; `POST /api/download` new dataset only (`DATASET_NAME_PATTERN`), 503 without the downloader, 400 with API-key instructions when `download.rule34_api_key`/`rule34_user_id` are missing, passes them to the downloader as environment variables, chains prep on success. |
 | Jobs | `GET /api/jobs?include_curves=`; `GET /api/jobs/{job_id}/log?tail=`; `POST /api/jobs/{job_id}/cancel` (409 when not running); `GET /api/jobs/{job_id}/stream` SSE replay/live stream. |
-| Settings, models, presets | `GET /api/settings` and `PUT /api/settings` (section 3, `restart_required`); `GET /api/preflight` seven checks plus `ready`, `train_ready`, `train_blockers`; `GET /api/about` app version, engine commit, Python, torch, `uv_lock`, `licenses`; `GET /api/update-check` `{current_version, latest_version, update_available, url, published_at, notes, checked_at, error}` (10-minute cache, failures 200 with `error`); `POST /api/open-url` strict `{url}`, allowlist `https://github.com/MaxKruse/anima-lora-trainer/releases` and subpaths, no credentials/whitespace/`..`/`%2e`/backslash, answers `{opened: url}`, 400 otherwise; `GET /api/models` registry; `GET /api/models/hub` sizes/sha256 (cached, nulls offline); `POST /api/models/download` disk preflight then `models` job (409 if present/running); `GET /api/presets` and `PUT /api/presets` (section 4, strict shape 422s, duplicate/blank names 400). |
+| Settings, models, presets | `GET /api/settings` and `PUT /api/settings` (section 3, `restart_required`); `GET /api/preflight` seven checks plus `ready`, `train_ready`, `train_blockers`; `GET /api/about` app version, engine commit, Python, torch, `uv_lock`, `licenses`; `GET /api/update-check` `{current_version, latest_version, update_available, url, published_at, notes, checked_at, error}` (10-minute cache, failures 200 with `error`); `POST /api/open-url` strict `{url}`, allowlist `https://github.com/MaxKruse/anima-lora-trainer/releases` and subpaths plus the exact `https://rule34.xxx/index.php?page=account&s=options` page, no credentials/whitespace/`..`/`%2e`/backslash, answers `{opened: url}`, 400 otherwise; `GET /api/models` registry; `GET /api/models/hub` sizes/sha256 (cached, nulls offline); `POST /api/models/download` disk preflight then `models` job (409 if present/running); `GET /api/presets` and `PUT /api/presets` (section 4, strict shape 422s, duplicate/blank names 400). |
 | Diagnostics | `POST /api/diagnostics/export` builds the support bundle, answers `{path, bytes}` under `<data>/diagnostics/`. |
 
 Key cross-cutting contracts (detail in
