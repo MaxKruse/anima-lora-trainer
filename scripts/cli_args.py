@@ -78,7 +78,7 @@ Examples:
         required=True,
         help="Training type: character (dim=8, lr=0.0002, 1000 steps), "
              "style (dim=16, lr=0.0001, 1600 steps), or concept "
-             "(dim=4, lr=0.0002, 1000 steps); all use one Automagic3 run (bs=4 defaults)",
+             "(dim=4, lr=0.0002, 1000 steps); all use one self-adapting optimizer run (bs=4 defaults)",
     )
 
     parser.add_argument(
@@ -88,7 +88,7 @@ Examples:
         help=(
             'JSON plan for independent A/B/C... runs: {"runs": [{"label": "A", '
             '"max_steps": 400, "learning_rate": 0.0002}, ...]}. Each run is one '
-            "Automagic3 training run; labels default to A, B, C.... Multiple runs "
+            "training run; labels default to A, B, C.... Multiple runs "
             "land in out/<Name>-<Label>.safetensors and existing outputs are skipped. "
             "Conflicts with --lr/--max-steps (the plan defines these per run)."
         ),
@@ -152,7 +152,18 @@ Examples:
         default=None,
         help=(
             "Total training steps [default: auto from batch_size and type "
-            "(char bs4=1000, style bs4=1600, concept bs4=1000); one Automagic3 run]"
+            "(char bs4=1000, style bs4=1600, concept bs4=1000); one optimizer run]"
+        ),
+    )
+    parser.add_argument(
+        "--optimizer",
+        type=str.lower,
+        choices=["automagic3", "automagic5"],
+        default=None,
+        help=(
+            "Self-adapting LR optimizer [default: automagic3]. automagic5 is "
+            "experimental: Householder-rotated Adafactor + pooled cosine-SNR "
+            "lr control (vendored from ostris/ai-toolkit)"
         ),
     )
     parser.add_argument(
@@ -298,7 +309,7 @@ def parse_params(
             if args.max_steps is not None
             else None
         ),
-        "optimizer": td["optimizer"],
+        "optimizer": args.optimizer.title() if args.optimizer else td["optimizer"],
         "scheduler": td["scheduler"],
         "resolution": int(args.resolution),
         "mixed_precision": args.mixed_precision,

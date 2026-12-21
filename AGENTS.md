@@ -7,7 +7,7 @@ Python CLI and Windows desktop app (Anima Studio) for training Anima character, 
 ## Architecture
 
 - **Entry point**: `scripts/train.py` - unified CLI for character, style and concept training
-- **Training engine**: `sd-scripts/anima_train_network.py` (kohya-ss, imported in-process). The `sd-scripts/` submodule is the **MaxKruse/sd-scripts fork** (its `main`, rebased onto kohya-ss v0.12.3+): it vendors `library/automagic3.py` (the Automagic3 optimizer from ostris/ai-toolkit, MIT) and registers it in `library/optimizer.py` (`get_optimizer` branch + `is_self_adaptive_optimizer` dummy-scheduler guard in `get_scheduler_fix`). Upstream new kohya commits by rebasing the fork's single delta commit onto them - keep the fork's `main` linear (upstream base + one automagic3 commit)
+- **Training engine**: `sd-scripts/anima_train_network.py` (kohya-ss, imported in-process). The `sd-scripts/` submodule is the **MaxKruse/sd-scripts fork** (its `main`, rebased onto kohya-ss v0.12.3+): it vendors `library/automagic3.py` and `library/automagic5.py` (the Automagic3/Automagic5 optimizers from ostris/ai-toolkit, MIT; am5 experimental upstream) and registers them in `library/optimizer.py` (`get_optimizer` branches + `is_self_adaptive_optimizer` dummy-scheduler guard in `get_scheduler_fix`). Upstream new kohya commits by rebasing the fork's delta commits onto them - keep the fork's `main` linear (upstream base + the vendoring commits stacked on top)
 - **Core modules**:
   - `scripts/cli_args.py` — argument parser, param parsing
   - `scripts/constants.py` — character/style/concept defaults, model paths, validation limits
@@ -72,17 +72,17 @@ For preparing a dataset from a media download (videos/gifs/stills, no captions) 
 
 ### Character (`--type character`)
 
-For single-character LoRAs. One compact Automagic3 run.
+For single-character LoRAs. One compact self-adapting-optimizer run (Automagic3 by default).
 
 | Parameter | Value |
 |-----------|-------|
 | network_dim | 8 |
 | network_alpha | 1 |
-| learning_rate | 0.0002 (Automagic3 launch LR) |
+| learning_rate | 0.0002 (launch LR) |
 | batch_size | 4 |
 | max_steps | 1000 at bs=4 (auto-scaled for other batch sizes) |
-| optimizer | Automagic3 (fixed for character, style, and concept) |
-| scheduler | constant (inert; Automagic3 owns the LR) |
+| optimizer | Automagic3 (default for character, style, and concept; `--optimizer automagic5` opts into the experimental Automagic5) |
+| scheduler | constant (inert; the self-adapting optimizer owns the LR) |
 | mixed_precision | bf16 |
 | timestep_sampling | sigmoid |
 | caption_tag_dropout_rate | 0.1 |
@@ -98,25 +98,25 @@ Same as character, with:
 | Parameter | Value |
 |-----------|-------|
 | network_dim | 16 |
-| learning_rate | 0.0001 (Automagic3 launch LR) |
+| learning_rate | 0.0001 (launch LR) |
 | max_steps | 1600 at bs=4 (auto-scaled for other batch sizes) |
 
 ### Concept (`--type concept`)
 
-For concept LoRAs (a pose/composition concept, e.g. `datasets/trap_doms_girl/`). One compact Automagic3 run; there is no strategy sweep.
+For concept LoRAs (a pose/composition concept, e.g. `datasets/trap_doms_girl/`). One compact run; there is no strategy sweep.
 
 | Parameter | Value |
 |-----------|-------|
 | network_dim | 4 |
 | learning_rate | 0.0002 (higher launch LR than style) |
 | max_steps | 1000 at bs=4 (auto-scaled for other batch sizes) |
-| optimizer | Automagic3 |
+| optimizer | Automagic3 (default; Automagic5 via `--optimizer`) |
 
 Concept names derive with a `-Concept` suffix (`trap_doms_girl` -> `TrapDomsGirl-Concept`).
 
-**Run plans**: `--run-plan` accepts independent runs with optional `max_steps` and `learning_rate` overrides. Every entry is one Automagic3 run; phase lists, optimizer/scheduler/strategy fields, and chained phases are not accepted. Multiple entries produce flat `out/<Name>-<Label>.safetensors` files and skip existing outputs on re-run.
+**Run plans**: `--run-plan` accepts independent runs with optional `max_steps` and `learning_rate` overrides. Every entry is one run; phase lists, optimizer/scheduler/strategy fields, and chained phases are not accepted. Multiple entries produce flat `out/<Name>-<Label>.safetensors` files and skip existing outputs on re-run.
 
-**Automagic3**: the fixed optimizer for all three training types. It adapts the LR within one kohya run; there is no phase split or phase-2 initialization. The fork registers it with `fused=False` by default and uses a dummy scheduler so no LR scheduler overwrites the adapted LR. Covered by `tests/test_automagic3_optimizer.py`.
+**Automagic3 / Automagic5**: Automagic3 is the default optimizer for all three training types; `--optimizer automagic5` opts into the experimental Automagic5 (Householder-rotated Adafactor + pooled cosine-SNR lr control, vendored from ai-toolkit at commit `8aec1735`). Both adapt the LR within one kohya run; there is no phase split or phase-2 initialization. The fork registers both with `fused=False` by default (the training loop clips grads and skips nan steps between backward and step, which the fused hook path bypasses) and uses a dummy scheduler so no LR scheduler overwrites the adapted LR. Covered by `tests/test_automagic3_optimizer.py` and `tests/test_automagic5_optimizer.py`.
 
 **Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`, where max_steps is the single-run budget. Pair coverage is driven by total exposure `max_steps × batch_size / num_images`. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 

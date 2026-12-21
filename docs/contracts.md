@@ -210,7 +210,8 @@ writes its own `<Name>-<Label>_training_config.json` while the shared
 `params` fields: `training_type`, `network_dim`, `network_alpha`,
 `learning_rate`, `batch_size`, `max_steps`, `max_steps_auto` (bool),
 `phases` (one entry: `{steps, learning_rate, init_from_previous: false,
-scheduler: "constant"}`), `optimizer` (`Automagic3`), `scheduler`
+scheduler: "constant"}`), `optimizer` (`Automagic3` or `Automagic5`),
+`scheduler`
 (`constant`), `resolution`, `compile`, `mixed_precision`,
 `timestep_sampling`, `gradient_checkpointing`, `cache_latents`,
 `qwen_image_vae_2d`, `cache_text_encoder`, `caption_tag_dropout_rate`,
@@ -412,9 +413,10 @@ python scripts/train.py` or the `lora-train` console script.
 | `--run-plan` | none | JSON independent runs (see below); conflicts with `--max-steps` and `--lr`/`--learning-rate` |
 | `--network-dim` | 8 / 16 / 4 by type | Integer >= 1 |
 | `--alpha`, `-a` | `1` | Finite positive float |
-| `--learning-rate`, `--lr` | 0.0002 / 0.0001 / 0.0002 | Finite positive float (Automagic3 launch LR) |
+| `--learning-rate`, `--lr` | 0.0002 / 0.0001 / 0.0002 | Finite positive float (launch LR of the selected optimizer) |
 | `--batch-size`, `--bs` | `4` | Integer >= 1 |
 | `--max-steps`, `--ss` | auto from type and batch size | Integer >= 1 |
+| `--optimizer` | `automagic3` | Self-adapting optimizer: `automagic3` or the experimental `automagic5` (case-insensitive; any other type exits 2) |
 | `--resolution` | `768` | Dataset bucket resolution; clamped to 768-1024 in `dataset.toml` |
 | `--repeats`, `-r` | auto | Integer >= 0; overrides `ceil(max_steps * batch_size / num_images)` |
 | `--mixed-precision` | `bf16` | Mixed precision value passed through |

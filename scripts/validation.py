@@ -218,7 +218,7 @@ def build_training_phases(
     max_steps: int | None,
     learning_rate: float,
 ) -> list[dict[str, Any]]:
-    """Build the one Automagic3 training phase for a run."""
+    """Build the one training phase for a run."""
     total = max_steps if max_steps is not None else calculate_max_steps(
         batch_size, training_type
     )

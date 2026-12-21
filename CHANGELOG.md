@@ -8,6 +8,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Optional `--optimizer automagic5` on the trainer CLI: the experimental
+  Automagic5 self-adapting optimizer (Householder-rotated Adafactor +
+  pooled cosine-SNR lr control, vendored from ostris/ai-toolkit into the
+  sd-scripts fork). Automagic3 remains the default for all training types.
 - Per-mode default step budgets in Settings
   (`training.default_steps_character`, `default_steps_style`,
   `default_steps_concept`); training previews, jobs and the validation marker

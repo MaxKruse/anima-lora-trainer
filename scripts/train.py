@@ -409,7 +409,8 @@ def _build_kohya_args(
     args.learning_rate = phase["learning_rate"]
     args.train_batch_size = p["batch_size"]
     args.optimizer_type = p["optimizer"]
-    # Automagic3 disables this scheduler through its dummy-scheduler guard.
+    # The self-adapting optimizer disables this scheduler through its
+    # dummy-scheduler guard.
     args.lr_scheduler = phase.get("scheduler", p["scheduler"])
     args.timestep_sampling = p["timestep_sampling"]
     args.discrete_flow_shift = 1.0
@@ -460,7 +461,7 @@ def run_single_training(
     output_dir: Path,
     job_id: str,
 ) -> dict[str, Any]:
-    """Run one in-process Automagic3 training job."""
+    """Run one in-process training job."""
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = output_dir / "job_manifest.json"
 
@@ -811,7 +812,7 @@ def _run_single(
     skip_existing: bool = False,
     work_dir_name: str | None = None,
 ) -> None:
-    """Execute one independent Automagic3 training run."""
+    """Execute one independent training run."""
     out_dir.mkdir(parents=True, exist_ok=True)
 
     # Abort if the final model already exists at the output path (in a multi-run
@@ -862,7 +863,10 @@ def _run_single(
         effective_steps,
         batch_size,
     )
-    logger.info("  Automagic3: one run; LR self-adapting; scheduler disabled")
+    logger.info(
+        "  %s: one run; LR self-adapting; scheduler disabled",
+        params.get("optimizer", "Automagic3"),
+    )
     logger.info("  training run: %d steps @ lr=%.6g", effective_steps, params["learning_rate"])
 
     result = run_single_training(params, work_dir, lora_name)

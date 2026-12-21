@@ -70,7 +70,22 @@ def test_default_optimizer_is_automagic3():
     assert _parse([])["optimizer"] == "Automagic3"
 
 
-def test_optimizer_option_is_removed():
+def test_optimizer_flag_accepts_automagic5():
+    # Optional experimental self-adapting optimizer; the default stays am3.
+    assert _parse(["--optimizer", "automagic5"])["optimizer"] == "Automagic5"
+
+
+def test_optimizer_flag_accepts_automagic3():
+    assert _parse(["--optimizer", "automagic3"])["optimizer"] == "Automagic3"
+
+
+def test_optimizer_flag_is_case_insensitive():
+    assert _parse(["--optimizer", "Automagic5"])["optimizer"] == "Automagic5"
+
+
+def test_optimizer_flag_rejects_other_optimizers():
+    # Only the vendored self-adapting optimizers are wired into the trainer;
+    # any other kohya optimizer type stays rejected.
     with pytest.raises(SystemExit):
         _parse(["--optimizer", "AdamW8Bit"])
 
