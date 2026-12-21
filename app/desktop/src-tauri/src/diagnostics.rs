@@ -2,6 +2,7 @@
 
 use std::process::{Command as StdCommand, Stdio};
 
+use crate::console::hide_console;
 use crate::runtime::{app_data, find_uv, runtime_root, RootSource};
 
 /// Diagnostics export for the backend error page (0.13): runs the
@@ -42,6 +43,7 @@ fn export_diagnostics_blocking(app: tauri::AppHandle) -> Result<String, String> 
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    hide_console(&mut command);
     let output = command
         .output()
         .map_err(|e| format!("failed to run the diagnostics export: {e}"))?;

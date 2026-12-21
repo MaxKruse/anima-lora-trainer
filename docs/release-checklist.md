@@ -83,7 +83,8 @@ Get-NetTCPConnection -LocalPort 10200 -ErrorAction SilentlyContinue
 - [ ] With uv and WebView2 present, the first launch shows "Setting up
       the Python environment" with live uv output. The first sync
       downloads the PyTorch/CUDA stack (several GB, one-time); later
-      launches start in seconds.
+      launches start in seconds. No separate console/terminal window
+      appears during startup or the environment sync.
 - [ ] While the sync runs, `%LOCALAPPDATA%\Anima Studio\logs\env-setup.log`
       grows and the setup page status keeps updating (no hang). Quitting
       during the sync is safe (the sync child is killed) and the next

@@ -172,10 +172,7 @@ fn timeout_detail() -> String {
 }
 
 pub(crate) async fn probe_backend() -> BackendProbe {
-    let Ok(client) = reqwest::Client::builder()
-        .timeout(PROBE_TIMEOUT)
-        .build()
-    else {
+    let Ok(client) = reqwest::Client::builder().timeout(PROBE_TIMEOUT).build() else {
         return BackendProbe::Foreign("could not create the health probe client".to_string());
     };
     let response = match client

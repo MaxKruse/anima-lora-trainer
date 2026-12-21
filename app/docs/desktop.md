@@ -13,8 +13,16 @@ Tauri v2 shell under `src-tauri/`; the backend supervisor is split into
 logging, close-gate job probe), `health.rs` (backend health identity probe,
 classification, path matching and the post-spawn health wait), `supervisor.rs`
 (spawn, respawn, env sync), `diagnostics.rs` (support-bundle export for the
-error pages) and `pages.rs` (HTML status/error pages). Keep the lifecycle
-invariants below when touching them.
+error pages), `console.rs` (silent console-child creation) and `pages.rs`
+(HTML status/error pages). Keep the lifecycle invariants below when touching
+them.
+
+The release shell uses the Windows GUI subsystem, and every console child it
+spawns with `std::process::Command` (`uv sync`, diagnostics export, taskkill)
+goes through `console::hide_console` (`CREATE_NO_WINDOW`), so starting the app
+or exporting diagnostics never flashes a console window. Commands spawned
+through the Tauri shell plugin (the backend and its taskkill teardown) are
+already created with `CREATE_NO_WINDOW`.
 
 ## Startup and supervision
 

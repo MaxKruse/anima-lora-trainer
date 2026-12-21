@@ -10,6 +10,7 @@ use tauri::Manager;
 use tauri_plugin_shell::process::CommandEvent;
 use tauri_plugin_shell::ShellExt;
 
+use crate::console::hide_console;
 use crate::health::{identity_matches, probe_backend, wait_healthy, BackendProbe};
 use crate::pages::{
     eval_setup_status, navigate_to_app, show_backend_error, show_existing_backend_page,
@@ -31,7 +32,13 @@ pub(crate) fn teardown_child(app: &tauri::AppHandle, mark: bool) {
     if mark {
         SHUTTING_DOWN.store(true, Ordering::SeqCst);
     }
-    let Some(child) = app.state::<Backend>().child.lock().expect("backend lock").take() else {
+    let Some(child) = app
+        .state::<Backend>()
+        .child
+        .lock()
+        .expect("backend lock")
+        .take()
+    else {
         return;
     };
     let pid = child.pid();
@@ -46,9 +53,10 @@ pub(crate) fn teardown_child(app: &tauri::AppHandle, mark: bool) {
 /// it), so neither is orphaned holding the venv.
 pub(crate) fn kill_sync_child() {
     if let Some(pid) = SYNC_CHILD.lock().expect("sync lock").take() {
-        let _ = StdCommand::new("taskkill")
-            .args(["/F", "/T", "/PID", &pid.to_string()])
-            .status();
+        let mut command = StdCommand::new("taskkill");
+        command.args(["/F", "/T", "/PID", &pid.to_string()]);
+        hide_console(&mut command);
+        let _ = command.status();
     }
 }
 
@@ -113,6 +121,7 @@ async fn sync_environment(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    hide_console(&mut command);
     let mut child = command
         .spawn()
         .map_err(|e| format!("failed to run uv sync: {e}"))?;
@@ -134,10 +143,18 @@ async fn sync_environment(
     let last_line = Arc::new(Mutex::new(String::new()));
     let mut readers = Vec::new();
     if let Some(pipe) = child.stdout.take() {
-        readers.push(spawn_tee_reader(pipe, Arc::clone(&log), Arc::clone(&last_line)));
+        readers.push(spawn_tee_reader(
+            pipe,
+            Arc::clone(&log),
+            Arc::clone(&last_line),
+        ));
     }
     if let Some(pipe) = child.stderr.take() {
-        readers.push(spawn_tee_reader(pipe, Arc::clone(&log), Arc::clone(&last_line)));
+        readers.push(spawn_tee_reader(
+            pipe,
+            Arc::clone(&log),
+            Arc::clone(&last_line),
+        ));
     }
 
     let started = Instant::now();
@@ -172,10 +189,7 @@ async fn sync_environment(
                 tick += 1;
                 if tick % 4 == 0 {
                     // ~2s cadence: elapsed time + the newest uv output line.
-                    let last = last_line
-                        .lock()
-                        .map(|l| l.clone())
-                        .unwrap_or_default();
+                    let last = last_line.lock().map(|l| l.clone()).unwrap_or_default();
                     let elapsed = started.elapsed().as_secs();
                     eval_setup_status(
                         app,
@@ -286,19 +300,16 @@ async fn supervise(
             return;
         }
         let mut log = open_backend_log(generation);
-        log_line(&mut log, &format!("backend start (generation {generation})"));
-        let healthy_at = if wait_healthy(
-            &mut events,
+        log_line(
             &mut log,
-            &plan.root,
-            own_data.as_deref(),
-        )
-        .await
-        {
-            Some(Instant::now())
-        } else {
-            None
-        };
+            &format!("backend start (generation {generation})"),
+        );
+        let healthy_at =
+            if wait_healthy(&mut events, &mut log, &plan.root, own_data.as_deref()).await {
+                Some(Instant::now())
+            } else {
+                None
+            };
         if GENERATION.load(Ordering::SeqCst) != generation || SHUTTING_DOWN.load(Ordering::SeqCst) {
             return;
         }
@@ -318,7 +329,9 @@ async fn supervise(
                 return;
             }
             if at.elapsed() >= HEALTHY_ENOUGH {
-                app.state::<Backend>().failed_starts.store(0, Ordering::SeqCst);
+                app.state::<Backend>()
+                    .failed_starts
+                    .store(0, Ordering::SeqCst);
             }
         } else {
             // Never became healthy (child died, or hung past the deadline):
@@ -326,9 +339,16 @@ async fn supervise(
             log_line(&mut log, "backend never became healthy; clearing the child");
             teardown_child(&app, false);
         }
-        let attempt = app.state::<Backend>().failed_starts.fetch_add(1, Ordering::SeqCst) + 1;
+        let attempt = app
+            .state::<Backend>()
+            .failed_starts
+            .fetch_add(1, Ordering::SeqCst)
+            + 1;
         if attempt > MAX_FAILED_STARTS {
-            log_line(&mut log, &format!("giving up after {MAX_FAILED_STARTS} failed starts"));
+            log_line(
+                &mut log,
+                &format!("giving up after {MAX_FAILED_STARTS} failed starts"),
+            );
             show_backend_error(
                 &app,
                 &format!(
@@ -340,7 +360,10 @@ async fn supervise(
         }
         // Backoff: 2s, 4s, 8s.
         let backoff = 2u64.pow(attempt.min(3));
-        log_line(&mut log, &format!("respawning in {backoff}s (failed start {attempt})"));
+        log_line(
+            &mut log,
+            &format!("respawning in {backoff}s (failed start {attempt})"),
+        );
         tokio::time::sleep(Duration::from_secs(backoff)).await;
         if FORCE_QUIT.load(Ordering::SeqCst)
             || SHUTTING_DOWN.load(Ordering::SeqCst)
@@ -459,7 +482,9 @@ async fn start_flow(app: tauri::AppHandle, generation: u32) {
 pub(crate) fn start(app: tauri::AppHandle) {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
     SHUTTING_DOWN.store(false, Ordering::SeqCst);
-    app.state::<Backend>().failed_starts.store(0, Ordering::SeqCst);
+    app.state::<Backend>()
+        .failed_starts
+        .store(0, Ordering::SeqCst);
     teardown_child(&app, false);
     kill_sync_child();
     tauri::async_runtime::spawn(async move {

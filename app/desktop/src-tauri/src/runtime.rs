@@ -225,7 +225,10 @@ pub(crate) fn find_uv() -> Option<PathBuf> {
         .ok()
         .map(PathBuf::from)
         .and_then(|home| {
-            find_uv_in(&[home.join(".local").join("bin"), home.join(".cargo").join("bin")])
+            find_uv_in(&[
+                home.join(".local").join("bin"),
+                home.join(".cargo").join("bin"),
+            ])
         })
 }
 

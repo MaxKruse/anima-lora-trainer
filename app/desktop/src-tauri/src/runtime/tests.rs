@@ -7,8 +7,7 @@ use std::path::PathBuf;
 /// Fresh temp dir standing in for the app data dir; unique per test so
 /// cargo's parallel test threads never share one.
 fn temp_app_data(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("anima-studio-cfg-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("anima-studio-cfg-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("create temp app data dir");
     dir
@@ -68,8 +67,7 @@ fn malformed_config_falls_back_to_default() {
 #[test]
 fn config_without_dataset_dir_falls_back_to_default() {
     let app_data = temp_app_data("empty");
-    std::fs::write(app_data.join("config.json"), r#"{"other": 1}"#)
-        .expect("write config");
+    std::fs::write(app_data.join("config.json"), r#"{"other": 1}"#).expect("write config");
     assert_eq!(resolve_dataset_dir(&app_data), app_data.join("datasets"));
     std::fs::remove_dir_all(&app_data).ok();
 }
@@ -101,8 +99,7 @@ fn config_with_schema_version_and_extra_keys_resolves_dataset_dir() {
 
 /// sha256("abc") - the canonical test vector; the stamp must match
 /// the backend's hashlib comparison byte for byte.
-const ABC_SHA256: &str =
-    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+const ABC_SHA256: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
 #[test]
 fn file_sha256_matches_the_known_digest() {
@@ -162,8 +159,7 @@ fn pick_root_prefers_bundled_when_cwd_is_the_install_dir() {
     // bundled candidates, so it must take the bundled path (venv under
     // app data), not the dev-style CWD branch.
     let install = fake_runtime_root("root-install");
-    let (root, source) =
-        pick_root(None, &install, &[install.clone()], None).expect("bundled root");
+    let (root, source) = pick_root(None, &install, &[install.clone()], None).expect("bundled root");
     assert_eq!(source, RootSource::Bundled);
     assert_eq!(root, install);
     std::fs::remove_dir_all(&install).ok();
@@ -176,8 +172,7 @@ fn pick_root_uses_cwd_when_it_is_not_a_bundled_candidate() {
     // the checkout keeps its own .venv (dev style).
     let checkout = fake_runtime_root("root-checkout");
     let resources = fake_runtime_root("root-resources");
-    let (root, source) =
-        pick_root(None, &checkout, &[resources.clone()], None).expect("cwd root");
+    let (root, source) = pick_root(None, &checkout, &[resources.clone()], None).expect("cwd root");
     assert_eq!(source, RootSource::Cwd);
     assert_eq!(root, checkout);
     for dir in [&checkout, &resources] {
@@ -189,9 +184,13 @@ fn pick_root_uses_cwd_when_it_is_not_a_bundled_candidate() {
 fn pick_root_uses_bundled_candidates_when_cwd_is_not_a_runtime_root() {
     let cwd = temp_app_data("root-plain-cwd");
     let bundled = fake_runtime_root("root-bundled");
-    let (root, source) =
-        pick_root(None, &cwd, &[PathBuf::from(r"C:\nope"), bundled.clone()], None)
-            .expect("bundled");
+    let (root, source) = pick_root(
+        None,
+        &cwd,
+        &[PathBuf::from(r"C:\nope"), bundled.clone()],
+        None,
+    )
+    .expect("bundled");
     assert_eq!(source, RootSource::Bundled);
     assert_eq!(root, bundled);
     for dir in [&cwd, &bundled] {

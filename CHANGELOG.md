@@ -72,6 +72,9 @@ limits.
   staying closed.
 - Jobs no longer stay starting or running after a spawn failure or an
   unexpected watcher error.
+- The Windows desktop shell no longer flashes a console window when it
+  runs the startup environment sync, exports diagnostics or invokes
+  taskkill; console children are created with `CREATE_NO_WINDOW`.
 
 ### Known limitations
 
