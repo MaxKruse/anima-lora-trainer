@@ -2,7 +2,7 @@
 
 The workflows are YAML, so parse them and assert the contract the
 release-engineering milestone promises: what CI runs, which secrets the
-release workflow needs, and how it signs and publishes an installer.
+release workflow needs, and how it optionally signs and publishes an installer.
 """
 
 import os
@@ -183,7 +183,7 @@ def test_release_secret_expressions_are_job_env():
     assert env["SIDECARS_TOKEN"] == "${{ secrets.SIDECARS_TOKEN }}"
     assert env["WINDOWS_CERT_PFX_BASE64"] == "${{ secrets.WINDOWS_CERT_PFX_BASE64 }}"
     assert env["WINDOWS_CERT_PFX_PASSWORD"] == "${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}"
-    assert env["ALLOW_UNSIGNED_RELEASE"] == "${{ vars.ALLOW_UNSIGNED_RELEASE }}"
+    assert "ALLOW_UNSIGNED_RELEASE" not in env
     for step in _steps(workflow):
         condition = str(step.get("if", ""))
         assert "secrets." not in condition
@@ -222,16 +222,17 @@ def test_release_builds_with_build_ps1():
     assert any(use.startswith("Swatinem/rust-cache@") for use in uses)
 
 
-def test_release_signing_gate_and_unsigned_escape_hatch():
+def test_release_signing_is_optional_and_never_blocks_the_release():
     workflow = _load(RELEASE)
-    gate = _step_with(workflow, "ALLOW_UNSIGNED_RELEASE")
-    run_text = str(gate["run"])
-    assert "WINDOWS_CERT_PFX_BASE64" in run_text
-    assert "WINDOWS_CERT_PFX_PASSWORD" in run_text
-    assert "true" in run_text
-    assert "::warning::" in run_text
-    assert "SmartScreen" in run_text
-    assert "exit 1" in run_text
+    run_text = _run_text(workflow)
+    assert "ALLOW_UNSIGNED_RELEASE" not in run_text
+    notice = _step_with(workflow, "UNSIGNED installer")
+    notice_text = str(notice["run"])
+    assert "WINDOWS_CERT_PFX_BASE64" in notice_text
+    assert "WINDOWS_CERT_PFX_PASSWORD" in notice_text
+    assert "SmartScreen" in notice_text
+    assert "::notice::" in notice_text
+    assert "exit 1" not in notice_text
 
 
 def test_release_decodes_and_signs_with_sign_ps1():

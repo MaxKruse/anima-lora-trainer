@@ -46,10 +46,11 @@ limitations.
 - Windows 10/11 x64 only for 1.0.
 - CI runs backend lint and tests, frontend typecheck/build/tests, desktop
   tests and the build preflight on Windows.
-- The tag-triggered release workflow builds the installer, signs it with
-  Authenticode when the signing secrets are configured, publishes
+- The tag-triggered release workflow builds and publishes the installer,
   `SHA256SUMS.txt` and release notes, and can include the optional private
-  sidecars via a token secret.
+  sidecars via a token secret. Signing is optional; 1.0 installers are
+  unsigned, so Windows SmartScreen may show its "Windows protected your
+  PC" warning.
 - A clean public clone builds and runs without the private sidecars;
   dataset download and the enhance stage disable gracefully when their
   binaries are absent.

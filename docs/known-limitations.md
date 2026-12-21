@@ -36,9 +36,11 @@ platform and GPU paths are in [release-checklist.md](release-checklist.md).
   and links to its release page; there is no in-app auto-updater. Updating
   means running the new installer, which installs in place and keeps the
   data folders.
-- **Unsigned local/dev builds may trigger SmartScreen.** Authenticode
-  signing needs the release workflow secrets; only signed release
-  installers are signed. See [release.md](release.md).
+- **Installers are unsigned.** Anima Studio 1.0 publishes unsigned
+  installers, so Windows SmartScreen may show "Windows protected your PC";
+  choose **More info** then **Run anyway** for a build you trust. Signing
+  stays optional in the release workflow (PFX secrets can be added later)
+  and needs no app changes. See [release.md](release.md).
 - **Optional private sidecars.** Dataset download and the enhance prep
   stage need the `rust34-downloader` and `rust-image-resizer` binaries,
   which are built from private `tools/` submodules. Builds without them
@@ -93,8 +95,8 @@ creep:
 
 ## Release verification still manual
 
-Some release steps cannot be automated: the signed installer download,
-hash and Authenticode signature check, SmartScreen behavior, a fresh NSIS
+Some release steps cannot be automated: the release installer download,
+hash and optional signature check, SmartScreen behavior, a fresh NSIS
 install, the WebView2/uv first launch, env sync progress, GPU checks, model
 download cancel/resume/verify, a real GPU training run, close
 gate/tray behavior, uninstall, and the 0.10.0 -> 1.0.0 in-place upgrade.

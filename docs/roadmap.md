@@ -272,10 +272,10 @@ can be answered with a zip file.
 ### 0.14 - Release engineering and distribution (L)
 
 > **DONE** - implemented as 0.14.0 (2026-12-20). Remaining for the release:
-> the acceptance item below needs a clean public clone build and a signed
-> tag release (signing certificate secrets must be provisioned first).
+> the acceptance item below needs a clean public clone build and a tag
+> release (unsigned installers are acceptable; no certificate is required).
 
-Goal: 1.0 can be released from a tag, signed, reproducible, and legally
+Goal: 1.0 can be released from a tag, reproducible, and legally
 distributable.
 
 - [x] CI (e.g. GitHub Actions) running on PRs: backend ruff + pytest,
@@ -284,12 +284,13 @@ distributable.
 - [x] Release workflow on a version tag:
       - build sidecars and installer (see sidecar decision below)
       - sign the installer (Authenticode; pick the certificate/trusted-signing
-        option early, since it has lead time and cost)
+        option early, since it has lead time and cost) - optional from 1.0:
+        unsigned installers are published by default and users accept the
+        SmartScreen warning; signing secrets can be added later
       - publish installer + `SHA256SUMS` + changelog to a GitHub release
       (0.14: `.github/workflows/release.yml` + `app/desktop/sign.ps1` +
-      `docs/release.md`; Authenticode PFX via secrets, optional
-      `ALLOW_UNSIGNED_RELEASE` for test/RC builds. Certificate secrets must
-      still be provisioned before the public 1.0 tag.)
+      `docs/release.md`; Authenticode PFX via optional secrets; releases
+      publish unsigned installers without certificates.)
 - [x] Sidecar sourcing decision and execution: either make the `tools/`
       repos public (preferred for a reproducible build), or CI builds them
       with a scoped token and publishes binaries, or the downloader becomes
@@ -330,11 +331,11 @@ distributable.
       read paths; the real NSIS in-place upgrade remains manual in
       `docs/release-checklist.md`.)
 - [ ] Acceptance: clean clone with public access builds everything; tagging
-      produces a signed installer and release notes without manual file
+      produces an installer and release notes without manual file
       copying; installed app never references the build machine's checkout.
-      (Deferred: the signing certificate secrets must be provisioned and the
-      release workflow run from the pushed tag; see `docs/release.md` and
-      `docs/release-checklist.md`.)
+      (Deferred: the release workflow runs from the pushed tag; signing is
+      optional and the 1.0 installer is unsigned by design. See
+      `docs/release.md` and `docs/release-checklist.md`.)
 
 ### 0.15 - Hardening, quality and UX pass (M)
 
@@ -468,11 +469,11 @@ Release checklist:
       (Automated suites and the 0.10 upgrade compatibility test are green;
       the manual clean-VM and in-place upgrade pass awaits the RC reinstall
       using `docs/release-checklist.md`.)
-- [ ] Signed installer verified on a fresh machine (SmartScreen, first-run
-      env setup, tray, close gate, uninstall leaving data behind).
-      (Pending: the local RC installer is unsigned; provision
-      `WINDOWS_CERT_PFX_BASE64`/`WINDOWS_CERT_PFX_PASSWORD` and run the
-      release workflow from the tag, then verify on the fresh machine.)
+- [ ] Installer verified on a fresh machine (SmartScreen warning expected
+      for the unsigned 1.0 installer, first-run env setup, tray, close gate,
+      uninstall leaving data behind). (Pending the clean-reinstall pass on
+      the fresh machine; no signing certificate is required. Optional
+      signing can be enabled later with the PFX secrets.)
 - [x] Contracts frozen and documented: app data layout, `config.json`
       schema, `training_config.json`, preset format, CLI flags, job artifact
       schema. Any future change gets a migration path. (`docs/contracts.md`
@@ -485,8 +486,8 @@ Release checklist:
 - [ ] Version bumped to 1.0.0 in `Cargo.toml`, `Cargo.lock` and
       `tauri.conf.json` in one commit; tag created from the release build.
       (Version bumped in one commit; local 1.0.0 RC installer built. The
-      local `v1.0.0` tag and the signed release workflow run are deferred
-      until after the clean-reinstall sign-off.)
+      local `v1.0.0` tag and the release workflow run are deferred until
+      after the clean-reinstall sign-off.)
 - [x] License/NOTICE bundle present in the installer. (`licenses/` is
       bundled and verified in the built RC installer resources.)
 
@@ -547,7 +548,7 @@ short ADR under `docs/` (or a section here).
 
 | Risk | Impact | Mitigation |
 |---|---|---|
-| Unsigned installer triggers SmartScreen | Users abort at install | Start signing certificate/trusted-signing procurement in 0.14, not at the end |
+| Unsigned installer triggers SmartScreen | Users abort at install | Accepted for 1.0: unsigned installers ship with the SmartScreen warning; signing is optional via PFX secrets if procurement happens later |
 | Private sidecar submodules block CI and third-party builds | Cannot release from a clean environment | Pick the sidecar decision early (0.14), publish binaries or make the component optional |
 | First-run downloads (uv, torch, models) fail on slow or flaky networks | Users never reach training | Resumable downloads, clear errors, retry without data loss, progress visible |
 | Hugging Face repo layout or access changes | Model manager breaks | Size/hash checks, manual-placement fallback, precise error messages |

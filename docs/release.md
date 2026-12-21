@@ -50,12 +50,12 @@ Steps:
    match the three version files fails the workflow before building.
 3. Runs `pwsh -File app/desktop/build.ps1`: full build (frontend, sidecars
    when present, Tauri shell, NSIS installer).
-4. Signing gate: both signing secrets must be present. If they are missing
-   the workflow fails, unless the repository variable
-   `ALLOW_UNSIGNED_RELEASE` is `true`; then it emits a warning and publishes
-   an unsigned installer. The PFX is decoded to a temp file,
-   `app/desktop/sign.ps1` signs the installer, and an `always()` step
-   removes the PFX file.
+4. Optional signing: when both signing secrets are present, the PFX is
+   decoded to a temp file, `app/desktop/sign.ps1` signs the installer, and
+   an `always()` step removes the PFX file. When they are absent the
+   workflow logs a notice and publishes an unsigned installer. Signing is
+   not required for 1.0; users of an unsigned installer see the Windows
+   SmartScreen warning (see [Signing](#signing)).
 5. Locates exactly one `*setup*.exe` in
    `app/desktop/src-tauri/target/release/bundle/nsis/`; zero or several fail
    the workflow.
@@ -67,7 +67,7 @@ Steps:
    body, and the title `Anima Studio <version>`. A failing command fails the
    workflow.
 
-## Secrets and variables
+## Secrets
 
 Configure these under Settings > Secrets and variables > Actions in the
 GitHub repository `MaxKruse/anima-lora-trainer`.
@@ -75,9 +75,8 @@ GitHub repository `MaxKruse/anima-lora-trainer`.
 | Name | Kind | Required | Purpose |
 | --- | --- | --- | --- |
 | `SIDECARS_TOKEN` | secret | optional | PAT with read access to the private `MaxKruse/rust34-downloader` and `MaxKruse/rust-image-resizer` repos, used to check out the optional sidecar submodules for release builds. Without it, release installers omit the sidecars. |
-| `WINDOWS_CERT_PFX_BASE64` | secret | yes for signed releases | Base64 of the code-signing PFX certificate (with private key). |
-| `WINDOWS_CERT_PFX_PASSWORD` | secret | yes for signed releases | Password of the PFX. |
-| `ALLOW_UNSIGNED_RELEASE` | variable | no | Set to `true` only for test/RC releases that should publish without signing secrets. Never for a public 1.0 release. |
+| `WINDOWS_CERT_PFX_BASE64` | secret | optional | Base64 of the code-signing PFX certificate (with private key). When set with the password, the installer is signed; otherwise it is published unsigned. |
+| `WINDOWS_CERT_PFX_PASSWORD` | secret | optional | Password of the PFX. |
 
 `SIDECARS_TOKEN` should be a fine-grained PAT with Contents: Read-only on
 the two private sidecar repositories. From a machine with `gh` logged in:
@@ -86,15 +85,12 @@ the two private sidecar repositories. From a machine with `gh` logged in:
 # Fine-grained PAT for the two sidecar repos (prompts for the token)
 gh secret set SIDECARS_TOKEN
 
-# Code-signing certificate and password
+# Optional code-signing certificate and password
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("cert.pfx")) |
     Set-Content "cert.pfx.base64" -Encoding ascii
 Get-Content "cert.pfx.base64" -Raw | gh secret set WINDOWS_CERT_PFX_BASE64
 Remove-Item "cert.pfx.base64"
 gh secret set WINDOWS_CERT_PFX_PASSWORD
-
-# Escape hatch for test/RC releases only
-gh variable set ALLOW_UNSIGNED_RELEASE --body "true"
 ```
 
 Delete the local `cert.pfx` copies and any base64 temp file when done. The
@@ -102,8 +98,14 @@ PFX and its password must never be committed to the repository.
 
 ## Signing
 
-The installer is signed with Authenticode through `signtool` from the
-Windows SDK (Signing Tools):
+Signing is optional for 1.0. Unsigned installers are the default: Windows
+SmartScreen shows "Windows protected your PC" until the user chooses
+"More info" then "Run anyway". This is accepted for Anima Studio 1.0 and
+no certificate is required to publish a release.
+
+If both `WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PFX_PASSWORD` are set
+later, the release workflow signs the installer automatically with
+Authenticode through `signtool` from the Windows SDK (Signing Tools):
 
 - SHA256 file digest (`/fd SHA256`) and SHA256 timestamp digest
   (`/td SHA256`), with an RFC 3161 timestamp from
@@ -124,17 +126,13 @@ Windows SDK (Signing Tools):
 
   Add `-TimestampUrl <url>` to use a different timestamp server.
 
-Start certificate procurement early: OV and EV code-signing certificates
-take days to weeks, and Azure Trusted Signing needs setup time as well.
-SmartScreen warns users on unsigned installers and on new certificates
-until reputation builds; EV certificates build reputation faster. Azure
-Trusted Signing is a valid alternative to a PFX certificate, but this
-workflow implements the PFX path. The timestamp keeps existing signatures
-verifiable after the certificate expires.
-
-`ALLOW_UNSIGNED_RELEASE=true` is an escape hatch for test/RC builds only.
-Unsigned releases trigger SmartScreen ("Windows protected your PC"); do not
-use the escape hatch for a public 1.0 release.
+Signing remains optional in the future. If a code-signing certificate is
+procured later, add the two secrets and the next tag release will be
+signed; SmartScreen still warns on new certificates until reputation
+builds (EV certificates build reputation faster). Azure Trusted Signing is
+a valid alternative to a PFX certificate, but this workflow implements the
+PFX path. The timestamp keeps existing signatures verifiable after the
+certificate expires.
 
 ## Version bumps and release notes
 
@@ -220,14 +218,16 @@ Get-Content SHA256SUMS.txt
 ```
 
 Compare the hash, or from Git Bash or WSL in the download folder run
-`sha256sum -c SHA256SUMS.txt`. Check the signature as well:
+`sha256sum -c SHA256SUMS.txt`. Optionally check the signature:
 
 ```powershell
 (Get-AuthenticodeSignature -FilePath $file) | Format-List Status, SignerCertificate, TimeStamperCertificate
 ```
 
-`Status` must be `Valid`; `SignerCertificate.Subject` is the publisher and
-`TimeStamperCertificate` is the timestamp.
+For a signed installer `Status` is `Valid`; `SignerCertificate.Subject` is
+the publisher and `TimeStamperCertificate` is the timestamp. For the
+default unsigned 1.0 installer `Status` is `NotSigned` and SmartScreen
+shows the warning described above.
 
 ## Updates
 
@@ -240,7 +240,7 @@ release page are the update path.
 
 Before publishing a release, run the ordered manual clean-machine
 checklist in [release-checklist.md](release-checklist.md): artifact
-hashes and Authenticode signature, SmartScreen behavior, fresh
+hashes, SmartScreen behavior (including the expected unsigned warning), fresh
 per-user install, first launch (uv/WebView2, env sync), setup checks,
 model download, dataset import/prep, validation, a tiny GPU training
 run, diagnostics export, update check, port 10200 conflict behavior,

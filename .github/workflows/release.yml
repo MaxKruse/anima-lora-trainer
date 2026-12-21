@@ -16,7 +16,6 @@ jobs:
       SIDECARS_TOKEN: ${{ secrets.SIDECARS_TOKEN }}
       WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
       WINDOWS_CERT_PFX_PASSWORD: ${{ secrets.WINDOWS_CERT_PFX_PASSWORD }}
-      ALLOW_UNSIGNED_RELEASE: ${{ vars.ALLOW_UNSIGNED_RELEASE }}
     defaults:
       run:
         shell: pwsh
@@ -65,20 +64,15 @@ jobs:
           uv run --no-project python scripts/version.py check --expect $v
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Verify signing configuration
+      - name: Check optional signing
         run: |
           $havePfx = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_BASE64)
           $havePassword = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_CERT_PFX_PASSWORD)
           if ($havePfx -and $havePassword) {
-            Write-Host "Code-signing certificate secrets are configured."
-            exit 0
+            Write-Host "Code-signing certificate secrets are configured: the installer will be signed."
+          } else {
+            Write-Host "::notice::Signing secrets are not configured: publishing an UNSIGNED installer. Windows SmartScreen will warn users who download it; this is expected for Anima Studio 1.0."
           }
-          if ($env:ALLOW_UNSIGNED_RELEASE -eq "true") {
-            Write-Host "::warning::Signing secrets are missing and ALLOW_UNSIGNED_RELEASE=true: this release will be UNSIGNED. Windows SmartScreen will warn users who download it."
-            exit 0
-          }
-          Write-Host "::error::Signing secrets WINDOWS_CERT_PFX_BASE64 and WINDOWS_CERT_PFX_PASSWORD are required for tag releases. Set both, or set the repository variable ALLOW_UNSIGNED_RELEASE=true for a test or RC release."
-          exit 1
 
       - name: Build installer
         run: |

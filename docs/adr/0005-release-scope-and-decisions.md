@@ -1,6 +1,7 @@
 # ADR 0005 - Release scope and decisions
 
-Date: 2026-12-20 - Status: accepted (milestone 0.14)
+Date: 2026-12-20 - Status: accepted (milestone 0.14; installer signing note
+updated 2026-12-21)
 
 ## Status
 
@@ -73,6 +74,15 @@ with a migration function, or a deprecation window for CLI flags) and a
 roadmap entry; existing data and saved commands must keep working or be
 migrated automatically.
 
+### 5. Installer signing is optional
+
+Anima Studio 1.0 does not require Authenticode signing. Releases publish an
+unsigned installer by default; users accept the Windows SmartScreen warning
+("More info" -> "Run anyway") and no certificate is needed to publish.
+The release workflow still signs automatically when both
+`WINDOWS_CERT_PFX_BASE64` and `WINDOWS_CERT_PFX_PASSWORD` are configured,
+so a certificate can be added later without app changes.
+
 ## Consequences
 
 - Platform docs (README, app docs) state the Windows 10/11 x64 support scope;
@@ -85,6 +95,9 @@ migrated automatically.
 - Update checks need no signing key or release infrastructure, and never
   modify an installation; release notes and the installer remain the update
   path.
+- Release builds do not depend on a code-signing certificate; SmartScreen
+  shows the expected warning for unsigned installers, and signing can be
+  enabled by adding the optional PFX secrets.
 - Future breaking changes cost a migration or deprecation window instead of
   being silent; tests pin the frozen shapes (`training_config.json`, config
   schema, About fields).

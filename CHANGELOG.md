@@ -30,7 +30,7 @@ limits.
   job history across backend restarts, backend-owned training presets,
   diagnostics bundle export and job error hints.
 - **Release engineering** (0.14): optional sidecars with graceful disable,
-  license bundle in the installer and About page, CI, signed release
+  license bundle in the installer and About page, CI, release
   workflow, version/changelog tooling, manual update check, and release
   builds without a build-machine checkout fallback.
 - **Hardening and UX** (0.15): OOM retry at a lower batch size, disk-full
@@ -52,6 +52,9 @@ limits.
   terminal failed on startup.
 - The desktop app is Windows 10/11 x64 only; Linux/macOS are explicitly
   unsupported for the app.
+- Installer signing is optional and not required for 1.0: releases publish
+  unsigned installers by default and accept the Windows SmartScreen
+  warning. Signing secrets can be added later without app changes.
 
 ### Fixed
 
@@ -65,7 +68,7 @@ limits.
 ### Known limitations
 
 - See [docs/known-limitations.md](docs/known-limitations.md). Manual
-  clean-VM install, signed-installer verification and the in-place upgrade
+  clean-VM install, installer verification and the in-place upgrade
   check are tracked in [docs/release-checklist.md](docs/release-checklist.md).
 
 ## [0.15.0] - 2026-12-20
@@ -141,7 +144,7 @@ story covers the real user paths, and the rough edges are gone.
 ## [0.14.0] - 2026-12-20
 
 Release engineering and distribution: the app builds from a clean public
-clone, releases can be signed and published from a tag, licenses ship with
+clone, releases can be published from a tag, licenses ship with
 the installer, and the About page can check for updates.
 
 ### Added
@@ -159,8 +162,9 @@ the installer, and the About page can check for updates.
 - **CI and release workflows**: `.github/workflows/ci.yml` runs ruff,
   pytest, frontend typecheck/build/tests, desktop `cargo test`, version
   sync, and the build preflight on Windows. `.github/workflows/release.yml`
-  builds the installer on a version tag, signs it with Authenticode
-  (`app/desktop/sign.ps1`, PFX from secrets), writes `SHA256SUMS.txt` and
+  builds the installer on a version tag, signs it optionally with
+  Authenticode when PFX secrets are configured (`app/desktop/sign.ps1`),
+  writes `SHA256SUMS.txt` and
   release notes, and publishes the GitHub release. `docs/release.md`
   documents the secrets and process.
 - **Version tooling**: `scripts/version.py` checks and bumps

@@ -32,9 +32,10 @@ clone-to-trained-LoRA quickstart (CLI workflow, no GUI).
    release page).
 2. Run the installer. It is a per-user install into
    `%LOCALAPPDATA%\Anima Studio` and needs no administrator prompt.
-3. If the build is unsigned, Windows SmartScreen may show "Windows
-   protected your PC"; choose **More info** then **Run anyway** only for a
-   build you trust. Signed release builds show the publisher instead.
+3. Release installers are unsigned, so Windows SmartScreen may show
+   "Windows protected your PC"; choose **More info** then **Run anyway**
+   for a build you trust. Optional signing can be added to the release
+   workflow later; the app itself needs no change.
 4. On first launch the app sets up its Python environment with uv and
    shows live setup progress. The first sync downloads the PyTorch/CUDA
    stack (several GB, one-time); later launches start in seconds.
@@ -155,7 +156,7 @@ your data intact.
 
 ## Contributing and building from source
 
-Release engineering (CI, the tag-triggered workflow, signing secrets and
+Release engineering (CI, the tag-triggered workflow, optional signing and
 version bumps) is documented in [docs/release.md](docs/release.md). The
 agent and project conventions are in [AGENTS.md](AGENTS.md).
 

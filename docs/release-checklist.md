@@ -2,7 +2,7 @@
 
 Practical manual validation of a release build on a clean Windows 10/11
 x64 machine. Normal use needs no terminal; verification commands are
-included where they help. Installer, signing, GPU, env-sync and NSIS
+included where they help. Installer, SmartScreen, optional signing, GPU, env-sync and NSIS
 upgrade steps are **manual on the release machine** - the GPU training
 step and the installer can be skipped on machines without an NVIDIA GPU
 or a release build, but they must be checked before a public release.
@@ -28,7 +28,9 @@ Frozen contracts: [contracts.md](contracts.md).
       ```
 
       Or from Git Bash/WSL: `sha256sum -c SHA256SUMS.txt`.
-- [ ] Authenticode signature status is `Valid`, the signer is the expected
+- [ ] Signature status is as expected: unsigned installers (the 1.0
+      default) report `NotSigned`; if the release workflow had signing
+      secrets configured, status is `Valid`, the signer is the expected
       publisher (`mkruse.xyz`), and a timestamp is present:
 
       ```powershell
@@ -36,13 +38,12 @@ Frozen contracts: [contracts.md](contracts.md).
           Format-List Status, SignerCertificate, TimeStamperCertificate
       ```
 
-- [ ] Unsigned RC builds (`ALLOW_UNSIGNED_RELEASE=true`) are labelled as
-      such and are not shipped as the public 1.0 release.
-- [ ] SmartScreen behavior recorded: a new certificate may still show
-      "Windows protected your PC" until reputation builds (EV builds it
-      faster). Confirm the publisher name shown and that "More info" ->
-      "Run anyway" works; do not disable SmartScreen or Defender on the
-      test machine.
+- [ ] SmartScreen behavior recorded: the unsigned installer shows
+      "Windows protected your PC"; confirm that "More info" -> "Run
+      anyway" works and the warning text is the expected one. If the
+      installer is signed (optional), a new certificate may still show
+      the warning until reputation builds; confirm the publisher name.
+      Do not disable SmartScreen or Defender on the test machine.
 - [ ] Release notes (CHANGELOG section) are present on the release page
       and match the installer version.
 
@@ -349,11 +350,11 @@ this checklist.
       `docs/known-limitations.md` exist with the required statements, and
       all relative markdown links in the README and docs resolve.
 
-Manual-only on the release machine: signed installer download/hash/
-Authenticode/SmartScreen check, fresh NSIS install, WebView2/uv first
+Manual-only on the release machine: installer download/hash/
+SmartScreen check (optional signature check), fresh NSIS install, WebView2/uv first
 launch, env sync progress, GPU checks, model download cancel/resume/
 verify, real training run, close gate/tray behavior, real uninstall and
 the 0.10.0 -> 1.0.0 NSIS upgrade.
 
 See [release.md](release.md) for CI, the tag-triggered release workflow,
-signing secrets and version bumps.
+optional signing secrets and version bumps.
