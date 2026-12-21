@@ -23,7 +23,10 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   datetime. Empty state links to Download.
 - **Dataset detail** (`pages/DatasetDetail.tsx`) - header chips (images,
   captions, .tags, validation chip), validation batch-size input and Validate,
-  Open folder, validation report (including marker max_steps/batch_size),
+  a "Train now" button (disabled with a validate-first title until the
+  dataset is validated) that opens the Train page with this dataset
+  preselected, Open folder, validation report (including marker
+  max_steps/batch_size),
   trained-LoRA section (`components/LorasSection.tsx`), prep panel
   (`components/PrepPanel.tsx` - fetches `GET /api/capabilities`; the enhance
   stage is disabled with a notice when the resizer sidecar is absent, while
@@ -66,7 +69,11 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   60-requests-per-60-seconds / one-key-per-account limits and the safe
   default rate.
 - **Train** (`pages/Train.tsx`) - independent A/B/C run editor split into
-  `components/TrainRuns.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`; live
+  `components/TrainRuns.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`;
+  `initialDataset` (set by the dataset detail "Train now" button and cleared
+  by nav or on start) wins over the saved draft's dataset; when it names a
+  different dataset the draft's type is ignored in favor of the dataset's
+  training type and the draft's LoRA name is cleared; live
   one-phase preview per run from `/api/defaults`; named presets persisted
   by the backend (`GET/PUT /api/presets`, 0.13 - a localStorage stash
   from earlier versions migrates once, then the key is cleared); working

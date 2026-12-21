@@ -9,6 +9,7 @@ import type {
   PreflightView,
   SettingsEffective,
   SettingsView,
+  StorageView,
   TrainDefaults,
   UpdateCheckView,
 } from "../api";
@@ -150,6 +151,22 @@ export function sampleDefaults(patch: Partial<TrainDefaults> = {}): TrainDefault
   };
 }
 
+export function sampleStorage(): StorageView {
+  return {
+    areas: {
+      img: null,
+      downloads: null,
+      out_results: null,
+      out_work: null,
+      scratch: null,
+      trash: null,
+    },
+    originals: null,
+    total_bytes: 0,
+    disk_free_bytes: 1000000,
+  };
+}
+
 export function sampleCapabilities(): Capabilities {
   return {
     sidecars: { download: true, enhance: true },
@@ -215,6 +232,7 @@ export const fakeApi = {
   datasets: mock(async (): Promise<Dataset[]> => [sampleDataset()]),
   dataset: mock(async (_name: string): Promise<Dataset> => sampleDataset()),
   datasetImages: mock(async (_name: string) => ({ images: [] as ImageEntry[] })),
+  datasetStorage: mock(async (_name: string): Promise<StorageView> => sampleStorage()),
   datasetCaption: mock(
     async (
       _name: string,

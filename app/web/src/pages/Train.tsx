@@ -55,21 +55,27 @@ export default function Train({
   onOpenDataset,
   onGoDownload,
   onOpenSettings,
+  initialDataset,
 }: {
   onStarted: (jobId: string) => void;
   onOpenDataset: (name: string) => void;
   onGoDownload: () => void;
   onOpenSettings: () => void;
+  /** Dataset picked from its detail page ("Train now"); wins over the saved draft. */
+  initialDataset?: string | null;
 }) {
   const [initial] = useState(loadDraft);
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
   const [datasetsError, setDatasetsError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
-  const [dataset, setDataset] = useState(initial?.dataset ?? "");
+  // Picking a different dataset discards the draft's name and type: they were
+  // entered for the other dataset, so this dataset's training type applies.
+  const pickedFresh = Boolean(initialDataset && initialDataset !== initial?.dataset);
+  const [dataset, setDataset] = useState(initialDataset ?? initial?.dataset ?? "");
   const [type, setType] = useState<TrainType>(
-    isTrainType(initial?.type) ? initial.type : "character",
+    isTrainType(initial?.type) && !pickedFresh ? initial.type : "character",
   );
-  const [name, setName] = useState(initial?.name ?? "");
+  const [name, setName] = useState(pickedFresh ? "" : (initial?.name ?? ""));
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
@@ -156,12 +162,12 @@ export default function Train({
   useEffect(() => {
     if (!trainDefaults || appliedSettingDefaults.current) return;
     appliedSettingDefaults.current = true;
-    if (initial?.type) return; // a saved draft wins
-    setType(trainDefaults.default_type);
+    if (initial?.type && !pickedFresh) return; // a saved draft wins
     const bs = String(trainDefaults.default_batch_size);
+    if (!pickedFresh) setType(trainDefaults.default_type);
     if (!initial?.advanced?.batch_size) {
       setAdvanced((a) => ({ ...a, batch_size: bs }));
-      refreshDefaults(trainDefaults.default_type, dataset, bs);
+      if (!pickedFresh) refreshDefaults(trainDefaults.default_type, dataset, bs);
     }
   }, [trainDefaults]);
 
@@ -209,7 +215,7 @@ export default function Train({
         if (eligible.length === 0) return;
         const chosen = eligible.find((d) => d.name === dataset) ?? eligible[0];
         const nextType =
-          chosen.name === dataset
+          chosen.name === initial?.dataset && !pickedFresh
             ? type
             : isTrainType(chosen.training_type)
               ? chosen.training_type
@@ -308,7 +314,7 @@ export default function Train({
   const appliedPresetDefault = useRef(false);
   useEffect(() => {
     const wanted = trainDefaults?.default_preset;
-    if (!wanted || appliedPresetDefault.current || initial) return;
+    if (!wanted || appliedPresetDefault.current || initial || initialDataset) return;
     appliedPresetDefault.current = true;
     const match = presets.find((p) => p.name === wanted);
     if (match) applyPreset(match.name);

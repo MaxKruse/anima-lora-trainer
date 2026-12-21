@@ -27,6 +27,7 @@ const SETUP_DISMISSED_KEY = "anima-studio:setup-dismissed";
 export default function App() {
   const [tab, setTab] = useState<Tab>("Datasets");
   const [view, setView] = useState<View>({ name: "datasets" });
+  const [trainPreselect, setTrainPreselect] = useState<string | null>(null);
   const [openJob, setOpenJob] = useState<string | null>(null);
   const [jobs, setJobs] = useState<JobView[]>([]);
   const [toasts, setToasts] = useState<FinishedJobToast[]>([]);
@@ -91,6 +92,7 @@ export default function App() {
               key={t}
               onClick={() => {
                 setTab(t);
+                setTrainPreselect(null);
                 if (t === "Datasets") setView({ name: "datasets" });
               }}
               aria-current={tab === t ? "page" : undefined}
@@ -133,7 +135,9 @@ export default function App() {
           />
         ) : tab === "Train" ? (
           <Train
+            initialDataset={trainPreselect}
             onStarted={(jobId) => {
+              setTrainPreselect(null);
               setOpenJob(jobId);
               setTab("Jobs");
             }}
@@ -198,6 +202,10 @@ export default function App() {
             onStarted={(jobId) => {
               setOpenJob(jobId);
               setTab("Jobs");
+            }}
+            onTrain={() => {
+              setTrainPreselect(view.dataset);
+              setTab("Train");
             }}
           />
         )}

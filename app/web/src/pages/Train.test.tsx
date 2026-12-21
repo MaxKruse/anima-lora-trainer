@@ -50,6 +50,39 @@ async function renderTrain() {
   return user;
 }
 
+describe("Train dataset preselection", () => {
+  test("initialDataset selects that dataset and its training type", async () => {
+    localStorage.setItem(
+      "anima-studio:train-draft",
+      JSON.stringify({ dataset: "demo", type: "concept" }),
+    );
+    fakeApi.datasets.mockResolvedValue([
+      sampleDataset({ name: "demo", validated: true, training_type: "character" }),
+      sampleDataset({ name: "beta", validated: true, training_type: "style" }),
+    ]);
+    render(
+      <Train
+        initialDataset="beta"
+        onStarted={mock((_id: string) => {})}
+        onOpenDataset={mock((_name: string) => {})}
+        onGoDownload={mock(() => {})}
+        onOpenSettings={mock(() => {})}
+      />,
+    );
+    await screen.findByLabelText("Dataset");
+    await waitFor(() =>
+      expect(
+        (screen.getByLabelText("Dataset") as HTMLSelectElement).value,
+      ).toBe("beta"),
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "style" }).getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+  });
+});
+
 describe("Train form accessibility", () => {
   test("labels the dataset, name, preset, run and advanced controls", async () => {
     const user = await renderTrain();

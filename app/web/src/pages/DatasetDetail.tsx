@@ -22,10 +22,12 @@ export default function DatasetDetail({
   name,
   onBack,
   onStarted,
+  onTrain,
 }: {
   name: string;
   onBack: () => void;
   onStarted: (jobId: string) => void;
+  onTrain: () => void;
 }) {
   const [ds, setDs] = useState<Dataset | null>(null);
   const [images, setImages] = useState<ImageEntry[] | null>(null);
@@ -191,11 +193,23 @@ export default function DatasetDetail({
           />
         </label>
         <button
-          className="btn btn-sm btn-primary"
+          className="btn btn-sm"
           onClick={() => void runValidate()}
           disabled={validating}
         >
           {validating ? "Validating…" : "Validate"}
+        </button>
+        <button
+          className="btn btn-sm btn-primary"
+          onClick={onTrain}
+          disabled={!ds?.validated}
+          title={
+            ds?.validated
+              ? "Open the Train page with this dataset selected"
+              : "Validate this dataset before training"
+          }
+        >
+          Train now
         </button>
         <button
           className="btn btn-sm"
