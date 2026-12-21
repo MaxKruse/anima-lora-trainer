@@ -60,6 +60,11 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   searches and the optional `tags=` prefix. The helpers live in
   `lib/rule34.ts` (`hasRule34Credentials`, `RULE34_KEY_STEPS`,
   `RULE34_SEARCH_SYNTAX`, the account options URL).
+  Setup (`components/SetupChecklist.tsx`) shows the backend `rule34` check
+  with action `rule34-credentials`; `lib/setup.ts` expands it into the
+  account-page steps, the Settings > Download defaults location, the
+  60-requests-per-60-seconds / one-key-per-account limits and the safe
+  default rate.
 - **Train** (`pages/Train.tsx`) - independent A/B/C run editor split into
   `components/TrainRuns.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`; live
   one-phase preview per run from `/api/defaults`; named presets persisted

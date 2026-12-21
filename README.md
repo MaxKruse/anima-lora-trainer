@@ -78,8 +78,11 @@ The navigation has **Datasets**, **Download**, **Train**, **Jobs** and
   <https://rule34.xxx/index.php?page=account&s=options>), under **API
   Access Credentials** check **Generate New Key** and click **Save**, then
   copy the `api_key` and `user_id` into **Settings > Download defaults**.
-  Keep both private. The Download tab explains this setup and shows the
-  status when the credentials are missing.
+  Keep both private. rule34.xxx allows one API key per account and 60
+  requests per 60 seconds; the default download rate is 60/min (54
+  effective with the downloader's headroom). Setup and Settings show the
+  Rule34 API key status, the account-page steps and the API limits; the
+  Download tab also shows the setup notice when credentials are missing.
   - Search with rule34.xxx tag syntax, joining tags with `+` (or spaces):
     `1girl+blonde_hair` or `artist:some_artist+character:some_character`.
     Every tag must match; `-tag` excludes, `(cat~dog)` matches either,

@@ -60,6 +60,9 @@ describe("Download form accessibility", () => {
     expect(screen.getByText("Search syntax (rule34.xxx tags)")).toBeTruthy();
     expect(screen.getByText("1girl+blonde_hair")).toBeTruthy();
     expect(
+      screen.getByText(/60 requests per 60 seconds/),
+    ).toBeTruthy();
+    expect(
       screen.getByText("https://rule34.xxx/index.php?page=account&s=options"),
     ).toBeTruthy();
     const start = screen.getByRole("button", { name: "Start download" });
@@ -72,5 +75,13 @@ describe("Download form accessibility", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: "Open Settings" }));
     expect(onOpenSettings).toHaveBeenCalledTimes(1);
+  });
+
+  test("uses the rule34 safe rate default when settings fail to load", async () => {
+    fakeApi.settings.mockRejectedValueOnce(new Error("offline"));
+    render(<Download onStarted={mock(() => {})} onOpenSettings={() => {}} />);
+    await waitFor(() => expect(fakeApi.settings).toHaveBeenCalled());
+    const rate = screen.getByLabelText("rate (files/min)") as HTMLInputElement;
+    expect(rate.value).toBe("60");
   });
 });

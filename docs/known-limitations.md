@@ -54,8 +54,10 @@ platform and GPU paths are in [release-checklist.md](release-checklist.md).
   Options > API Access Credentials** (check Generate New Key, Save) and
   add them in **Settings > Download defaults**. They are stored in
   `config.json` on this PC and redacted from diagnostics exports. Respect
-  the rule34.xxx terms of service and the request limit shown on your
-  account page.
+  the rule34.xxx terms of service: since August 2025 every API request
+  needs both values, the site allows one API key per account and limits
+  API requests to 60 requests per 60 seconds. The download rate defaults
+  to 60/min (54 effective with the downloader's 6-request headroom).
 
 ## Training and workflow scope
 

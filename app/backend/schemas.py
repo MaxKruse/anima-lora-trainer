@@ -82,7 +82,7 @@ class TrainRequest(BaseModel):
 class DownloadRequest(BaseModel):
     dataset: str  # new dataset folder name
     query: str  # username, comma-separated queries, or URL file path
-    per_minute: int = 2400
+    per_minute: int = 60
     parallel: int = 8
     max_pages: int = 300
     max_files: int = 1000

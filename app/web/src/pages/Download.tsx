@@ -23,7 +23,7 @@ import { loadStored, saveStored } from "../lib/storage";
 const DRAFT_KEY = "anima-studio:download-draft";
 
 const DEFAULT_OPTS = {
-  per_minute: "2400",
+  per_minute: "60",
   parallel: "8",
   max_pages: "300",
   max_files: "1000",
@@ -242,6 +242,11 @@ export default function Download({
             <p className="mt-1">
               Use tag names exactly as rule34.xxx shows them (usually
               underscores, e.g. blonde_hair).
+            </p>
+            <p className="mt-1">
+              API limits: rule34.xxx allows one API key per account and 60
+              requests per 60 seconds. Keep the rate at or below 60; the
+              default rate of 60/min leaves headroom under the limit.
             </p>
           </div>
         </div>

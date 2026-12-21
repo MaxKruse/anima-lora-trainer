@@ -127,8 +127,17 @@ def _assert_preflight_reports_checks(studio):
         "env",
         "models",
         "datasets",
+        "rule34",
     ]
-    assert all(check["status"] == "ok" for check in body["checks"]), body["checks"]
+    assert all(
+        check["status"] == "ok"
+        for check in body["checks"]
+        if check["id"] != "rule34"
+    ), body["checks"]
+    rule34 = next(check for check in body["checks"] if check["id"] == "rule34")
+    assert rule34["status"] in ("ok", "warning")
+    if rule34["status"] == "warning":
+        assert rule34["action"] == "rule34-credentials"
     assert body["ready"] is True
     assert body["train_ready"] is True
 

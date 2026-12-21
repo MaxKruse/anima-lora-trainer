@@ -97,4 +97,16 @@ describe("setupInstructions", () => {
     expect(setupInstructions("download-models")).toBeNull();
     expect(setupInstructions(null)).toBeNull();
   });
+
+  test("rule34-credentials carries the account page, settings location and API limit", () => {
+    const info = setupInstructions("rule34-credentials");
+    expect(info).not.toBeNull();
+    const text = info!.lines.join("\n");
+    expect(text).toContain(
+      "https://rule34.xxx/index.php?page=account&s=options",
+    );
+    expect(text).toContain("Account > Options > API Access Credentials");
+    expect(text).toContain("Settings > Download defaults");
+    expect(text).toContain("60");
+  });
 });

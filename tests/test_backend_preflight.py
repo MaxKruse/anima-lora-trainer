@@ -8,12 +8,13 @@ patch, so every check runs hermetically.
 """
 
 import hashlib
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from app.backend import config, preflight
+from app.backend import config, preflight, settings
 
 GB = 1024**3
 
@@ -62,9 +63,21 @@ def isolated(monkeypatch, tmp_path):
     uv_bin.mkdir()
     (uv_bin / "uv.exe").write_bytes(b"")
     monkeypatch.setenv("PATH", str(uv_bin))
+    bin_dir = tmp_path / "bin"
+    exe = "rust34-downloader.exe" if os.name == "nt" else "rust34-downloader"
+    (bin_dir / exe).write_bytes(b"stub")
+    monkeypatch.setattr(config, "BIN_DIR", bin_dir)
+    settings.save(
+        {
+            "download": {
+                "rule34_api_key": "0123456789abcdef0123456789abcdef",
+                "rule34_user_id": "12345",
+            }
+        }
+    )
     return SimpleNamespace(
         root=tmp_path, models=models, datasets=datasets, venv=venv,
-        lock=tmp_path / "uv.lock",
+        lock=tmp_path / "uv.lock", bin_dir=bin_dir,
     )
 
 
@@ -203,11 +216,50 @@ class TestDatasetsDir:
         assert fresh.is_dir()
 
 
+class TestRule34:
+    def test_credentials_ok(self, isolated):
+        check = preflight.rule34_check()
+        assert check.status == preflight.OK
+        assert "configured" in check.detail
+        assert check.action is None
+
+    def test_missing_credentials_warn_with_setup_action(self, isolated):
+        settings.save(
+            {"download": {"rule34_api_key": None, "rule34_user_id": None}}
+        )
+        check = preflight.rule34_check()
+        assert check.status == preflight.WARNING
+        assert check.action == "rule34-credentials"
+        assert "Account > Options > API Access Credentials" in check.detail
+        assert "Settings > Download defaults" in check.detail
+
+    def test_missing_credentials_do_not_block_training(self, isolated):
+        settings.save(
+            {"download": {"rule34_api_key": None, "rule34_user_id": None}}
+        )
+        view = preflight.view()
+        check = next(c for c in view["checks"] if c["id"] == "rule34")
+        assert check["status"] == preflight.WARNING
+        assert view["train_ready"] is True
+        assert view["train_blockers"] == []
+
+    def test_missing_download_sidecar_needs_no_key(self, isolated):
+        settings.save(
+            {"download": {"rule34_api_key": None, "rule34_user_id": None}}
+        )
+        (isolated.bin_dir / "rust34-downloader.exe").unlink(missing_ok=True)
+        (isolated.bin_dir / "rust34-downloader").unlink(missing_ok=True)
+        check = preflight.rule34_check()
+        assert check.status == preflight.OK
+        assert "not included in this build" in check.detail
+
+
 class TestGateAndView:
     def test_run_checks_order_and_ids(self, isolated):
         checks = preflight.run_checks()
         assert [c.id for c in checks] == [
             "gpu", "disk", "uv", "webview2", "env", "models", "datasets",
+            "rule34",
         ]
         assert all(c.status == preflight.OK for c in checks)
 
@@ -262,6 +314,7 @@ def test_preflight_route(isolated):
     body = r.json()
     assert [c["id"] for c in body["checks"]] == [
         "gpu", "disk", "uv", "webview2", "env", "models", "datasets",
+        "rule34",
     ]
     assert body["train_ready"] is True
     assert body["ready"] is True

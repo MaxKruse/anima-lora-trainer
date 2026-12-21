@@ -135,6 +135,7 @@ def test_download_with_sidecar_starts_the_downloader_job(studio, monkeypatch):
     kind, _label, cmd, _kwargs = calls[0]
     assert kind == "download"
     assert cmd[0] == str(studio.bin_dir / _sidecar_name("rust34-downloader"))
+    assert cmd[cmd.index("-p") + 1] == "60"
     assert TEST_API_KEY not in " ".join(cmd)
     assert _kwargs["extra_env"] == {
         "RULE34_API_KEY": TEST_API_KEY,

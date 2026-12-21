@@ -365,6 +365,11 @@ export default function Settings({
             The key is stored in config.json on this PC and redacted from
             diagnostics exports.
           </p>
+          <p>
+            rule34.xxx allows one API key per account and 60 requests per 60
+            seconds. Keep the download rate at or below 60; the default rate
+            of 60/min leaves headroom under the limit.
+          </p>
         </div>
         <div>
           <SelectField

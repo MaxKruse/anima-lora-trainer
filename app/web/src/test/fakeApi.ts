@@ -22,7 +22,7 @@ export function sampleSettings(): SettingsView {
       dataset_dir: null,
       models_dir: null,
       download: {
-        rate_limit: 2400,
+        rate_limit: 60,
         max_files: 1000,
         default_query_mode: "auto",
         rule34_api_key: "0123456789abcdef0123456789abcdef",

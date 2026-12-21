@@ -16,7 +16,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from app.backend import config
+from app.backend import capabilities, config, settings
 from scripts.constants import MODEL_PATHS
 
 OK = "ok"
@@ -280,6 +280,37 @@ def datasets_check() -> Check:
     return Check("datasets", "Datasets folder", OK, str(target))
 
 
+def rule34_check() -> Check:
+    if not capabilities.sidecar_available("download"):
+        return Check(
+            "rule34",
+            "Rule34 API key",
+            OK,
+            "Download component is not included in this build; no API key is needed.",
+        )
+    download = settings.effective()["download"]
+    api_key = (download.get("rule34_api_key") or "").strip()
+    user_id = (download.get("rule34_user_id") or "").strip()
+    if api_key and user_id:
+        return Check(
+            "rule34",
+            "Rule34 API key",
+            OK,
+            "Your rule34.xxx API key and user ID are configured.",
+        )
+    return Check(
+        "rule34",
+        "Rule34 API key",
+        WARNING,
+        "Dataset downloads need your own rule34.xxx API key and user ID. "
+        "Get them at rule34.xxx Account > Options > API Access Credentials "
+        "(https://rule34.xxx/index.php?page=account&s=options), then add them "
+        "in Settings > Download defaults.",
+        action="rule34-credentials",
+        action_label="How to get an API key",
+    )
+
+
 _CHECKS = (
     gpu_check,
     disk_check,
@@ -288,6 +319,7 @@ _CHECKS = (
     env_check,
     models_check,
     datasets_check,
+    rule34_check,
 )
 
 # The training gate: blocking conditions among these would make a training

@@ -54,7 +54,7 @@ class TestConfigPath:
         monkeypatch.delenv("LOCALAPPDATA", raising=False)
         assert settings.config_path() is None
         # Without a writable location the store is read-only defaults.
-        assert settings.effective()["download"]["rate_limit"] == 2400
+        assert settings.effective()["download"]["rate_limit"] == 60
         with pytest.raises(settings.SettingsError):
             settings.save({"download": {"rate_limit": 100}})
 
@@ -66,7 +66,7 @@ class TestEffective:
         assert eff["dataset_dir"] is None
         assert eff["models_dir"] is None
         assert eff["download"] == {
-            "rate_limit": 2400,
+            "rate_limit": 60,
             "max_files": 1000,
             "default_query_mode": "auto",
             "rule34_api_key": None,
@@ -88,7 +88,7 @@ class TestEffective:
     def test_malformed_stored_value_falls_back_and_is_reported(self, cfg):
         write_raw(cfg, json.dumps({"download": {"rate_limit": "fast", "max_files": 50}}))
         eff = settings.effective()
-        assert eff["download"]["rate_limit"] == 2400
+        assert eff["download"]["rate_limit"] == 60
         assert eff["download"]["max_files"] == 50
         problems = settings.problems()
         assert any("rate_limit" in p for p in problems)
@@ -96,7 +96,7 @@ class TestEffective:
     def test_effective_is_a_copy(self, cfg):
         eff = settings.effective()
         eff["download"]["rate_limit"] = 1
-        assert settings.effective()["download"]["rate_limit"] == 2400
+        assert settings.effective()["download"]["rate_limit"] == 60
 
 
 class TestSave:

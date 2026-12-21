@@ -79,5 +79,18 @@ export function setupInstructions(action: string | null): SetupInstructions | nu
       ],
     };
   }
+  if (action === "rule34-credentials") {
+    return {
+      title: "Get your rule34.xxx API key",
+      lines: [
+        "1. Sign in at https://rule34.xxx and open Account > Options > API Access Credentials:",
+        "   https://rule34.xxx/index.php?page=account&s=options",
+        "2. Under API Access Credentials, check Generate New Key and click Save.",
+        "3. Copy api_key and user_id into Settings > Download defaults and save.",
+        "rule34.xxx allows one API key per account and 60 requests per 60 seconds.",
+        "Keep the key private; the default download rate of 60/min leaves headroom under the limit.",
+      ],
+    };
+  }
   return null;
 }

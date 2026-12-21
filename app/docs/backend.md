@@ -144,8 +144,12 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
 - `settings.py` - the versioned `config.json` store (schema_version, strict
   validation, atomic writes, legacy migration, unknown-key preservation).
   The backend is the single writer at runtime (docs/adr/0001).
-- `preflight.py` - the seven setup checks (gpu/disk/uv/webview2/env/models/
-  datasets) and the training gate (`train_gate_blockers`).
+- `preflight.py` - the eight setup checks (gpu/disk/uv/webview2/env/models/
+  datasets/rule34) and the training gate (`train_gate_blockers`). The rule34
+  check warns, with action `rule34-credentials`, when the download sidecar
+  is present but `download.rule34_api_key`/`rule34_user_id` are not set; it
+  is OK when the downloader is not included in the build and never blocks
+  training.
 - `base_models.py` - the base model registry, hub metadata (cached), and
   the error classification shared by the downloader. `classify_error`
   recognizes disk full via `errno 28`, Windows `winerror 112`

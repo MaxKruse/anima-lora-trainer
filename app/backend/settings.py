@@ -36,7 +36,7 @@ DEFAULTS = {
     "dataset_dir": None,
     "models_dir": None,
     "download": {
-        "rate_limit": 2400,
+        "rate_limit": 60,
         "max_files": 1000,
         "default_query_mode": "auto",
         "rule34_api_key": None,

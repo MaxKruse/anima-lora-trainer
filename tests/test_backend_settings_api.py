@@ -34,7 +34,7 @@ def test_get_settings_without_file(client, cfg):
     assert body["config_path"] == str(cfg)
     assert body["schema_version"] == 1
     assert body["settings"]["dataset_dir"] is None
-    assert body["settings"]["download"]["rate_limit"] == 2400
+    assert body["settings"]["download"]["rate_limit"] == 60
     assert body["settings"]["training"]["default_type"] == "character"
     # The resolved dataset dir is the one the backend actually uses.
     from app.backend import config

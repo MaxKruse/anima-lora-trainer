@@ -158,7 +158,11 @@ verified).
       the key, diagnostics redact it, and the job command/record do not
       contain it. Then confirm a dry run and a real download, the search
       syntax help on the Download tab, and that the post-download prep
-      chain runs on completion.
+      chain runs on completion. Verify the Setup section's Rule34 API key
+      check turns from warning to ok after saving credentials, that the
+      key-setup instructions show the account options URL and the 60
+      requests per 60 seconds limit, and that the default download rate is
+      60/min.
 - [ ] Prep stages: dedupe (trash-backed, with confirmation counts),
       extract -> cluster -> materialize (media datasets), crop sweep,
       enhance (only when the enhance sidecar is present). Verify each

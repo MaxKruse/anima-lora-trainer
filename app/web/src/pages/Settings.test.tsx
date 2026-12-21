@@ -119,4 +119,32 @@ describe("Settings form accessibility", () => {
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByLabelText("Dataset folder")).toBeTruthy();
   });
+
+  test("shows the Rule34 API key setup check and its account-page instructions", async () => {
+    fakeApi.preflight.mockResolvedValue({
+      ...samplePreflight(),
+      checks: [
+        {
+          id: "rule34",
+          label: "Rule34 API key",
+          status: "warning",
+          detail:
+            "Dataset downloads need your own rule34.xxx API key and user ID.",
+          action: "rule34-credentials",
+          action_label: "How to get an API key",
+        },
+      ],
+    });
+    const user = await renderSettings();
+    expect(await screen.findByText("Rule34 API key")).toBeTruthy();
+    expect(
+      screen.getByText(/60 requests per 60 seconds/),
+    ).toBeTruthy();
+    await user.click(
+      screen.getByRole("button", { name: "How to get an API key" }),
+    );
+    expect(
+      (await screen.findAllByText(/page=account&s=options/)).length,
+    ).toBeGreaterThan(0);
+  });
 });

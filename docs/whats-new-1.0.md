@@ -20,7 +20,10 @@ limitations.
 - Dataset download uses your own rule34.xxx API key and user ID (no
   shared key ships); Settings > Download defaults and the Download tab
   explain how to get them, and the Download tab documents rule34.xxx tag
-  search syntax.
+  search syntax. Setup has a Rule34 API key warning check with the
+  account-page steps, and the default rate is 60/min (54 effective) to
+  respect the API's 60 requests per 60 seconds and one-key-per-account
+  guidelines.
 
 ## Data safety
 

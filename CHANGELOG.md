@@ -47,7 +47,10 @@ limits.
   rule34.xxx API key and user ID; no shared key is bundled. Settings >
   Download defaults stores them (redacted from diagnostics), the download
   job receives them only through environment variables, and the Download
-  page explains how to get a key and how to format tag searches.
+  page explains how to get a key and how to format tag searches. Setup
+  has a Rule34 API key check with the account-page steps. The default
+  download rate is 60/min (54 effective) to stay under rule34.xxx's 60
+  requests per 60 seconds API limit and its one-key-per-account rule.
 
 ### Changed
 
