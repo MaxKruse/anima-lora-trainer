@@ -45,7 +45,10 @@ def test_get_settings_without_file(client, cfg):
 def test_put_roundtrip_persists(client, cfg):
     r = client.put(
         "/api/settings",
-        json={"download": {"rate_limit": 100}, "training": {"default_batch_size": 8}},
+        json={
+            "download": {"rate_limit": 100},
+            "training": {"default_batch_size": 8, "default_steps_style": 2000},
+        },
     )
     assert r.status_code == 200, r.text
     assert r.json()["settings"]["download"]["rate_limit"] == 100
@@ -55,11 +58,13 @@ def test_put_roundtrip_persists(client, cfg):
     assert raw["schema_version"] == 1
     assert raw["download"]["rate_limit"] == 100
     assert raw["training"]["default_batch_size"] == 8
+    assert raw["training"]["default_steps_style"] == 2000
 
     body = client.get("/api/settings").json()
     assert body["config_exists"] is True
     assert body["settings"]["download"]["rate_limit"] == 100
     assert body["settings"]["training"]["default_batch_size"] == 8
+    assert body["settings"]["training"]["default_steps_style"] == 2000
 
 
 def test_put_dataset_dir_requires_restart(client, cfg):

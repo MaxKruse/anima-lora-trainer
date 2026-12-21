@@ -32,7 +32,7 @@ CHARACTER_DEFAULTS = {
     "network_alpha": 1,
     "learning_rate": 0.0002,
     "batch_size": 4,
-    "max_steps": 800,
+    "max_steps": 1000,
 }
 
 # ── Style training defaults ─────────────────────────────────────────────
@@ -40,7 +40,7 @@ STYLE_DEFAULTS = {
     **CHARACTER_DEFAULTS,
     "network_dim": 16,
     "learning_rate": 0.0001,
-    "max_steps": 1400,
+    "max_steps": 1600,
 }
 
 # ── Concept training defaults ────────────────────────────────────────────
@@ -49,7 +49,7 @@ CONCEPT_DEFAULTS = {
     **STYLE_DEFAULTS,
     "network_dim": 4,
     "learning_rate": 0.0002,
-    "max_steps": 500,
+    "max_steps": 1000,
 }
 
 # ── Validation limits ────────────────────────────────────────────────────

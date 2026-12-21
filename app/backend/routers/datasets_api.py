@@ -67,12 +67,18 @@ def dataset_caption_write(name: str, req: CaptionRequest, p: str) -> dict:
 def dataset_validate(name: str, req: ValidateRequest) -> dict:
     ds_dir = dataset_dir(name)
     # Lazy import: pulls PIL and the validation helpers only when needed.
-    from scripts.validation import validate_dataset as run_validation
+    from app.backend import settings as settings_store
+    from scripts.validation import scale_steps, validate_dataset as run_validation
+
+    max_steps = scale_steps(
+        settings_store.default_base_steps(req.training_type), req.batch_size
+    )
 
     ok, warnings = run_validation(
         str(ds_dir),
         batch_size=req.batch_size,
         training_type=req.training_type,
+        max_steps=max_steps,
     )
     return {
         "valid": ok,

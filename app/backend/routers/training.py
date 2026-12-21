@@ -47,13 +47,21 @@ def _validate_run_plan(req: TrainRequest) -> None:
         raise HTTPException(400, f"duplicate run label(s): {', '.join(sorted(dupes))}")
 
 
+def _default_steps_for_request(req: TrainRequest) -> int:
+    """Step budget for a request that leaves max_steps unset."""
+    from app.backend import settings as settings_store
+    from scripts.validation import scale_steps
+
+    batch_size = req.batch_size or _type_default_batch_size(req.type)
+    return scale_steps(settings_store.default_base_steps(req.type), batch_size)
+
+
 def _run_plan_json(req: TrainRequest) -> str:
     """Serialize independent per-run step and LR overrides."""
     runs = []
     for label, r in zip(_run_labels(req), req.runs):
         d: dict = {"label": label}
-        if r.max_steps is not None:
-            d["max_steps"] = r.max_steps
+        d["max_steps"] = r.max_steps if r.max_steps is not None else _default_steps_for_request(req)
         if r.learning_rate is not None:
             d["learning_rate"] = r.learning_rate
         runs.append(d)
@@ -80,8 +88,8 @@ def _build_train_args(req: TrainRequest) -> list[str]:
         # Legacy flat single-run form.
         if req.lr is not None:
             args += ["--lr", f"{req.lr}"]
-        if req.max_steps is not None:
-            args += ["--max-steps", str(req.max_steps)]
+        steps = req.max_steps if req.max_steps is not None else _default_steps_for_request(req)
+        args += ["--max-steps", str(steps)]
     if req.rebalance is False:
         args += ["--no-rebalance-buckets"]
     if req.vae_2d is False:
@@ -114,8 +122,9 @@ def train_defaults(
         not math.isfinite(learning_rate) or learning_rate <= 0
     ):
         raise HTTPException(400, "learning_rate must be a finite positive number")
+    from app.backend import settings as settings_store
     from scripts.constants import CHARACTER_DEFAULTS, CONCEPT_DEFAULTS, STYLE_DEFAULTS
-    from scripts.validation import build_training_phases, calculate_max_steps, calculate_repeats
+    from scripts.validation import build_training_phases, calculate_repeats, scale_steps
 
     if dataset:
         check_dataset_name(dataset)
@@ -124,7 +133,11 @@ def train_defaults(
         "style": STYLE_DEFAULTS,
         "concept": CONCEPT_DEFAULTS,
     }[type]
-    eff_steps = max_steps if max_steps is not None else calculate_max_steps(batch_size, type)
+    eff_steps = (
+        max_steps
+        if max_steps is not None
+        else scale_steps(settings_store.default_base_steps(type), batch_size)
+    )
     eff_lr = learning_rate if learning_rate is not None else defaults["learning_rate"]
     phases = build_training_phases(type, batch_size, eff_steps, eff_lr)
 

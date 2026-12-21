@@ -189,13 +189,14 @@ def write_validation_marker(
 _BATCH_SIZE_FACTORS = {4: 1.0, 3: 1.35, 2: 2.0, 1: 4.0}
 
 
-def _scale_steps(base_steps: int, batch_size: int) -> int:
+def scale_steps(base_steps: int, batch_size: int) -> int:
+    """Scale a bs=4 step budget to another batch size."""
     return int(round(base_steps * _BATCH_SIZE_FACTORS.get(batch_size, 1.0)))
 
 
 def calculate_concept_steps(batch_size: int = 4) -> int:
     """Auto step budget for concept training."""
-    return _scale_steps(CONCEPT_DEFAULTS["max_steps"], batch_size)
+    return scale_steps(CONCEPT_DEFAULTS["max_steps"], batch_size)
 
 
 def calculate_max_steps(
@@ -208,7 +209,7 @@ def calculate_max_steps(
         "style": STYLE_DEFAULTS,
         "concept": CONCEPT_DEFAULTS,
     }.get(training_type, CHARACTER_DEFAULTS)
-    return _scale_steps(defaults["max_steps"], batch_size)
+    return scale_steps(defaults["max_steps"], batch_size)
 
 
 def build_training_phases(
@@ -313,6 +314,7 @@ def validate_dataset(
     dataset_dir: str,
     batch_size: int = 4,
     training_type: str = "character",
+    max_steps: int | None = None,
 ) -> tuple[bool, list[str]]:
     """Validate a training dataset.
 
@@ -402,9 +404,12 @@ def validate_dataset(
             warnings.append(msg)
 
     print(f"  Total: {total_images} images, {total_captions} captions")
-    _print_coverage_plan(
-        total_images, batch_size, calculate_max_steps(batch_size, training_type)
+    effective_steps = (
+        max_steps
+        if max_steps is not None
+        else calculate_max_steps(batch_size, training_type)
     )
+    _print_coverage_plan(total_images, batch_size, effective_steps)
 
     # ── Check for .tags files (clean metadata swap) ─────────────────────
     tags_covered, tags_count, img_count = check_tags_coverage(str(img_dir))
@@ -440,8 +445,7 @@ def validate_dataset(
         warnings.append(msg)
 
     # Write validation marker
-    auto_max_steps = calculate_max_steps(batch_size, training_type)
-    params: dict[str, Any] = {"max_steps": auto_max_steps, "batch_size": batch_size}
+    params: dict[str, Any] = {"max_steps": effective_steps, "batch_size": batch_size}
     marker_path = write_validation_marker(
         dataset_dir,
         subsets,

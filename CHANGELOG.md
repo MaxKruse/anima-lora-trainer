@@ -6,6 +6,18 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Per-mode default step budgets in Settings
+  (`training.default_steps_character`, `default_steps_style`,
+  `default_steps_concept`); training previews, jobs and the validation marker
+  use the configured values.
+
+### Changed
+
+- Default bs=4 step budgets are now 1000 for character, 1600 for style and
+  1000 for concept (previously 800 / 1400 / 500).
+
 ## [1.0.0] - 2026-12-20
 
 Anima Studio 1.0 is the complete, supportable release for a clean Windows

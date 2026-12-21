@@ -25,6 +25,9 @@ const LABELS = [
   "default query mode",
   "default type",
   "default batch size",
+  "character steps (bs 4)",
+  "style steps (bs 4)",
+  "concept steps (bs 4)",
 ];
 
 beforeEach(() => {
@@ -109,6 +112,26 @@ describe("Settings form accessibility", () => {
     expect(
       await screen.findByText("Restart the app to apply: dataset_dir."),
     ).toBeTruthy();
+  });
+
+  test("saving changed default steps sends the full training patch", async () => {
+    const user = await renderSettings();
+    const styleSteps = screen.getByLabelText("style steps (bs 4)");
+    await user.clear(styleSteps);
+    await user.type(styleSteps, "2000");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() =>
+      expect(fakeApi.saveSettings).toHaveBeenCalledWith({
+        training: {
+          default_type: "character",
+          default_batch_size: 4,
+          default_preset: null,
+          default_steps_character: 1000,
+          default_steps_style: 2000,
+          default_steps_concept: 1000,
+        },
+      }),
+    );
   });
 
   test("a settings load failure shows a shared ErrorBox with Retry", async () => {

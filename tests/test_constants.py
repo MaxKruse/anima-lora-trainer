@@ -10,7 +10,7 @@ def test_character_defaults_equal_shared_plus_type_specific():
         "network_alpha": 1,
         "learning_rate": 0.0002,
         "batch_size": 4,
-        "max_steps": 800,
+        "max_steps": 1000,
     }
 
 
@@ -19,7 +19,7 @@ def test_style_defaults_derive_from_character():
         **CHARACTER_DEFAULTS,
         "network_dim": 16,
         "learning_rate": 0.0001,
-        "max_steps": 1400,
+        "max_steps": 1600,
     }
 
 
@@ -28,6 +28,6 @@ def test_concept_defaults_use_compact_rank_higher_lr_and_short_budget():
         **STYLE_DEFAULTS,
         "network_dim": 4,
         "learning_rate": 0.0002,
-        "max_steps": 500,
+        "max_steps": 1000,
     }
     assert CONCEPT_DEFAULTS["optimizer"] == "Automagic3"

@@ -248,6 +248,9 @@ export interface SettingsEffective {
     default_type: TrainTypeSetting;
     default_batch_size: number;
     default_preset: string | null;
+    default_steps_character: number;
+    default_steps_style: number;
+    default_steps_concept: number;
   };
   ui: { last_dataset: string | null; last_page: string | null };
 }

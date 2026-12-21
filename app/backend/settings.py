@@ -20,6 +20,7 @@ import os
 import threading
 from pathlib import Path
 
+from scripts.constants import CHARACTER_DEFAULTS, CONCEPT_DEFAULTS, STYLE_DEFAULTS
 from scripts.util import write_json
 
 SCHEMA_VERSION = 1
@@ -46,8 +47,17 @@ DEFAULTS = {
         "default_type": "character",
         "default_batch_size": 4,
         "default_preset": None,
+        "default_steps_character": CHARACTER_DEFAULTS["max_steps"],
+        "default_steps_style": STYLE_DEFAULTS["max_steps"],
+        "default_steps_concept": CONCEPT_DEFAULTS["max_steps"],
     },
     "ui": {"last_dataset": None, "last_page": None},
+}
+
+_STEP_KEYS = {
+    "character": "default_steps_character",
+    "style": "default_steps_style",
+    "concept": "default_steps_concept",
 }
 
 # Serializes load-modify-write so concurrent PUTs cannot lose updates.
@@ -152,6 +162,10 @@ def _check_value(section: str, key: str, value):
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 return False, "expected an integer >= 1"
             return True, value
+        if key in _STEP_KEYS.values():
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                return False, "expected an integer >= 1"
+            return True, value
         if key == "default_preset":
             if value is None:
                 return True, None
@@ -224,6 +238,12 @@ def _validate_payload(payload) -> dict:
 
 
 # ── Read ─────────────────────────────────────────────────────────────────
+
+
+def default_base_steps(training_type: str) -> int:
+    """Effective bs=4 base step budget for a training type."""
+    key = _STEP_KEYS.get(training_type, _STEP_KEYS["character"])
+    return int(effective()["training"][key])
 
 
 def load_raw() -> dict:

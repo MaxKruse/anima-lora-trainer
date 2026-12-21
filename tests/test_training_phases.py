@@ -7,7 +7,7 @@ from scripts.validation import build_training_phases, compute_save_interval, rel
 
 @pytest.mark.parametrize(
     "training_type,steps,learning_rate",
-    [("character", 800, 0.0002), ("style", 1400, 0.0001), ("concept", 500, 0.0002)],
+    [("character", 1000, 0.0002), ("style", 1600, 0.0001), ("concept", 1000, 0.0002)],
 )
 def test_default_plan_is_one_automagic3_phase(training_type, steps, learning_rate):
     phases = build_training_phases(training_type, 4, None, learning_rate)
@@ -29,7 +29,7 @@ def test_manual_budget_and_learning_rate_stay_in_one_phase():
 
 def test_unknown_batch_size_falls_back_to_bs4():
     phases = build_training_phases("character", 7, None, 0.0002)
-    assert [p["steps"] for p in phases] == [800]
+    assert [p["steps"] for p in phases] == [1000]
 
 
 def test_tiny_budget_stays_one_phase():

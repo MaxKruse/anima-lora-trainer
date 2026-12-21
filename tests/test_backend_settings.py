@@ -76,6 +76,9 @@ class TestEffective:
             "default_type": "character",
             "default_batch_size": 4,
             "default_preset": None,
+            "default_steps_character": 1000,
+            "default_steps_style": 1600,
+            "default_steps_concept": 1000,
         }
         assert eff["ui"] == {"last_dataset": None, "last_page": None}
 
@@ -147,6 +150,9 @@ class TestSave:
             {"download": {"rule34_user_id": "abc"}},
             {"training": {"default_type": "nope"}},
             {"training": {"default_batch_size": 0}},
+            {"training": {"default_steps_character": 0}},
+            {"training": {"default_steps_style": "many"}},
+            {"training": {"default_steps_concept": True}},
             {"ui": {"last_page": 3}},
             {"ui": {"last_dataset": ["x"]}},
         ],
@@ -172,6 +178,13 @@ class TestSave:
         leftovers = [p for p in cfg.parent.iterdir() if p.name != "config.json"]
         assert leftovers == []
         assert json.loads(cfg.read_text(encoding="utf-8"))["download"]["rate_limit"] == 200
+
+    def test_default_steps_are_saved_per_mode(self, cfg):
+        settings.save({"training": {"default_steps_style": 2000}})
+        eff = settings.effective()
+        assert eff["training"]["default_steps_character"] == 1000
+        assert eff["training"]["default_steps_style"] == 2000
+        assert eff["training"]["default_steps_concept"] == 1000
 
     def test_malformed_file_is_repaired_on_save(self, cfg):
         write_raw(cfg, "{not json at all")

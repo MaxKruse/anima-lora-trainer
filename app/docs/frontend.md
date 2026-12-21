@@ -138,7 +138,8 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   state + expected sizes, download-missing, re-check), download defaults
   including the rule34 API key/user ID fields and key-setup steps (the key
   is a password field) with an Open rule34 account options button, training
-  defaults, and the About panel with the diagnostics export
+  defaults (default type, batch size and per-mode step budgets at bs=4),
+  and the About panel with the diagnostics export
   button (0.13: `POST /api/diagnostics/export`, the bundle path shown as
   selectable text) and the manual update notice (0.14, docs/adr/0005): one
   auto-check when the About section loads plus a Check for updates / Check

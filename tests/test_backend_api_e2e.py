@@ -79,6 +79,8 @@ def studio(tmp_path_factory):
     )
     old_models_env = os.environ.get("ANIMA_MODELS_DIR")
     os.environ["ANIMA_MODELS_DIR"] = str(models)
+    old_config_env = os.environ.get("ANIMA_CONFIG")
+    os.environ["ANIMA_CONFIG"] = str(root / "config.json")
     # First import of main runs scan_disk_jobs() - against the tmp tree.
     from app.backend import main
 
@@ -100,6 +102,10 @@ def studio(tmp_path_factory):
             os.environ.pop("ANIMA_MODELS_DIR", None)
         else:
             os.environ["ANIMA_MODELS_DIR"] = old_models_env
+        if old_config_env is None:
+            os.environ.pop("ANIMA_CONFIG", None)
+        else:
+            os.environ["ANIMA_CONFIG"] = old_config_env
 
 
 def make_dataset(studio, name: str) -> Path:
@@ -486,6 +492,28 @@ def test_validate_forwards_batch_size(studio):
     assert r.json()["validation"]["params"]["batch_size"] == 8
 
 
+def test_validate_marker_uses_settings_default_steps(studio, tmp_path, monkeypatch):
+    monkeypatch.setenv("ANIMA_CONFIG", str(tmp_path / "config.json"))
+    ds = make_dataset(studio, "e2e-validate-steps")
+    (ds / "img" / "one.jpg").write_bytes(b"image")
+    (ds / "img" / "one.txt").write_text("1girl", encoding="utf-8")
+    saved = studio.client.put(
+        "/api/settings", json={"training": {"default_steps_character": 1200}}
+    )
+    assert saved.status_code == 200, saved.text
+
+    r = studio.client.post(
+        "/api/datasets/e2e-validate-steps/validate",
+        json={"training_type": "character", "batch_size": 2},
+    )
+
+    assert r.status_code == 200, r.text
+    marker = json.loads(
+        (ds / "out" / ".validation.json").read_text(encoding="utf-8")
+    )
+    assert marker["params"]["max_steps"] == 2400
+
+
 def test_non_eager_prep_preflight_failure_is_visible(studio):
     from app.backend.routers import prep as prep_routes
     from app.backend.schemas import PrepRequest
@@ -525,19 +553,38 @@ class TestDefaults:
         assert r.status_code == 200
         body = r.json()
         assert body["optimizer"] == "Automagic3"
-        assert body["max_steps"] == 800
+        assert body["max_steps"] == 1000
         assert len(body["phases"]) == 1
-        assert body["phases"][0]["steps"] == 800
+        assert body["phases"][0]["steps"] == 1000
 
     def test_style_and_concept_defaults(self, studio):
         style = studio.client.get("/api/defaults", params={"type": "style"}).json()
         concept = studio.client.get("/api/defaults", params={"type": "concept"}).json()
-        assert style["max_steps"] == 1400
+        assert style["max_steps"] == 1600
         assert style["network_dim"] == 16
-        assert concept["max_steps"] == 500
+        assert concept["max_steps"] == 1000
         assert concept["network_dim"] == 4
         assert concept["learning_rate"] == 0.0002
         assert len(concept["phases"]) == 1
+
+    def test_settings_default_steps_override_type_budgets(
+        self, studio, tmp_path, monkeypatch
+    ):
+        monkeypatch.setenv("ANIMA_CONFIG", str(tmp_path / "config.json"))
+        r = studio.client.put(
+            "/api/settings", json={"training": {"default_steps_style": 2000}}
+        )
+        assert r.status_code == 200, r.text
+        style = studio.client.get("/api/defaults", params={"type": "style"}).json()
+        assert style["max_steps"] == 2000
+        scaled = studio.client.get(
+            "/api/defaults", params={"type": "style", "batch_size": 2}
+        ).json()
+        assert scaled["max_steps"] == 4000
+        character = studio.client.get(
+            "/api/defaults", params={"type": "character"}
+        ).json()
+        assert character["max_steps"] == 1000
 
     def test_defaults_honour_custom_steps_and_lr(self, studio):
         r = studio.client.get(
@@ -641,7 +688,49 @@ class TestTrainRunPlan:
         job_id = r.json()["job_id"]
         cmd = studio.jm._JOBS[job_id].command
         plan = json.loads(cmd[cmd.index("--run-plan") + 1])
-        assert plan["runs"] == [{"label": "A"}]
+        assert plan["runs"] == [{"label": "A", "max_steps": 1000}]
+        wait_terminal(studio, job_id)
+
+    def test_train_uses_settings_default_steps(self, studio, tmp_path, monkeypatch):
+        monkeypatch.setenv("ANIMA_CONFIG", str(tmp_path / "config.json"))
+        make_dataset(studio, "e2e-settings-steps")
+        studio.client.put(
+            "/api/settings", json={"training": {"default_steps_character": 1234}}
+        )
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-settings-steps",
+                "type": "character",
+                "batch_size": 2,
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        assert cmd[cmd.index("--max-steps") + 1] == "2468"
+        wait_terminal(studio, job_id)
+
+    def test_run_plan_fills_settings_default_steps(self, studio, tmp_path, monkeypatch):
+        monkeypatch.setenv("ANIMA_CONFIG", str(tmp_path / "config.json"))
+        make_dataset(studio, "e2e-settings-plan")
+        studio.client.put(
+            "/api/settings", json={"training": {"default_steps_concept": 1500}}
+        )
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-settings-plan",
+                "type": "concept",
+                "runs": [{"label": "A"}, {"label": "B", "max_steps": 400}],
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
+        assert plan["runs"][0] == {"label": "A", "max_steps": 1500}
+        assert plan["runs"][1] == {"label": "B", "max_steps": 400}
         wait_terminal(studio, job_id)
 
     @pytest.mark.parametrize("field,value", [("strategy", "constant"), ("optimizer", "Automagic3"), ("scheduler", "cosine")])

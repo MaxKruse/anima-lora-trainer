@@ -138,6 +138,9 @@ Owned keys and defaults (`settings.DEFAULTS`):
 | `training.default_type` | string | `"character"` | one of `character`, `style`, `concept` |
 | `training.default_batch_size` | integer | `4` | >= 1 |
 | `training.default_preset` | string or null | `null` | non-empty string (trimmed) or null |
+| `training.default_steps_character` | integer | `1000` | >= 1; bs=4 step budget, scaled for other batch sizes |
+| `training.default_steps_style` | integer | `1600` | >= 1; bs=4 step budget, scaled for other batch sizes |
+| `training.default_steps_concept` | integer | `1000` | >= 1; bs=4 step budget, scaled for other batch sizes |
 | `ui.last_dataset` | string or null | `null` | string or null |
 | `ui.last_page` | string or null | `null` | string or null |
 

@@ -63,7 +63,7 @@ Examples:
   # name derived: Blobcg-Style-Anima)
   %(prog)s --type style --dataset datasets/blobcg/
 
-  # Train a concept LoRA (dim=4, lr=0.0002, 500 steps at bs=4)
+  # Train a concept LoRA (dim=4, lr=0.0002, 1000 steps at bs=4)
   %(prog)s --type concept --dataset datasets/trap_doms_girl/
 
   # Custom parameters and explicit output name
@@ -76,9 +76,9 @@ Examples:
         "--type", "-t",
         choices=["character", "style", "concept"],
         required=True,
-        help="Training type: character (dim=8, lr=0.0002, 800 steps), "
-             "style (dim=16, lr=0.0001, 1400 steps), or concept "
-             "(dim=4, lr=0.0002, 500 steps); all use one Automagic3 run (bs=4 defaults)",
+        help="Training type: character (dim=8, lr=0.0002, 1000 steps), "
+             "style (dim=16, lr=0.0001, 1600 steps), or concept "
+             "(dim=4, lr=0.0002, 1000 steps); all use one Automagic3 run (bs=4 defaults)",
     )
 
     parser.add_argument(
@@ -152,7 +152,7 @@ Examples:
         default=None,
         help=(
             "Total training steps [default: auto from batch_size and type "
-            "(char bs4=800, style bs4=1400, concept bs4=500); one Automagic3 run]"
+            "(char bs4=1000, style bs4=1600, concept bs4=1000); one Automagic3 run]"
         ),
     )
     parser.add_argument(

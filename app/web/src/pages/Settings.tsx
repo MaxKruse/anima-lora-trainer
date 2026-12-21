@@ -34,6 +34,9 @@ interface FormState {
   rule34_user_id: string;
   default_type: TrainTypeSetting;
   default_batch_size: string;
+  default_steps_character: string;
+  default_steps_style: string;
+  default_steps_concept: string;
 }
 
 const formFrom = (s: SettingsView): FormState => ({
@@ -46,6 +49,9 @@ const formFrom = (s: SettingsView): FormState => ({
   rule34_user_id: s.settings.download.rule34_user_id ?? "",
   default_type: s.settings.training.default_type,
   default_batch_size: String(s.settings.training.default_batch_size),
+  default_steps_character: String(s.settings.training.default_steps_character),
+  default_steps_style: String(s.settings.training.default_steps_style),
+  default_steps_concept: String(s.settings.training.default_steps_concept),
 });
 
 /** PUT only the top-level keys the user actually changed. */
@@ -78,11 +84,17 @@ function changedKeys(
   }
   if (
     form.default_type !== base.default_type ||
-    form.default_batch_size !== base.default_batch_size
+    form.default_batch_size !== base.default_batch_size ||
+    form.default_steps_character !== base.default_steps_character ||
+    form.default_steps_style !== base.default_steps_style ||
+    form.default_steps_concept !== base.default_steps_concept
   ) {
     patch.training = {
       default_type: form.default_type,
       default_batch_size: Number(form.default_batch_size),
+      default_steps_character: Number(form.default_steps_character),
+      default_steps_style: Number(form.default_steps_style),
+      default_steps_concept: Number(form.default_steps_concept),
       // The form does not edit the preset name; keep the stored value so
       // the nested merge rewrites nothing it does not own.
       default_preset: loaded.settings.training.default_preset,
@@ -402,6 +414,33 @@ export default function Settings({
             onChange={(v) => setForm((f) => f && { ...f, default_batch_size: v })}
           />
         </div>
+        <div className="grid grid-cols-3 gap-3">
+          <NumField
+            label="character steps (bs 4)"
+            value={form.default_steps_character}
+            onChange={(v) =>
+              setForm((f) => f && { ...f, default_steps_character: v })
+            }
+          />
+          <NumField
+            label="style steps (bs 4)"
+            value={form.default_steps_style}
+            onChange={(v) =>
+              setForm((f) => f && { ...f, default_steps_style: v })
+            }
+          />
+          <NumField
+            label="concept steps (bs 4)"
+            value={form.default_steps_concept}
+            onChange={(v) =>
+              setForm((f) => f && { ...f, default_steps_concept: v })
+            }
+          />
+        </div>
+        <p className="text-xs text-muted">
+          Default step budgets at batch size 4; other batch sizes scale
+          automatically. Runs that set their own steps still win.
+        </p>
       </section>
 
       <div className="flex items-center gap-3">

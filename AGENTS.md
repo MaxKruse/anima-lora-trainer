@@ -80,7 +80,7 @@ For single-character LoRAs. One compact Automagic3 run.
 | network_alpha | 1 |
 | learning_rate | 0.0002 (Automagic3 launch LR) |
 | batch_size | 4 |
-| max_steps | 800 at bs=4 (auto-scaled for other batch sizes) |
+| max_steps | 1000 at bs=4 (auto-scaled for other batch sizes) |
 | optimizer | Automagic3 (fixed for character, style, and concept) |
 | scheduler | constant (inert; Automagic3 owns the LR) |
 | mixed_precision | bf16 |
@@ -99,7 +99,7 @@ Same as character, with:
 |-----------|-------|
 | network_dim | 16 |
 | learning_rate | 0.0001 (Automagic3 launch LR) |
-| max_steps | 1400 at bs=4 (auto-scaled for other batch sizes) |
+| max_steps | 1600 at bs=4 (auto-scaled for other batch sizes) |
 
 ### Concept (`--type concept`)
 
@@ -109,7 +109,7 @@ For concept LoRAs (a pose/composition concept, e.g. `datasets/trap_doms_girl/`).
 |-----------|-------|
 | network_dim | 4 |
 | learning_rate | 0.0002 (higher launch LR than style) |
-| max_steps | 500 at bs=4 (auto-scaled for other batch sizes) |
+| max_steps | 1000 at bs=4 (auto-scaled for other batch sizes) |
 | optimizer | Automagic3 |
 
 Concept names derive with a `-Concept` suffix (`trap_doms_girl` -> `TrapDomsGirl-Concept`).

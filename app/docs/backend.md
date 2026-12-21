@@ -320,10 +320,15 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   (duplicate count + bytes for the prep confirmation). Trash batches come
   from `scripts/trash.py` (docs/adr/0004).
 - `GET /api/defaults` - effective one-phase Automagic3 plan for
-  type/dataset/batch with optional max_steps/learning_rate overrides.
+  type/dataset/batch with optional max_steps/learning_rate overrides;
+  unset steps resolve from the `training.default_steps_<type>` settings
+  (scaled for the batch size) instead of `scripts.constants`.
 - `POST /api/train` - validation-gated, one GPU; optional `runs[]` plan
   serialized to `--run-plan` for independent A/B/C runs with per-run
-  max_steps/learning_rate; flat/plan conflicts and duplicate labels are 400s.
+  max_steps/learning_rate; runs without steps receive the settings-derived
+  budget, and a flat single run always passes `--max-steps`. Flat/plan
+  conflicts and duplicate labels are 400s. Dataset validation writes the same
+  settings-derived budget into the validation marker.
   Also readiness-gated: missing/incomplete base models, an unusable
   environment or critically low disk answer 400 with the concrete
   conditions before any job starts. The validated request is stored on the

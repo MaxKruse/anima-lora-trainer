@@ -9,23 +9,23 @@ from scripts.validation import build_training_phases, calculate_concept_steps, c
 def test_concept_defaults():
     assert CONCEPT_DEFAULTS["network_dim"] == 4
     assert CONCEPT_DEFAULTS["learning_rate"] == 0.0002
-    assert CONCEPT_DEFAULTS["max_steps"] == 500
+    assert CONCEPT_DEFAULTS["max_steps"] == 1000
     assert CONCEPT_DEFAULTS["optimizer"] == "Automagic3"
 
 
 def test_concept_budget_scales_from_bs4():
-    assert calculate_concept_steps(4) == 500
-    assert calculate_concept_steps(3) == 675
-    assert calculate_concept_steps(2) == 1000
-    assert calculate_concept_steps(1) == 2000
-    assert calculate_concept_steps(8) == 500
-    assert calculate_max_steps(4, "concept") == 500
+    assert calculate_concept_steps(4) == 1000
+    assert calculate_concept_steps(3) == 1350
+    assert calculate_concept_steps(2) == 2000
+    assert calculate_concept_steps(1) == 4000
+    assert calculate_concept_steps(8) == 1000
+    assert calculate_max_steps(4, "concept") == 1000
 
 
 def test_concept_plan_needs_no_strategy():
     phases = build_training_phases("concept", 4, None, 0.0002)
     assert len(phases) == 1
-    assert phases[0]["steps"] == 500
+    assert phases[0]["steps"] == 1000
     assert phases[0]["learning_rate"] == 0.0002
     assert phases[0]["scheduler"] == "constant"
 
@@ -52,12 +52,12 @@ def test_concept_config_records_one_phase():
         "network_alpha": 1,
         "learning_rate": 0.0002,
         "batch_size": 4,
-        "max_steps": 500,
+        "max_steps": 1000,
         "optimizer": "Automagic3",
         "scheduler": "constant",
     }
     config = _build_config_from_params(params, "concept")
-    assert config["max_steps"] == 500
+    assert config["max_steps"] == 1000
     assert config["network_dim"] == 4
     assert len(config["phases"]) == 1
     assert "strategy" not in config
