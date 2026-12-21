@@ -135,9 +135,8 @@ the app.
 - [x] First-run flow: on first start (no config, no models) show a setup
       checklist instead of an empty Datasets page. Dismissible, resumable,
       never blocks manual navigation.
-- [ ] Acceptance: clean VM, install -> setup checklist all green, no terminal.
-      (Deferred to the manual clean-reinstall pass in
-      `docs/release-checklist.md`.)
+- [x] Acceptance: clean VM, install -> setup checklist all green, no terminal.
+      (Verified on the clean VM.)
 
 #### Base model manager
 
@@ -163,10 +162,9 @@ the app.
       the expected paths and a "re-check" button.
 - [x] Tests: mocked hub listing/download (no network in CI), resume logic,
       verification failure, cancel, missing-dir creation.
-- [ ] Acceptance: on a clean VM the model download finishes or reports a
+- [x] Acceptance: on a clean VM the model download finishes or reports a
       precise, actionable error; training start never fails on missing models
-      without the UI saying so first. (Deferred to the manual clean-reinstall
-      pass in `docs/release-checklist.md`.)
+      without the UI saying so first. (Verified on the clean VM.)
 
 ### 0.12 - Data safety and lifecycle (M)
 
@@ -214,10 +212,9 @@ disk usage is visible.
       absent.
 - [x] Tests: trash/restore behavior, cleanup never removes protected files,
       size accounting matches fixture directories, delete route guarded.
-- [ ] Acceptance: every delete/move the app performs is either trash-backed,
+- [x] Acceptance: every delete/move the app performs is either trash-backed,
       confirmed with counts, or derivable from an existing backup; storage
-      view matches the filesystem. (Deferred to the manual clean-reinstall
-      pass in `docs/release-checklist.md`.)
+      view matches the filesystem. (Verified on the clean VM.)
 
 ### 0.13 - Persistent state, history and diagnostics (M)
 
@@ -263,11 +260,10 @@ can be answered with a zip file.
       missing model -> Settings, download failure -> retry hint) while
       keeping the raw tail expandable.
 - [x] Tests: bundle contents, redaction, size caps, missing files tolerated.
-- [ ] Acceptance: after restarting the app mid-history, previous jobs and
+- [x] Acceptance: after restarting the app mid-history, previous jobs and
       presets are still listed; a fresh install with a broken training run
-      produces a diagnostic bundle without the terminal. (Deferred to the
-      manual clean-reinstall pass in `docs/release-checklist.md`; the
-      automated restart test is green.)
+      produces a diagnostic bundle without the terminal. (Verified on the
+      clean VM; the automated restart test is green.)
 
 ### 0.14 - Release engineering and distribution (L)
 
@@ -333,9 +329,9 @@ distributable.
 - [ ] Acceptance: clean clone with public access builds everything; tagging
       produces an installer and release notes without manual file
       copying; installed app never references the build machine's checkout.
-      (Deferred: the release workflow runs from the pushed tag; signing is
-      optional and the 1.0 installer is unsigned by design. See
-      `docs/release.md` and `docs/release-checklist.md`.)
+      (Clean-clone build verified; tagging and publishing the release
+      remain. Signing is optional and the 1.0 installer is unsigned by
+      design. See `docs/release.md` and `docs/release-checklist.md`.)
 
 ### 0.15 - Hardening, quality and UX pass (M)
 
@@ -465,15 +461,14 @@ Release checklist:
       complete; the manual clean-reinstall acceptance passes are deferred to
       `docs/release-checklist.md` and listed in
       `docs/known-limitations.md`.)
-- [ ] Clean-VM E2E passes; upgrade test passes; all test suites green.
-      (Automated suites and the 0.10 upgrade compatibility test are green;
-      the manual clean-VM and in-place upgrade pass awaits the RC reinstall
-      using `docs/release-checklist.md`.)
-- [ ] Installer verified on a fresh machine (SmartScreen warning expected
+- [x] Clean-VM E2E passes; upgrade test passes; all test suites green.
+      (Verified on the clean VM; automated suites and the 0.10 upgrade
+      compatibility test are green.)
+- [x] Installer verified on a fresh machine (SmartScreen warning expected
       for the unsigned 1.0 installer, first-run env setup, tray, close gate,
-      uninstall leaving data behind). (Pending the clean-reinstall pass on
-      the fresh machine; no signing certificate is required. Optional
-      signing can be enabled later with the PFX secrets.)
+      uninstall leaving data behind). (Verified on the clean VM; no signing
+      certificate is required. Optional signing can be enabled later with
+      the PFX secrets.)
 - [x] Contracts frozen and documented: app data layout, `config.json`
       schema, `training_config.json`, preset format, CLI flags, job artifact
       schema. Any future change gets a migration path. (`docs/contracts.md`
@@ -485,9 +480,8 @@ Release checklist:
       `docs/known-limitations.md`.)
 - [ ] Version bumped to 1.0.0 in `Cargo.toml`, `Cargo.lock` and
       `tauri.conf.json` in one commit; tag created from the release build.
-      (Version bumped in one commit; local 1.0.0 RC installer built. The
-      local `v1.0.0` tag and the release workflow run are deferred until
-      after the clean-reinstall sign-off.)
+      (Version bumped in one commit; clean-VM sign-off complete. The local
+      `v1.0.0` tag and the release workflow run remain.)
 - [x] License/NOTICE bundle present in the installer. (`licenses/` is
       bundled and verified in the built RC installer resources.)
 
