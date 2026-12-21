@@ -56,6 +56,8 @@ class TrainRequest(BaseModel):
     compile: bool | None = None  # None = default (off); True -> --compile
     no_gradient_checkpointing: bool = False
     no_cache_latents: bool = False
+    # Plan-level optimizer choice; None keeps the trainer default (automagic3).
+    optimizer: Literal["automagic3", "automagic5"] | None = None
     # Independent A/B/C... runs. The flat lr/max_steps fields must be absent.
     runs: list[RunSpec] = []
 

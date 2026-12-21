@@ -39,14 +39,22 @@ describe("planSummary", () => {
   });
 
   test("describes an automatic plan", () => {
-    expect(planSummary(defaults(800, 2), "")).toBe(
+    expect(planSummary(defaults(800, 2), "", "automagic3")).toBe(
       "800 steps · repeats 2 · one run, LR self-adapting (Automagic3)",
     );
   });
 
   test("marks manual repeats and hides missing previews", () => {
-    expect(planSummary(defaults(500, 4), "3")).toContain("repeats 3 (manual)");
-    expect(planSummary(null, "")).toBe("");
+    expect(planSummary(defaults(500, 4), "3", "automagic3")).toContain(
+      "repeats 3 (manual)",
+    );
+    expect(planSummary(null, "", "automagic3")).toBe("");
+  });
+
+  test("names the selected optimizer", () => {
+    expect(planSummary(defaults(800, 2), "", "automagic5")).toContain(
+      "(Automagic5)",
+    );
   });
 });
 
@@ -107,5 +115,30 @@ describe("training submission validation", () => {
       { label: "B", max_steps: 600, learning_rate: 0.0001 },
     ]);
     expect(body.lr).toBeUndefined();
+  });
+});
+
+describe("optimizer selection", () => {
+  test("defaults to automagic3", () => {
+    expect(defaultAdvanced().optimizer).toBe("automagic3");
+  });
+
+  test("sends the selected optimizer, null for the default", () => {
+    const base = {
+      dataset: "data",
+      type: "character" as const,
+      name: "",
+      runs: [run()],
+    };
+    const am5 = buildTrainRequest({
+      ...base,
+      advanced: { ...defaultAdvanced(), optimizer: "automagic5" },
+    });
+    expect(am5.optimizer).toBe("automagic5");
+    const am3 = buildTrainRequest({
+      ...base,
+      advanced: defaultAdvanced(),
+    });
+    expect(am3.optimizer).toBeNull();
   });
 });

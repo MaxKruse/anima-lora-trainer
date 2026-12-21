@@ -104,6 +104,7 @@ describe("Train form accessibility", () => {
       "alpha",
       "batch size",
       "repeats (empty = auto)",
+      "optimizer",
       "rebalance buckets",
       "2D Qwen VAE",
       "compile (triton)",
@@ -112,6 +113,17 @@ describe("Train form accessibility", () => {
     ]) {
       expect(screen.getByLabelText(label)).toBeTruthy();
     }
+  });
+
+  test("selecting automagic5 updates the plan preview label", async () => {
+    const user = await renderTrain();
+    await user.click(
+      screen.getByRole("button", { name: /advanced parameters/ }),
+    );
+    await user.selectOptions(screen.getByLabelText("optimizer"), "automagic5");
+    await waitFor(() =>
+      expect(screen.getByText(/LR self-adapting \(Automagic5\)/)).toBeTruthy(),
+    );
   });
 
   test("replacing an existing preset confirms through ConfirmDialog", async () => {

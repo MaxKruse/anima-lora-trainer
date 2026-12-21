@@ -74,7 +74,9 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   by nav or on start) wins over the saved draft's dataset; when it names a
   different dataset the draft's type is ignored in favor of the dataset's
   training type and the draft's LoRA name is cleared; live
-  one-phase preview per run from `/api/defaults`; named presets persisted
+  one-phase preview per run from `/api/defaults`, naming the selected
+  optimizer (advanced section: `automagic3` default or experimental
+  `automagic5`, sent as the request `optimizer`); named presets persisted
   by the backend (`GET/PUT /api/presets`, 0.13 - a localStorage stash
   from earlier versions migrates once, then the key is cleared); working
   draft persisted under

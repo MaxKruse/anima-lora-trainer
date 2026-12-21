@@ -184,6 +184,7 @@ export function samplePreset(name: string): TrainPreset {
       alpha: "",
       batch_size: "4",
       repeats: "",
+      optimizer: "automagic3",
       rebalance: true,
       vae_2d: true,
       compile: false,

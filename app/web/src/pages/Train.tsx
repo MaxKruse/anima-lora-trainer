@@ -484,6 +484,7 @@ export default function Train({
           runs={runs}
           runPlans={runPlans}
           repeats={advanced.repeats}
+          optimizer={advanced.optimizer}
           onUpdate={updateRun}
           onRemove={(id) => setRuns((rs) => rs.filter((x) => x.id !== id))}
           onAdd={addRun}

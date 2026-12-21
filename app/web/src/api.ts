@@ -191,6 +191,8 @@ export interface TrainRequest {
   compile?: boolean | null;
   no_gradient_checkpointing?: boolean;
   no_cache_latents?: boolean;
+  /** Plan-level optimizer; null keeps the trainer default (automagic3). */
+  optimizer?: "automagic3" | "automagic5" | null;
   /** Independent A/B/C... runs; only sent when there are 2+ runs. */
   runs: RunSpec[];
   // Flat single-run fields; used when `runs` is empty (a single run).

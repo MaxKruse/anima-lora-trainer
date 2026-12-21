@@ -1,11 +1,12 @@
 import type { TrainDefaults } from "../api";
-import { planSummary, type RunDraft } from "../lib/train";
+import { planSummary, type RunDraft, type TrainOptimizer } from "../lib/train";
 import { NumField, TextField } from "./fields";
 
 export default function TrainRuns({
   runs,
   runPlans,
   repeats,
+  optimizer,
   onUpdate,
   onRemove,
   onAdd,
@@ -13,6 +14,7 @@ export default function TrainRuns({
   runs: RunDraft[];
   runPlans: Record<number, TrainDefaults | null | undefined>;
   repeats: string;
+  optimizer: TrainOptimizer;
   onUpdate: (id: number, patch: Partial<RunDraft>) => void;
   onRemove: (id: number) => void;
   onAdd: () => void;
@@ -51,7 +53,7 @@ export default function TrainRuns({
             )}
             {runPlans[run.id] && (
               <p className="mt-1 text-[11px] text-muted">
-                plan: {planSummary(runPlans[run.id], repeats)}
+                plan: {planSummary(runPlans[run.id], repeats, optimizer)}
               </p>
             )}
             {runs.length > 1 && (

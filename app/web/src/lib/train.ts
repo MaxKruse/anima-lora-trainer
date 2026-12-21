@@ -7,6 +7,8 @@ import {
 
 export type TrainType = TrainRequest["type"];
 
+export type TrainOptimizer = NonNullable<TrainRequest["optimizer"]>;
+
 export { freeLabel };
 
 export interface RunDraft {
@@ -21,6 +23,7 @@ export interface AdvancedDraft {
   alpha: string;
   batch_size: string;
   repeats: string;
+  optimizer: TrainOptimizer;
   rebalance: boolean;
   vae_2d: boolean;
   compile: boolean;
@@ -54,6 +57,7 @@ export const defaultAdvanced = (): AdvancedDraft => ({
   alpha: "",
   batch_size: "4",
   repeats: "",
+  optimizer: "automagic3",
   rebalance: true,
   vae_2d: true,
   compile: false,
@@ -119,6 +123,7 @@ const numberOrNull = (value: string): number | null =>
 export function planSummary(
   defaults: TrainDefaults | null | undefined,
   repeats: string,
+  optimizer: TrainOptimizer,
 ): string {
   if (!defaults || defaults.phases.length === 0) return "";
   const manualRepeats = repeats.trim() !== "";
@@ -127,7 +132,8 @@ export function planSummary(
     : defaults.repeats != null
       ? ` · repeats ${defaults.repeats}`
       : "";
-  return `${defaults.max_steps ?? "?"} steps${rep} · one run, LR self-adapting (Automagic3)`;
+  const label = optimizer === "automagic5" ? "Automagic5" : "Automagic3";
+  return `${defaults.max_steps ?? "?"} steps${rep} · one run, LR self-adapting (${label})`;
 }
 
 /** Build the API payload from validated drafts. */
@@ -157,6 +163,8 @@ export function buildTrainRequest({
     compile: advanced.compile,
     no_gradient_checkpointing: advanced.no_gradient_checkpointing,
     no_cache_latents: advanced.no_cache_latents,
+    // The backend treats null as "keep the trainer default" (automagic3).
+    optimizer: advanced.optimizer === "automagic3" ? null : advanced.optimizer,
   };
   if (runs.length === 1) {
     const run = runs[0];

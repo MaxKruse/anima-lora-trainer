@@ -90,6 +90,8 @@ def _build_train_args(req: TrainRequest) -> list[str]:
             args += ["--lr", f"{req.lr}"]
         steps = req.max_steps if req.max_steps is not None else _default_steps_for_request(req)
         args += ["--max-steps", str(steps)]
+    if req.optimizer is not None:
+        args += ["--optimizer", req.optimizer]
     if req.rebalance is False:
         args += ["--no-rebalance-buckets"]
     if req.vae_2d is False:

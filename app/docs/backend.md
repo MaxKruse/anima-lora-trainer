@@ -323,8 +323,10 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   type/dataset/batch with optional max_steps/learning_rate overrides;
   unset steps resolve from the `training.default_steps_<type>` settings
   (scaled for the batch size) instead of `scripts.constants`.
-- `POST /api/train` - validation-gated, one GPU; optional `runs[]` plan
-  serialized to `--run-plan` for independent A/B/C runs with per-run
+- `POST /api/train` - validation-gated, one GPU; optional `optimizer`
+  (`automagic3`/`automagic5`, unset keeps the trainer default) forwarded as
+  `--optimizer` on both the flat and the `runs[]` path; the plan serializes
+  to `--run-plan` for independent A/B/C runs with per-run
   max_steps/learning_rate; runs without steps receive the settings-derived
   budget, and a flat single run always passes `--max-steps`. Flat/plan
   conflicts and duplicate labels are 400s. Dataset validation writes the same

@@ -12,6 +12,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   Automagic5 self-adapting optimizer (Householder-rotated Adafactor +
   pooled cosine-SNR lr control, vendored from ostris/ai-toolkit into the
   sd-scripts fork). Automagic3 remains the default for all training types.
+- Optimizer selectable in the app: Train > advanced parameters offers
+  `automagic3` (default) and the experimental `automagic5`, sent as the
+  `optimizer` request field (`--optimizer` on both the flat and run-plan
+  paths); the per-run plan preview names the selection and saved presets
+  carry it.
 - Per-mode default step budgets in Settings
   (`training.default_steps_character`, `default_steps_style`,
   `default_steps_concept`); training previews, jobs and the validation marker

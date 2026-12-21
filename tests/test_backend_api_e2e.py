@@ -833,6 +833,89 @@ class TestTrainRunPlan:
 
 
 # ===========================================================================
+# Optimizer selection (plan level, flat and run-plan paths)
+# ===========================================================================
+
+class TestTrainOptimizer:
+    """POST /api/train `optimizer` maps onto scripts/train.py --optimizer."""
+
+    def test_automagic5_reaches_the_cli(self, studio):
+        make_dataset(studio, "e2e-opt-am5")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-opt-am5",
+                "type": "character",
+                "optimizer": "automagic5",
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        assert cmd[cmd.index("--optimizer") + 1] == "automagic5"
+        wait_terminal(studio, job_id)
+
+    def test_explicit_automagic3_is_passed_through(self, studio):
+        make_dataset(studio, "e2e-opt-am3")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-opt-am3",
+                "type": "character",
+                "optimizer": "automagic3",
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        assert cmd[cmd.index("--optimizer") + 1] == "automagic3"
+        wait_terminal(studio, job_id)
+
+    def test_omitted_when_unset(self, studio):
+        """No optimizer in the request keeps the CLI at its own default."""
+        make_dataset(studio, "e2e-opt-default")
+        r = studio.client.post(
+            "/api/train",
+            json={"dataset": "e2e-opt-default", "type": "character"},
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        assert "--optimizer" not in studio.jm._JOBS[job_id].command
+        wait_terminal(studio, job_id)
+
+    def test_run_plan_keeps_the_optimizer(self, studio):
+        """The optimizer is plan level: a runs[] plan still receives it."""
+        make_dataset(studio, "e2e-opt-plan")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-opt-plan",
+                "type": "character",
+                "optimizer": "automagic5",
+                "runs": [{}, {}],
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        assert "--run-plan" in cmd
+        assert cmd[cmd.index("--optimizer") + 1] == "automagic5"
+        wait_terminal(studio, job_id)
+
+    def test_unknown_optimizer_rejected(self, studio):
+        make_dataset(studio, "e2e-opt-bad")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-opt-bad",
+                "type": "character",
+                "optimizer": "adamw8bit",
+            },
+        )
+        assert r.status_code == 422, r.text
+
+
+# ===========================================================================
 # Cancel-file contract (run plans)
 # ===========================================================================
 
