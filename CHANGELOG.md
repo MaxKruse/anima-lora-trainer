@@ -4,6 +4,14 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-RC3] - 2026-12-22
+
+### Changed
+
+- Version pinned to `1.0.0-RC3` for the next pre-release installer build
+  after the per-stage optimizer and scheduler work; this build is not a final
+  release.
+
 ## [1.0.0-RC2] - 2026-12-22
 
 ### Added
