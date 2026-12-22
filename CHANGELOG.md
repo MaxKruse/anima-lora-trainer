@@ -4,7 +4,7 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0-RC4] - 2026-12-22
 
 ### Added
 
@@ -15,6 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   settle state is discarded and a fresh Automagic5-style detail phase starts
   at the launch LR with LR growth capped at 3x. AutoLithium ignores the
   external scheduler, like the other self-adaptive optimizers.
+
+### Changed
+
+- Version pinned to `1.0.0-RC4` for the next pre-release installer build
+  after the AutoLithium work; this build is not a final release.
 
 ## [1.0.0-RC3] - 2026-12-22
 
