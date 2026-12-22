@@ -4,6 +4,14 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Automagic5 updated to upstream e933fafb (2026-12-21): 1-buffer momentum
+  (beta1=0.9, beta2=0.99), step-0 direction seeding (no [0,0] startup spike)
+  and the Kahan zero-weight guard across the 4/8/16-bit modes.
+
 ## [1.1.0] - 2026-12-21
 
 ### Added

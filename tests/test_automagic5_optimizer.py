@@ -146,11 +146,26 @@ class TestAdaptation:
 
     def test_sustained_sign_flip_votes_lr_down(self):
         opt = _tiny_optimizer(lr=1e-4)
-        _run(opt, steps=10, sign=lambda i: 1)
+        p = opt.param_groups[0]["params"][0]
+        _run(opt, steps=40, sign=lambda i: 1)
+        # The momentum buffer turns over in ~10 steps: the pooled cosine goes
+        # negative while it still points the old way, which briefly votes the
+        # lr down before the flipped direction becomes the new consensus.
+        lrs = []
+        for _ in range(10):
+            opt.zero_grad(set_to_none=True)
+            p.grad = torch.full_like(p, -0.1)
+            opt.step()
+            lrs.append(opt.param_groups[0]["lr"])
+        assert any(b < a for a, b in zip(lrs, lrs[1:]))
+
+    def test_momentum_free_sign_flip_votes_lr_down(self):
+        # beta1=0 keeps the slow move_decay tracker: the pooled cosine stays
+        # negative for many steps after the flip and the lr falls below the
+        # value it had at the flip.
+        opt = _tiny_optimizer(lr=1e-4, beta1=0.0)
+        _run(opt, steps=40, sign=lambda i: 1)
         at_flip = opt.param_groups[0]["lr"]
-        # The move EMA is slow (63/64): it keeps its sign for ~40 steps while
-        # the grad flips, so the pooled cosine stays negative and the lr
-        # falls (the SNR EMA lags a few steps before the factor drops below 1).
         _run(opt, steps=20, sign=lambda i: -1)
         assert opt.param_groups[0]["lr"] < at_flip
 
@@ -197,3 +212,70 @@ class TestAdaptation:
         assert "kahan_rem" not in st2
         assert opt2.param_groups[0]["lr"] == pytest.approx(opt.param_groups[0]["lr"])
         assert torch.isfinite(p2.float()).all()
+
+
+class TestUpstreamSync:
+    """Upstream e933faf (2026-12-21): momentum, step-0 direction seed, Kahan zero guard."""
+
+    def test_momentum_defaults(self):
+        opt = _tiny_optimizer(lr=1e-4)
+        assert opt.beta1 == pytest.approx(0.9)
+        assert opt.use_momentum is True
+        assert opt.param_groups[0]["beta2"] == pytest.approx(0.99)
+
+    def test_momentum_can_be_disabled(self):
+        opt = _tiny_optimizer(lr=1e-4, beta1=0.0)
+        assert opt.use_momentum is False
+        assert opt.move_decay == pytest.approx(63.0 / 64.0)
+
+    def test_beta1_validated(self):
+        with pytest.raises(ValueError):
+            _tiny_optimizer(beta1=1.0)
+        with pytest.raises(ValueError):
+            _tiny_optimizer(beta1=-0.1)
+
+    def test_first_step_is_momentum_damped(self):
+        # beta1=0.9: the first step is the EMA (0.1 * unit update), so the
+        # weight delta is ~0.1 * lr; beta1=0 applies the full unit update.
+        def first_delta_rms(**kw):
+            p = torch.nn.Parameter(torch.zeros(64, 32))
+            opt = Automagic5([p], lr=1e-3, fused=False, **kw)
+            before = p.detach().clone()
+            p.grad = torch.ones_like(p)
+            opt.step()
+            return float((p.detach() - before).pow(2).mean().sqrt())
+
+        without = first_delta_rms(beta1=0.0)
+        with_mom = first_delta_rms()
+        assert without == pytest.approx(1e-3, rel=0.5)
+        assert with_mom == pytest.approx(0.1 * without, rel=0.25)
+
+    def test_step0_directions_are_seeded_from_the_gradient(self):
+        # Old code blended 0.9 * e_0 into the first direction estimate; the
+        # fix seeds the full weight on the gradient's first column / row.
+        p = torch.nn.Parameter(torch.zeros(4, 4))
+        opt = Automagic5([p], lr=1e-4, fused=False)
+        g = torch.full((4, 4), 0.1)
+        g[:, 0] = torch.tensor([0.0, 1.0, 0.0, 0.0])
+        g[0, :] = torch.tensor([0.0, 0.0, 1.0, 0.0])
+        p.grad = g
+        opt.step()
+        st = opt.state[p]
+        assert abs(float(st["dom_u"][0])) < 0.5
+        assert abs(float(st["dom_v"][2])) > 0.5
+
+    def test_stale_kahan_remainder_on_zero_weight_is_dropped(self):
+        # A weight at +/-0.0 with a stale negative remainder used to bit-add
+        # into NaN (stuck at zero); the guard zeroes the remainder first.
+        p = torch.nn.Parameter(torch.zeros(8, 8, dtype=torch.bfloat16))
+        opt = Automagic5([p], lr=1e-4, fused=False)
+        p.grad = torch.ones_like(p)
+        opt.step()
+        st = opt.state[p]
+        assert st["kahan_rem"] is not None
+        st["kahan_rem"].fill_(-100)
+        p.data.zero_()
+        p.grad = torch.ones_like(p)
+        opt.step()
+        assert torch.isfinite(p.float()).all()
+        assert float(p.float().abs().max()) > 0.0
