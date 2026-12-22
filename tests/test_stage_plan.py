@@ -71,6 +71,10 @@ class TestParseStagePlan:
         with pytest.raises(ValueError):
             parse_stage_plan(_plan({"scheduler": "reduce_lr_on_plateau"}))
 
+    def test_autolithium_is_an_optimizer_choice(self):
+        stages = parse_stage_plan(_plan({"optimizer": "AutoLithium"}))
+        assert stages[0]["optimizer"] == "autolithium"
+
     @pytest.mark.parametrize(
         "field,value",
         [
@@ -237,6 +241,15 @@ class TestResolveStages:
             default_steps=100,
             base_learning_rate=0.0002,
         )
+        assert resolved[0]["scheduler"] == "constant"
+
+    def test_autolithium_forces_a_constant_scheduler(self):
+        resolved = resolve_stages(
+            [{"optimizer": "autolithium", "scheduler": "cosine"}],
+            default_steps=100,
+            base_learning_rate=0.0002,
+        )
+        assert resolved[0]["optimizer"] == "AutoLithium"
         assert resolved[0]["scheduler"] == "constant"
 
 

@@ -9,8 +9,9 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # ── Shared defaults (used by args that don't vary by type) ───────────────
 SHARED_DEFAULTS = {
     # A self-adapting optimizer (Automagic3 by default; --optimizer selects
-    # Automagic5) owns the learning-rate schedule. Kohya still needs a
-    # scheduler argument, so use an inert constant schedule.
+    # Automagic5 or the two-phase AutoLithium) owns the learning-rate
+    # schedule. Kohya still needs a scheduler argument, so use an inert
+    # constant schedule.
     "optimizer": "Automagic3",
     "scheduler": "constant",
     "resolution": 768,

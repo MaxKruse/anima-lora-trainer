@@ -325,7 +325,7 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   unset steps resolve from the `training.default_steps_<type>` settings
   (scaled for the batch size) instead of `scripts.constants`.
 - `POST /api/train` - validation-gated, one GPU; optional `optimizer`
-  (`automagic3`/`automagic5`/`adamw`/`adamw8bit`, unset keeps the trainer default) forwarded as
+  (`automagic3`/`automagic5`/`autolithium`/`adamw`/`adamw8bit`, unset keeps the trainer default) forwarded as
   `--optimizer` on both the flat and the `stages[]` path; the plan serializes
   to `--stage-plan` for sequential continuation stages with per-stage
   max_steps/learning_rate/optimizer/scheduler/scheduler parameters; stages

@@ -96,6 +96,13 @@ export default function TrainStages({
                   adapts the learning rate itself
                 </p>
               )}
+              {stage.optimizer === "autolithium" && (
+                <p className="mt-1 text-[11px] text-muted">
+                  Automatic two-phase run: AdamW warmup and cosine settle for
+                  the first 60% of steps, then a fresh adaptive detail phase
+                  for the last 40%. No stage split needed.
+                </p>
+              )}
               {stage.optimizer === "automagic5" && (
                 <p className="notice-warn mt-1">
                   {automagic5StepHint(stagePlans[stage.id]?.max_steps)}

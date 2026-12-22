@@ -50,6 +50,9 @@ describe("planSummary", () => {
     expect(planSummary(defaults(800, 2), "automagic5", "constant")).toContain(
       "(Automagic5)",
     );
+    expect(planSummary(defaults(800, 2), "autolithium", "constant")).toContain(
+      "(AutoLithium)",
+    );
   });
 
   test("names the AdamW scheduler", () => {
@@ -240,5 +243,19 @@ describe("optimizer selection", () => {
       advanced: defaultAdvanced(),
     });
     expect(am3.stages[0].optimizer).toBe("automagic3");
+  });
+
+  test("sends autolithium with the own-schedule scheduler constant", () => {
+    const body = buildTrainRequest({
+      dataset: "data",
+      type: "character",
+      name: "",
+      advanced: defaultAdvanced(),
+      stages: [stage({ optimizer: "autolithium", scheduler: "cosine" })],
+    });
+    expect(body.stages[0]).toEqual({
+      optimizer: "autolithium",
+      scheduler: "constant",
+    });
   });
 });

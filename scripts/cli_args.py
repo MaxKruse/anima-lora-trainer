@@ -165,8 +165,10 @@ Examples:
         default=None,
         help=(
             "Optimizer [default: automagic3]. automagic3/automagic5 are the "
-            "self-adapting LR optimizers (automagic5 experimental); adamw and "
-            "adamw8bit use the learning-rate scheduler selected per stage"
+            "self-adapting LR optimizers (automagic5 experimental); "
+            "autolithium runs an automatic AdamW settle then Automagic5-style "
+            "detail phase; adamw and adamw8bit use the learning-rate scheduler "
+            "selected per stage"
         ),
     )
     parser.add_argument(

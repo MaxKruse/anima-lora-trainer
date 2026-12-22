@@ -76,9 +76,11 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   training type and the draft's LoRA name is cleared; live
   per-stage preview from `/api/defaults`, naming the selected
   optimizer and scheduler; each stage selects an optimizer (`automagic3`
-  default, experimental `automagic5`, `adamw`, `adamw8bit`) and AdamW stages
+  default, experimental `automagic5`, two-phase `autolithium`, `adamw`,
+  `adamw8bit`) and AdamW stages
   also select a scheduler with its parameters (self-adaptive stages ignore
-  the scheduler). Selecting `automagic5`
+  the scheduler). Selecting `autolithium` explains its automatic AdamW
+  settle then fresh adaptive detail phase. Selecting `automagic5`
   also shows a `.notice-warn` hint to cut the step budget to 60% of the
   default (same-settings A/B runs moved the LoRA weights ~3x further than
   Automagic3 at equal steps); named presets persisted

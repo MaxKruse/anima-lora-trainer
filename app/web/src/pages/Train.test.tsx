@@ -125,6 +125,16 @@ describe("Train form accessibility", () => {
     );
   });
 
+  test("selecting autolithium shows its automatic two-phase plan", async () => {
+    const user = await renderTrain();
+    await user.selectOptions(screen.getByLabelText("optimizer"), "autolithium");
+    await waitFor(() =>
+      expect(screen.getByText(/LR self-adapting \(AutoLithium\)/)).toBeTruthy(),
+    );
+    expect(screen.queryByLabelText("scheduler")).toBeNull();
+    expect(screen.getByText(/AdamW warmup/i)).toBeTruthy();
+  });
+
   test("shows the 60% step hint only while automagic5 is selected", async () => {
     const user = await renderTrain();
     expect(screen.queryByText(/60% of the default steps/)).toBeNull();

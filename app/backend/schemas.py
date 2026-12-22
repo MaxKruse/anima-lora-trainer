@@ -19,7 +19,9 @@ class CaptionRequest(BaseModel):
     caption: str
 
 
-OptimizerName = Literal["automagic3", "automagic5", "adamw", "adamw8bit"]
+OptimizerName = Literal[
+    "automagic3", "automagic5", "autolithium", "adamw", "adamw8bit"
+]
 SchedulerName = Literal[
     "constant",
     "constant_with_warmup",

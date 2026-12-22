@@ -917,6 +917,22 @@ class TestTrainOptimizer:
         assert cmd[cmd.index("--optimizer") + 1] == "automagic3"
         wait_terminal(studio, job_id)
 
+    def test_autolithium_reaches_the_cli(self, studio):
+        make_dataset(studio, "e2e-opt-autolithium")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-opt-autolithium",
+                "type": "character",
+                "optimizer": "autolithium",
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        assert cmd[cmd.index("--optimizer") + 1] == "autolithium"
+        wait_terminal(studio, job_id)
+
     def test_omitted_when_unset(self, studio):
         """No optimizer in the request keeps the CLI at its own default."""
         make_dataset(studio, "e2e-opt-default")

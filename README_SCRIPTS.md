@@ -94,6 +94,12 @@ Common overrides: `--name`, `--output`, `--lr`, `--bs`, `--max-steps`, `--networ
 Full list: `--help`.
 `uv run lora-train ...` is registered after `uv sync` and takes the same flags as `scripts/train.py`.
 
+`--optimizer automagic3` stays the default. `--optimizer autolithium` (the
+Train form calls it AutoLithium) runs an automatic two-phase schedule
+instead: AdamW settles for the first 60% of the step budget, then a fresh
+adaptive detail phase starts at the launch LR. `--optimizer automagic5`
+selects the experimental Automagic5 optimizer.
+
 Cancel a running job: `echo > jobs/<Name>.cancel` (e.g. `jobs/Emiru-Anima.cancel`).
 
 ## 8. Output (`datasets/<name>/out/`)

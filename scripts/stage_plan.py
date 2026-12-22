@@ -4,7 +4,8 @@ A stage plan is a list of stages that train the same LoRA one after another.
 Each stage's ``max_steps`` is the number of *additional* steps it adds on top
 of the previous stage; ``learning_rate`` optionally resets the optimizer's
 learning rate at the start of that stage. Each stage can also select its own
-optimizer and (for the AdamW optimizers) learning-rate scheduler.
+optimizer and (for the AdamW optimizers) learning-rate scheduler. AutoLithium
+owns its own two-phase schedule, like the Automagic optimizers.
 
 The LoRA weights always carry over between stages. The optimizer state carries
 over while the optimizer type stays the same; switching optimizer type starts
@@ -19,10 +20,11 @@ from typing import Any
 OPTIMIZERS = {
     "automagic3": "Automagic3",
     "automagic5": "Automagic5",
+    "autolithium": "AutoLithium",
     "adamw": "AdamW",
     "adamw8bit": "AdamW8bit",
 }
-SELF_ADAPTIVE_OPTIMIZERS = ("Automagic3", "Automagic5")
+SELF_ADAPTIVE_OPTIMIZERS = ("Automagic3", "Automagic5", "AutoLithium")
 
 # Scheduler names supported by kohya-ss's get_scheduler_fix for AdamW.
 SCHEDULERS = (

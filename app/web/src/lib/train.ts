@@ -34,6 +34,7 @@ export const SCHEDULER_OPTIONS: { value: SchedulerName; label: string }[] = [
 export const OPTIMIZER_OPTIONS: { value: TrainOptimizer; label: string }[] = [
   { value: "automagic3", label: "automagic3" },
   { value: "automagic5", label: "automagic5 (experimental)" },
+  { value: "autolithium", label: "AutoLithium (auto 2-phase)" },
   { value: "adamw", label: "adamw" },
   { value: "adamw8bit", label: "adamw8bit" },
 ];
@@ -72,11 +73,14 @@ export const schedulerFields = (scheduler: SchedulerName): SchedulerField[] =>
   SCHEDULER_PARAMS[scheduler] ?? [];
 
 export const isSelfAdaptiveOptimizer = (optimizer: TrainOptimizer): boolean =>
-  optimizer === "automagic3" || optimizer === "automagic5";
+  optimizer === "automagic3" ||
+  optimizer === "automagic5" ||
+  optimizer === "autolithium";
 
 const OPTIMIZER_LABELS: Record<TrainOptimizer, string> = {
   automagic3: "Automagic3",
   automagic5: "Automagic5",
+  autolithium: "AutoLithium",
   adamw: "AdamW",
   adamw8bit: "AdamW8bit",
 };

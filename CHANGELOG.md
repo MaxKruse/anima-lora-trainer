@@ -4,6 +4,18 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- AutoLithium (`--optimizer autolithium`, UI: `AutoLithium (auto 2-phase)`)
+  in the sd-scripts fork and Train form. One optimizer run now folds in the
+  successful Akumi v3 recipe: 60% of the known step budget is an AdamW
+  settle phase (warmup and cosine decay to a near-zero floor), then the
+  settle state is discarded and a fresh Automagic5-style detail phase starts
+  at the launch LR with LR growth capped at 3x. AutoLithium ignores the
+  external scheduler, like the other self-adaptive optimizers.
+
 ## [1.0.0-RC3] - 2026-12-22
 
 ### Changed

@@ -172,7 +172,12 @@ export interface TrainDefaults {
 }
 
 /** One continuation stage of a staged training plan. */
-export type OptimizerName = "automagic3" | "automagic5" | "adamw" | "adamw8bit";
+export type OptimizerName =
+  | "automagic3"
+  | "automagic5"
+  | "autolithium"
+  | "adamw"
+  | "adamw8bit";
 export type SchedulerName =
   | "constant"
   | "constant_with_warmup"

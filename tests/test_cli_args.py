@@ -79,6 +79,11 @@ def test_optimizer_flag_accepts_automagic3():
     assert _parse(["--optimizer", "automagic3"])["optimizer"] == "Automagic3"
 
 
+def test_optimizer_flag_accepts_autolithium():
+    assert _parse(["--optimizer", "autolithium"])["optimizer"] == "AutoLithium"
+    assert _parse(["--optimizer", "AutoLithium"])["optimizer"] == "AutoLithium"
+
+
 def test_optimizer_flag_is_case_insensitive():
     assert _parse(["--optimizer", "Automagic5"])["optimizer"] == "Automagic5"
 
