@@ -4,6 +4,26 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-RC2] - 2026-12-22
+
+### Added
+
+- Per-stage optimizer and scheduler selection. Each stage picks
+  `automagic3`, `automagic5`, `adamw` or `adamw8bit`; AdamW stages also pick
+  any kohya-supported scheduler (`constant`, `constant_with_warmup`,
+  `linear`, `cosine`, `cosine_with_restarts`, `polynomial`,
+  `inverse_sqrt`, `cosine_with_min_lr`, `warmup_stable_decay`) and its
+  warmup/decay steps, cycles, power, timescale and min-LR ratio.
+
+### Changed
+
+- Optimizer state carries over between stages while the optimizer type is
+  unchanged; switching optimizer starts a fresh optimizer. Each AdamW
+  stage's scheduler runs over that stage's own steps and restarts at the
+  boundary. Self-adaptive optimizers ignore the scheduler.
+- Version pinned to `1.0.0-RC2` for pre-release installer builds; this
+  build is not a final release.
+
 ## [1.0.0-RC1] - 2026-12-22
 
 ### Changed
