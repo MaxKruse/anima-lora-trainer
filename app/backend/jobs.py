@@ -11,7 +11,6 @@ starting a new train job for the same dataset + name (an incomplete run
 restarts its single Automagic3 run from the beginning).
 """
 
-import json
 import os
 import subprocess
 import sys
@@ -164,27 +163,29 @@ def _collect_runs(job: Job, rescan: bool = False) -> None:
 
 
 def _refresh_loss(job: Job) -> None:
-    """Live loss + lr curves from the current run's TB events (current phase).
+    """Live loss + lr curves from the current run's TB events.
 
-    The work dir's .tb_logs tree also holds timestamp dirs from earlier
-    runs in the same dataset (resumes, re-runs); only the dir created for
-    this job counts. TB buffers writes, so a freshly started phase may
-    have no events file yet - that is a legitimate empty curve.
+    The work dir's .tb_logs tree holds phase dirs and timestamp dirs from
+    earlier runs in the same dataset; only the newest fresh events dir
+    counts. TB buffers writes, so a freshly started run may have no events
+    file yet - that is a legitimate empty curve.
     """
     if not job.runs:
         return
     active = job.runs[0]
     if active["status"] != "running":
         return
-    phase_dir = Path(active["work_dir"]) / ".tb_logs" / f"phase{active['phase'] + 1}"
-    if not phase_dir.is_dir():
+    logs_root = Path(active["work_dir"]) / ".tb_logs"
+    if not logs_root.is_dir():
         return
+    fresh = []
     try:
-        fresh = [
-            d
-            for d in phase_dir.iterdir()
-            if d.is_dir() and d.stat().st_mtime >= job.started_at - 120
-        ]
+        for phase_dir in logs_root.iterdir():
+            if not phase_dir.is_dir():
+                continue
+            for d in phase_dir.iterdir():
+                if d.is_dir() and d.stat().st_mtime >= job.started_at - 120:
+                    fresh.append(d)
     except OSError:
         return  # phase dir vanished mid-poll (run directory cleaned up)
     if not fresh:
@@ -559,32 +560,16 @@ def remove_jobs_for_dataset(dataset: str) -> int:
     return len(stale)
 
 
-def _plan_lora_labels(args: list[str]) -> list[str]:
-    """Run-plan labels resolved from the --run-plan arg, using the trainer's
-    rule: the explicit label, else A..Z then numbers (PLAN_RUN_LABELS)."""
-    from scripts.naming import PLAN_RUN_LABELS
-
-    if "--run-plan" not in args:
-        return []
-    try:
-        runs = json.loads(args[args.index("--run-plan") + 1])["runs"]
-    except (ValueError, TypeError, KeyError, IndexError):
-        return []  # unparseable plan: the trainer answers with its own error
-    labels = []
-    for i, run in enumerate(runs):
-        label = str(run.get("label") or "").strip() if isinstance(run, dict) else ""
-        labels.append(label or (PLAN_RUN_LABELS[i] if i < len(PLAN_RUN_LABELS) else str(i + 1)))
-    return labels
-
-
 def _train_lora_names(training_type: str, name: str, args: list[str]) -> list[str]:
-    """Resolve the base output and independent run-plan output names."""
+    """Cancel-file names for a training job: the base output name.
+
+    All stages of a job run in one process and poll the same base-name
+    cancel file.
+    """
     base_name = name
     if "--name" in args:
         base_name = args[args.index("--name") + 1]
-    names = [base_name]
-    names += [f"{base_name}-{label}" for label in _plan_lora_labels(args)]
-    return names
+    return [base_name]
 
 
 def start_training(

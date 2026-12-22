@@ -24,7 +24,7 @@ def _preset(name="my-preset", **overrides):
         "name": name,
         "type": "character",
         "advanced": {"batch_size": "4", "rebalance": True},
-        "runs": [{"id": 1, "label": "A", "max_steps": "", "learning_rate": ""}],
+        "stages": [{"id": 1, "max_steps": "", "learning_rate": ""}],
     }
     base.update(overrides)
     return base
@@ -109,7 +109,8 @@ def test_blank_name_is_rejected(client):
 def test_bad_shape_is_a_422(client):
     # Missing fields, unknown top-level keys, bad type, non-object items.
     for bad in (
-        {"presets": [{"name": "x"}]},  # missing type/advanced/runs
+        {"presets": [{"name": "x"}]},  # missing type/advanced/stages
+        {"presets": [_preset(runs=[])]},  # the old runs key is gone
         {"presets": [_preset(type="nope")]},
         {"presets": [_preset(extra=1)]},
         {"presets": ["not-an-object"]},

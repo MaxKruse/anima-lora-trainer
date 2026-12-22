@@ -439,7 +439,7 @@ export default function Settings({
         </div>
         <p className="text-xs text-muted">
           Default step budgets at batch size 4; other batch sizes scale
-          automatically. Runs that set their own steps still win.
+          automatically. Stages that set their own steps still win.
         </p>
       </section>
 

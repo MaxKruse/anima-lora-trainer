@@ -266,7 +266,7 @@ def _live_job(job_id: str = "train-curves") -> jm.Job:
         ],
         loss=[(1, 0.9), (2, 0.8), (3, 0.7)],
         lr=[(1, 1e-4), (2, 2e-4), (3, 3e-4)],
-        request={"dataset": "sample", "type": "character", "runs": []},
+        request={"dataset": "sample", "type": "character", "stages": []},
         chain_id="prep-1",
         chain_stages=["dedupe"],
         chain_index=0,
@@ -327,7 +327,7 @@ def test_jobs_list_include_curves_false_shrinks_200_history_rows(jobs_env):
             started_at=float(i),
             finished_at=float(i) + 1.0,
             exit_code=0,
-            request={"dataset": "sample", "type": "character", "runs": []},
+            request={"dataset": "sample", "type": "character", "stages": []},
             loss=[(n, 1.0 / (n + 1)) for n in range(CURVE_POINTS)],
             lr=[(n, 1e-4 * ((n % 7) + 1)) for n in range(CURVE_POINTS)],
             runs=[

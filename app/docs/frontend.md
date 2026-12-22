@@ -68,13 +68,13 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   account-page steps, the Settings > Download defaults location, the
   60-requests-per-60-seconds / one-key-per-account limits and the safe
   default rate.
-- **Train** (`pages/Train.tsx`) - independent A/B/C run editor split into
-  `components/TrainRuns.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`;
+- **Train** (`pages/Train.tsx`) - sequential stage editor split into
+  `components/TrainStages.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`;
   `initialDataset` (set by the dataset detail "Train now" button and cleared
   by nav or on start) wins over the saved draft's dataset; when it names a
   different dataset the draft's type is ignored in favor of the dataset's
   training type and the draft's LoRA name is cleared; live
-  one-phase preview per run from `/api/defaults`, naming the selected
+  per-stage preview from `/api/defaults`, naming the selected
   optimizer (advanced section: `automagic3` default or experimental
   `automagic5`, sent as the request `optimizer`); selecting `automagic5`
   also shows a `.notice-warn` hint to cut the step budget to 60% of the
@@ -89,14 +89,14 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   `staleReasonText`. Errors render as a list.
 - **Jobs** (`pages/Jobs.tsx`) - status dot + status chip, elapsed time,
   stage label (`jobStageLabel`: prep-chain stage position, base model
-  download, dataset download, the active train run or `training`), an
+  download, dataset download, the active training stage or `training`), an
   inline failure reason for failed/cancelled jobs (`jobFailureReason`: first
   non-empty line of `chain.error` or `error`, truncated; full text in the
   title), collapsed progress (`jobProgress`), and an expandable detail with
-  per-run progress, loss/LR sparklines (live train jobs only), error panel and
+  per-manifest progress, loss/LR sparklines (live train jobs only), error panel and
   log pane. A running model download with a numeric `progress.percent` shows
   that percent and its detail line (label, done/total, speed); a running
-  train job uses its active run step/total; other running jobs
+  train job uses its active stage step/total; other running jobs
   (prep/download/enhance/models without a line yet) show an indeterminate
   bar (`.progress-indeterminate` in `index.css`, disabled under
   `prefers-reduced-motion`); terminal jobs show no bar. The expanded header

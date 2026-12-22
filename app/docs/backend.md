@@ -17,14 +17,14 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   echoed as strings so 422 responses stay serializable), startup disk
   reconciliation, static mount, and the `/api/health` identity payload (0.15).
 - `schemas.py` - Pydantic request bodies (`ValidateRequest`, `CaptionRequest`,
-  `RunSpec`, `TrainRequest`, `DownloadRequest`, `PrepRequest`,
+  `StageSpec`, `TrainRequest`, `DownloadRequest`, `PrepRequest`,
   `OpenUrlRequest`). Numeric fields reject non-finite / non-positive values;
-  name and label patterns come from `scripts/naming.py`.
+  name patterns come from `scripts/naming.py`.
 - `paths.py` - `check_dataset_name` (traversal guard used by every route that
   accepts a dataset name) and `dataset_dir` (guard + 404).
 - `routers/datasets_api.py` - dataset list/status/images/file/caption/validate/open.
 - `routers/training.py` - `/defaults` preview and `/train` start plus
-  run-plan argument construction and the readiness gate.
+  stage-plan argument construction and the readiness gate.
 - `routers/prep.py` - prep command construction, preflight rules and the
   chained prep runner (`_start_prep_chain`). Sidecar-dependent stages answer
   503 when their component is not in this build.
@@ -213,8 +213,9 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   live jobs, the persisted log file for disk-rebuilt ones - because
   historical jobs have no ring to replay.
 - Cancellation (0.15): training writes `jobs/<lora-name>.cancel` files (the
-  base output and every run-plan label) because `scripts/train.py` polls
-  those; prep stages, the dataset downloader and the model downloader get
+  base output name; all stages run under that one name) because
+  `scripts/train.py` polls those; prep stages, the dataset downloader and the
+  model downloader get
   `jobs/<job-id>.cancel` (children receive `ANIMA_STUDIO_JOB_ID`). Prep and
   model-download Python scripts poll it through `scripts/cancel.py` (the
   same jobs dir rule as `scripts/train.py`); the Rust download and enhance
@@ -325,11 +326,11 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   (scaled for the batch size) instead of `scripts.constants`.
 - `POST /api/train` - validation-gated, one GPU; optional `optimizer`
   (`automagic3`/`automagic5`, unset keeps the trainer default) forwarded as
-  `--optimizer` on both the flat and the `runs[]` path; the plan serializes
-  to `--run-plan` for independent A/B/C runs with per-run
-  max_steps/learning_rate; runs without steps receive the settings-derived
-  budget, and a flat single run always passes `--max-steps`. Flat/plan
-  conflicts and duplicate labels are 400s. Dataset validation writes the same
+  `--optimizer` on both the flat and the `stages[]` path; the plan serializes
+  to `--stage-plan` for sequential continuation stages with per-stage
+  max_steps/learning_rate; stages without steps receive the settings-derived
+  budget, and a flat single stage always passes `--max-steps`. Flat/plan
+  conflicts are 400s. Dataset validation writes the same
   settings-derived budget into the validation marker.
   Also readiness-gated: missing/incomplete base models, an unusable
   environment or critically low disk answer 400 with the concrete

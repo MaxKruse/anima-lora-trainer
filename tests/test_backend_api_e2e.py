@@ -619,21 +619,21 @@ class TestDefaults:
 
 
 # ===========================================================================
-# Run plans (A/B/C... comparison runs)
+# Stage plans (sequential continuation stages)
 # ===========================================================================
 
-class TestTrainRunPlan:
-    """POST /api/train with independent per-run step/LR overrides."""
+class TestTrainStagePlan:
+    """POST /api/train with sequential per-stage step/LR overrides."""
 
-    def test_runs_carry_run_plan_arg(self, studio):
+    def test_stages_carry_stage_plan_arg(self, studio):
         make_dataset(studio, "e2e-plan")
         r = studio.client.post(
             "/api/train",
             json={
                 "dataset": "e2e-plan",
                 "type": "character",
-                "runs": [
-                    {"label": "A", "max_steps": 400, "learning_rate": 0.0002},
+                "stages": [
+                    {"max_steps": 400, "learning_rate": 0.0002},
                     {"max_steps": 800},
                 ],
             },
@@ -641,29 +641,17 @@ class TestTrainRunPlan:
         assert r.status_code == 200, r.text
         job_id = r.json()["job_id"]
         cmd = studio.jm._JOBS[job_id].command
-        assert "--run-plan" in cmd
-        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
-        assert [x["label"] for x in plan["runs"]] == ["A", "B"]
-        assert plan["runs"][0]["max_steps"] == 400
-        assert plan["runs"][0]["learning_rate"] == 0.0002
-        assert plan["runs"][1]["max_steps"] == 800
-        assert "phases" not in plan["runs"][0]
+        assert "--stage-plan" in cmd
+        plan = json.loads(cmd[cmd.index("--stage-plan") + 1])
+        assert plan["stages"] == [
+            {"max_steps": 400, "learning_rate": 0.0002},
+            {"max_steps": 800},
+        ]
+        assert "--run-plan" not in cmd
         assert "--optimizer" not in cmd
         assert "--scheduler" not in cmd
         assert "--max-steps" not in cmd
         wait_terminal(studio, job_id)
-
-    def test_labels_auto_assigned_when_missing(self, studio):
-        make_dataset(studio, "e2e-plan-lbl")
-        r = studio.client.post(
-            "/api/train",
-            json={"dataset": "e2e-plan-lbl", "type": "character", "runs": [{}, {}]},
-        )
-        assert r.status_code == 200, r.text
-        cmd = studio.jm._JOBS[r.json()["job_id"]].command
-        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
-        assert [x["label"] for x in plan["runs"]] == ["A", "B"]
-        wait_terminal(studio, r.json()["job_id"])
 
     def test_plan_conflicts_with_flat_fields(self, studio):
         make_dataset(studio, "e2e-plan-conf")
@@ -673,22 +661,22 @@ class TestTrainRunPlan:
                 "dataset": "e2e-plan-conf",
                 "type": "character",
                 "max_steps": 800,
-                "runs": [{}],
+                "stages": [{}],
             },
         )
         assert r.status_code == 400
 
-    def test_concept_runs_use_the_compact_default(self, studio):
+    def test_concept_stages_use_the_compact_default(self, studio):
         make_dataset(studio, "e2e-plan-cs")
         r = studio.client.post(
             "/api/train",
-            json={"dataset": "e2e-plan-cs", "type": "concept", "runs": [{}]},
+            json={"dataset": "e2e-plan-cs", "type": "concept", "stages": [{}]},
         )
         assert r.status_code == 200, r.text
         job_id = r.json()["job_id"]
         cmd = studio.jm._JOBS[job_id].command
-        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
-        assert plan["runs"] == [{"label": "A", "max_steps": 1000}]
+        plan = json.loads(cmd[cmd.index("--stage-plan") + 1])
+        assert plan["stages"] == [{"max_steps": 1000}]
         wait_terminal(studio, job_id)
 
     def test_train_uses_settings_default_steps(self, studio, tmp_path, monkeypatch):
@@ -711,7 +699,7 @@ class TestTrainRunPlan:
         assert cmd[cmd.index("--max-steps") + 1] == "2468"
         wait_terminal(studio, job_id)
 
-    def test_run_plan_fills_settings_default_steps(self, studio, tmp_path, monkeypatch):
+    def test_stage_plan_fills_settings_default_steps(self, studio, tmp_path, monkeypatch):
         monkeypatch.setenv("ANIMA_CONFIG", str(tmp_path / "config.json"))
         make_dataset(studio, "e2e-settings-plan")
         studio.client.put(
@@ -722,28 +710,28 @@ class TestTrainRunPlan:
             json={
                 "dataset": "e2e-settings-plan",
                 "type": "concept",
-                "runs": [{"label": "A"}, {"label": "B", "max_steps": 400}],
+                "stages": [{"learning_rate": 0.0001}, {"max_steps": 400}],
             },
         )
         assert r.status_code == 200, r.text
         job_id = r.json()["job_id"]
         cmd = studio.jm._JOBS[job_id].command
-        plan = json.loads(cmd[cmd.index("--run-plan") + 1])
-        assert plan["runs"][0] == {"label": "A", "max_steps": 1500}
-        assert plan["runs"][1] == {"label": "B", "max_steps": 400}
+        plan = json.loads(cmd[cmd.index("--stage-plan") + 1])
+        assert plan["stages"][0] == {"max_steps": 1500, "learning_rate": 0.0001}
+        assert plan["stages"][1] == {"max_steps": 400}
         wait_terminal(studio, job_id)
 
     @pytest.mark.parametrize("field,value", [("strategy", "constant"), ("optimizer", "Automagic3"), ("scheduler", "cosine")])
-    def test_removed_run_fields_are_rejected(self, studio, field, value):
+    def test_removed_stage_fields_are_rejected(self, studio, field, value):
         dataset = f"e2e-plan-ca-{field}"
         make_dataset(studio, dataset)
         r = studio.client.post(
             "/api/train",
-            json={"dataset": dataset, "type": "concept", "runs": [{field: value}]},
+            json={"dataset": dataset, "type": "concept", "stages": [{field: value}]},
         )
         assert r.status_code == 422
 
-    def test_duplicate_labels_rejected(self, studio):
+    def test_removed_runs_field_is_rejected(self, studio):
         make_dataset(studio, "e2e-plan-dup")
         r = studio.client.post(
             "/api/train",
@@ -753,23 +741,19 @@ class TestTrainRunPlan:
                 "runs": [{"label": "A"}, {"label": "A"}],
             },
         )
-        assert r.status_code == 400
+        assert r.status_code == 422
 
-    def test_bad_labels_rejected(self, studio):
-        """Labels become <Name>-<Label> cancel files and output dirs, so the
-        charset contract is enforced on RunSpec itself: pydantic rejects the
-        request before the route runs (422, not the route's 400s)."""
+    def test_stage_label_is_rejected(self, studio):
         make_dataset(studio, "e2e-plan-badlbl")
-        for bad in ["bad label", "A" * 17, "", "label!"]:
-            r = studio.client.post(
-                "/api/train",
-                json={
-                    "dataset": "e2e-plan-badlbl",
-                    "type": "character",
-                    "runs": [{"label": bad}],
-                },
-            )
-            assert r.status_code == 422, (bad, r.text)
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan-badlbl",
+                "type": "character",
+                "stages": [{"label": "A"}],
+            },
+        )
+        assert r.status_code == 422
 
     def test_bad_names_rejected(self, studio):
         """The LoRA name becomes the output file stem and the cancel-file
@@ -795,7 +779,7 @@ class TestTrainRunPlan:
             {"dataset": "e2e-plan-nanlr", "type": "character", "lr": float("nan")},
             {"dataset": "e2e-plan-nanlr", "type": "character", "lr": float("inf")},
             {"dataset": "e2e-plan-nanlr", "type": "character",
-             "runs": [{"learning_rate": float("nan")}]},
+             "stages": [{"learning_rate": float("nan")}]},
         ]
         for body in bodies:
             # json.dumps (unlike the client's json= serializer) allows the
@@ -818,9 +802,9 @@ class TestTrainRunPlan:
             {"max_steps": 0},
             {"network_dim": 0},
             {"repeats": -1},
-            {"runs": [{"max_steps": 0}]},
-            {"runs": [{"learning_rate": 0}]},
-            {"runs": [{"learning_rate": -0.0001}]},
+            {"stages": [{"max_steps": 0}]},
+            {"stages": [{"learning_rate": 0}]},
+            {"stages": [{"learning_rate": -0.0001}]},
         ],
     )
     def test_nonpositive_train_numbers_rejected(self, studio, fields):
@@ -883,8 +867,8 @@ class TestTrainOptimizer:
         assert "--optimizer" not in studio.jm._JOBS[job_id].command
         wait_terminal(studio, job_id)
 
-    def test_run_plan_keeps_the_optimizer(self, studio):
-        """The optimizer is plan level: a runs[] plan still receives it."""
+    def test_stage_plan_keeps_the_optimizer(self, studio):
+        """The optimizer is plan level: a stages[] plan still receives it."""
         make_dataset(studio, "e2e-opt-plan")
         r = studio.client.post(
             "/api/train",
@@ -892,13 +876,13 @@ class TestTrainOptimizer:
                 "dataset": "e2e-opt-plan",
                 "type": "character",
                 "optimizer": "automagic5",
-                "runs": [{}, {}],
+                "stages": [{}, {}],
             },
         )
         assert r.status_code == 200, r.text
         job_id = r.json()["job_id"]
         cmd = studio.jm._JOBS[job_id].command
-        assert "--run-plan" in cmd
+        assert "--stage-plan" in cmd
         assert cmd[cmd.index("--optimizer") + 1] == "automagic5"
         wait_terminal(studio, job_id)
 
@@ -916,18 +900,16 @@ class TestTrainOptimizer:
 
 
 # ===========================================================================
-# Cancel-file contract (run plans)
+# Cancel-file contract (stage plans)
 # ===========================================================================
 
-def test_run_plan_lora_names_and_cancel_cleanup(studio):
-    """A run-plan job's cancel names cover every LoRA it will start, and
-    stale cancel files for those names are cleared before the spawn - a
-    cancel left by an earlier run of the same name would otherwise kill
-    the new one."""
+def test_stage_plan_lora_names_and_cancel_cleanup(studio):
+    """A staged job's cancel name is the base LoRA name (all stages run in
+    one process under that name), and a stale cancel file for it is cleared
+    before the spawn."""
     make_dataset(studio, "e2e-cancelplan")
     name = "e2e-cancelplan-Anima"
-    for n in (name, f"{name}-A", f"{name}-B"):
-        (studio.jobs_dir / f"{n}.cancel").write_text("", encoding="utf-8")
+    (studio.jobs_dir / f"{name}.cancel").write_text("", encoding="utf-8")
     (studio.jobs_dir / "unrelated.cancel").write_text("", encoding="utf-8")
 
     r = studio.client.post(
@@ -936,15 +918,14 @@ def test_run_plan_lora_names_and_cancel_cleanup(studio):
             "dataset": "e2e-cancelplan",
             "type": "character",
             "name": name,
-            "runs": [{"label": "A"}, {"label": "B"}],
+            "stages": [{"max_steps": 100}, {"max_steps": 100}],
         },
     )
     assert r.status_code == 200, r.text
     job_id = r.json()["job_id"]
     job = studio.jm.get_job(job_id)
-    assert job.lora_names == [name, f"{name}-A", f"{name}-B"]
-    for n in (name, f"{name}-A", f"{name}-B"):
-        assert not (studio.jobs_dir / f"{n}.cancel").exists(), n
+    assert job.lora_names == [name]
+    assert not (studio.jobs_dir / f"{name}.cancel").exists()
     # Only this job's names are cleared; anything else in the jobs dir stays.
     assert (studio.jobs_dir / "unrelated.cancel").exists()
     wait_terminal(studio, job_id)

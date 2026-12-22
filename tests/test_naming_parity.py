@@ -18,7 +18,5 @@ def _ts_const(name: str) -> str:
 
 
 def test_naming_constants_match_frontend():
-    assert _ts_const("PLAN_RUN_LABELS") == naming.PLAN_RUN_LABELS
     assert _ts_const("LORA_NAME_PATTERN") == naming.LORA_NAME_PATTERN
-    assert _ts_const("RUN_LABEL_PATTERN") == naming.RUN_LABEL_PATTERN
     assert _ts_const("DATASET_NAME_PATTERN") == naming.DATASET_NAME_PATTERN

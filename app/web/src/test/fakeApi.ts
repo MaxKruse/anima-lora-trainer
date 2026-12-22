@@ -191,7 +191,7 @@ export function samplePreset(name: string): TrainPreset {
       no_gradient_checkpointing: false,
       no_cache_latents: false,
     },
-    runs: [{ id: 1, label: "", max_steps: "", learning_rate: "" }],
+    stages: [{ id: 1, max_steps: "", learning_rate: "" }],
   };
 }
 
@@ -265,7 +265,7 @@ export const fakeApi = {
       sampleDefaults(),
   ),
   capabilities: mock(async (): Promise<Capabilities> => sampleCapabilities()),
-  startTrain: mock(async () => ({ job_id: "job-train" })),
+  startTrain: mock(async (_body: unknown) => ({ job_id: "job-train" })),
   startDownload: mock(async () => ({ job_id: "job-download" })),
   startPrep: mock(async () => ({ job_id: "job-prep", stages: [] })),
 };

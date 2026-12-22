@@ -220,7 +220,7 @@ def _check_presets_round_trip(studio):
         "name": "clean-vm",
         "type": "character",
         "advanced": {"batch_size": "4", "rebalance": True},
-        "runs": [{"id": 1, "label": "A", "max_steps": "", "learning_rate": ""}],
+        "stages": [{"id": 1, "max_steps": "", "learning_rate": ""}],
     }
     saved = studio.client.put("/api/presets", json={"presets": [preset]})
     assert saved.status_code == 200, saved.text

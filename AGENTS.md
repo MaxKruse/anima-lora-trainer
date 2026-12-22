@@ -15,6 +15,8 @@ Python CLI and Windows desktop app (Anima Studio) for training Anima character, 
   - `scripts/validation_marker.py` - single validation-marker staleness source (valid / missing / moved / changed / invalid / unreadable), shared by the backend scanner and `validation.check_validation`; stdlib only
   - `scripts/dataset_fingerprint.py` - validation fingerprint (`relative path, size, mtime_ns` entries, sha256) shared by validation, the marker check and the backend scanner; one `img/` walk also reports the newest mtime
   - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target. `plan_for_repeats(num_images, batch_size, repeats, max_steps)` is the single math path from a (repeats, budget) plan to coverage stats; `plan_coverage` derives the auto repeats and delegates
+  - `scripts/stage_plan.py` - stage-plan parsing, resolution (deltas, cumulative steps, inherited/explicit LRs), stage output names and stage phases
+  - `scripts/stage_training.py` - in-process stage boundary controller: saves finished stage LoRAs and resets the optimizer LR when a stage overrides it
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
   - `scripts/zip_training_data.py` — archives training images into a backup zip
@@ -114,21 +116,21 @@ For concept LoRAs (a pose/composition concept, e.g. `datasets/trap_doms_girl/`).
 
 Concept names derive with a `-Concept` suffix (`trap_doms_girl` -> `TrapDomsGirl-Concept`).
 
-**Run plans**: `--run-plan` accepts independent runs with optional `max_steps` and `learning_rate` overrides. Every entry is one run; phase lists, optimizer/scheduler/strategy fields, and chained phases are not accepted. Multiple entries produce flat `out/<Name>-<Label>.safetensors` files and skip existing outputs on re-run.
+**Stage plans**: `--stage-plan` accepts `{"stages": [{"max_steps"?: int, "learning_rate"?: number}, ...]}`. All stages train the same LoRA continuously in one kohya call: the LoRA weights and optimizer state carry over. `max_steps` is the extra steps a stage adds (missing: type/batch default budget); a later stage's `learning_rate` resets the optimizer's live LR at the boundary (omitted: inherit the previous stage's configured rate). Stage 1 saves `out/<Name>.safetensors`, stage N (N >= 2) saves `out/<Name>_stageN.safetensors`; completed stage outputs are copied to `out/` even if a later stage fails. The boundary hook is `on_train_step_end` in `sd-scripts/train_network.py` (fork delta commit); the controller lives in `scripts/stage_training.py`.
 
 **Automagic3 / Automagic5**: Automagic3 is the default optimizer for all three training types; `--optimizer automagic5` opts into the experimental Automagic5 (Householder-rotated Adafactor + pooled cosine-SNR lr control, vendored from ai-toolkit at commit `e933fafb`, which adds 1-buffer momentum and the step-0/Kahan fixes). Both adapt the LR within one kohya run; there is no phase split or phase-2 initialization. The fork registers both with `fused=False` by default (the training loop clips grads and skips nan steps between backward and step, which the fused hook path bypasses) and uses a dummy scheduler so no LR scheduler overwrites the adapted LR. Covered by `tests/test_automagic3_optimizer.py` and `tests/test_automagic5_optimizer.py`.
 
-**Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`, where max_steps is the single-run budget. Pair coverage is driven by total exposure `max_steps × batch_size / num_images`. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
+**Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`, where max_steps is the total job budget across all stages. Pair coverage is driven by total exposure `max_steps × batch_size / num_images`. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 
-**Checkpoints**: saved at 50% and 75% of the single-run budget plus the final model. Kohya's native `save_every_n_steps` uses the stride from `compute_save_interval()`; non-kept saves are deleted by `_cleanup_extra_checkpoints`.
+**Checkpoints**: saved at 50% and 75% of the total budget plus the final model (each intermediate stage additionally saves its own stage LoRA). Kohya's native `save_every_n_steps` uses the stride from `compute_save_interval()`; non-kept saves are deleted by `_cleanup_extra_checkpoints`.
 
 **VAE**: image-only 2D Qwen-Image VAE by default (sd-scripts #2382, `library/qwen_image_autoencoder_kl_2d.py`). The official 3D causal Conv3d weights are converted on load (kernel `weight[:, :, -1]`, temporal `time_conv` dropped - 44.6M vs 126.9M params). For single-image inputs the conversion is numerically exact (verified against the real weights: max latent diff 4.6e-6 in float32; in bf16 the diff is pure conv-kernel rounding, mean 1.9e-5). ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE (with `vae_chunk_size=64` + `vae_disable_cache=True` tuning, which are no-ops on the 2D VAE). The 2D VAE hard-rejects T>1 inputs - fine here, training only ever encodes 4D image batches.
 
-**Resume**: a run is complete iff `{name}.safetensors` exists in the work dir. An incomplete run restarts from scratch (kohya state dirs are not saved, `save_state=False`). `job_manifest.json` carries `schema_version: 1`, `phase=0`, `phase_count=1`, and overall `current_step`/`total_steps`.
+**Resume**: a job is complete iff its final stage output exists (for a single stage `{name}.safetensors`; for a stage plan the last `{name}_stage<N>.safetensors`). An incomplete job restarts from scratch (kohya state dirs are not saved, `save_state=False`). `job_manifest.json` carries `schema_version: 1`, the active stage as `phase`/`phase_count`, and overall `current_step`/`total_steps`.
 
-**Output overwrite protection**: aborts if `{name}.safetensors` already exists at the output path.
+**Output overwrite protection**: aborts if the final stage output already exists at the output path.
 
-**Reproducibility**: writes `training_config.json` (and `<Name>_training_config.json`) after successful training with `schema_version: 1`. Contains all effective params, a one-entry `phases` list, the exact CLI command (`cli_command`), and training type.
+**Reproducibility**: writes `training_config.json` (and `<Name>_training_config.json`) after successful training with `schema_version: 1`. Contains all effective params, a `phases` list with one entry per stage (the stage's extra steps, learning rate and `init_from_previous`), the exact CLI command (`cli_command`), and training type.
 
 ## Studio App (`app/`)
 

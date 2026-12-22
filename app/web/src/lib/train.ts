@@ -1,19 +1,12 @@
 import type { TrainDefaults, TrainRequest } from "../api";
-import {
-  freeLabel,
-  isValidLoraName,
-  isValidRunLabel,
-} from "./naming";
+import { isValidLoraName } from "./naming";
 
 export type TrainType = TrainRequest["type"];
 
 export type TrainOptimizer = NonNullable<TrainRequest["optimizer"]>;
 
-export { freeLabel };
-
-export interface RunDraft {
+export interface StageDraft {
   id: number;
-  label: string;
   max_steps: string;
   learning_rate: string;
 }
@@ -31,26 +24,56 @@ export interface AdvancedDraft {
   no_cache_latents: boolean;
 }
 
-/** A saved A/B/C... setup: type + runs + plan-level advanced params. */
+/** A saved stage setup: type + stages + plan-level advanced params. */
 export interface TrainPreset {
   name: string;
   type: TrainType;
   advanced: AdvancedDraft;
-  runs: RunDraft[];
+  stages: StageDraft[];
 }
 
-let nextRunId = 1;
+let nextStageId = 1;
 
-export const makeRun = (patch: Partial<RunDraft> = {}): RunDraft => ({
-  id: nextRunId++,
-  label: "",
+export const makeStage = (patch: Partial<StageDraft> = {}): StageDraft => ({
+  id: nextStageId++,
   max_steps: "",
   learning_rate: "",
   ...patch,
 });
 
-/** A copy with a fresh id - restored preset runs must not collide. */
-export const cloneRun = (run: RunDraft): RunDraft => ({ ...run, id: nextRunId++ });
+/** A copy with a fresh id - restored preset stages must not collide. */
+export const cloneStage = (stage: StageDraft): StageDraft => ({
+  ...stage,
+  id: nextStageId++,
+});
+
+export interface LegacyStage {
+  max_steps?: unknown;
+  learning_rate?: unknown;
+}
+
+/**
+ * Read a preset, tolerating the pre-stages shape (`runs` instead of
+ * `stages`) and converting either into fresh stage drafts.
+ */
+export const normalizePreset = (
+  preset: TrainPreset & { runs?: LegacyStage[] },
+): TrainPreset => {
+  const raw: LegacyStage[] = Array.isArray(preset.stages)
+    ? preset.stages
+    : Array.isArray(preset.runs)
+      ? preset.runs
+      : [];
+  return {
+    ...preset,
+    stages: raw.map((stage) =>
+      makeStage({
+        max_steps: String(stage?.max_steps ?? ""),
+        learning_rate: String(stage?.learning_rate ?? ""),
+      }),
+    ),
+  };
+};
 
 export const defaultAdvanced = (): AdvancedDraft => ({
   network_dim: "",
@@ -86,28 +109,23 @@ function checkNumber(
 
 /** Validate all user-editable values before constructing a train request. */
 export function validateTrainDrafts(
-  runs: RunDraft[],
+  stages: StageDraft[],
   advanced: AdvancedDraft,
   name?: string,
 ): string[] {
   const errors: string[] = [];
-  if (runs.length === 0) errors.push("Add at least one run.");
+  if (stages.length === 0) errors.push("Add at least one stage.");
   const trimmedName = (name ?? "").trim();
   if (trimmedName && !isValidLoraName(trimmedName)) {
     errors.push("LoRA name: letters, digits, _ and - only, up to 64 characters.");
   }
-  const labels = new Set<string>();
-  runs.forEach((run, index) => {
-    const identity = run.label.trim() || `Run ${index + 1}`;
-    const label = run.label.trim();
-    if (runs.length > 1 && !label) errors.push(`${identity}: label is required.`);
-    if (label && !isValidRunLabel(label)) {
-      errors.push(`${identity}: labels may contain only letters, numbers, _ and - (up to 16 characters).`);
-    }
-    if (label && labels.has(label)) errors.push(`${identity}: duplicate run label.`);
-    if (label) labels.add(label);
-    checkNumber(run.max_steps, `${identity}: max steps`, errors, { integer: true, minimum: 1 });
-    checkNumber(run.learning_rate, `${identity}: learning rate`, errors);
+  stages.forEach((stage, index) => {
+    const identity = `Stage ${index + 1}`;
+    checkNumber(stage.max_steps, `${identity}: max steps`, errors, {
+      integer: true,
+      minimum: 1,
+    });
+    checkNumber(stage.learning_rate, `${identity}: learning rate`, errors);
   });
   checkNumber(advanced.network_dim, "network dim", errors, { integer: true, minimum: 1 });
   checkNumber(advanced.alpha, "alpha", errors);
@@ -143,21 +161,14 @@ export function automagic5StepHint(
 const numberOrNull = (value: string): number | null =>
   value.trim() === "" ? null : Number(value);
 
-/** Preview line shown under each run; repeats may be overridden manually. */
+/** Preview line shown under each stage. */
 export function planSummary(
   defaults: TrainDefaults | null | undefined,
-  repeats: string,
   optimizer: TrainOptimizer,
 ): string {
   if (!defaults || defaults.phases.length === 0) return "";
-  const manualRepeats = repeats.trim() !== "";
-  const rep = manualRepeats
-    ? ` · repeats ${repeats.trim()} (manual)`
-    : defaults.repeats != null
-      ? ` · repeats ${defaults.repeats}`
-      : "";
   const label = optimizer === "automagic5" ? "Automagic5" : "Automagic3";
-  return `${defaults.max_steps ?? "?"} steps${rep} · one run, LR self-adapting (${label})`;
+  return `${defaults.max_steps ?? "?"} steps · LR self-adapting (${label})`;
 }
 
 /** Build the API payload from validated drafts. */
@@ -166,13 +177,13 @@ export function buildTrainRequest({
   type,
   name,
   advanced,
-  runs,
+  stages,
 }: {
   dataset: string;
   type: TrainType;
   name: string;
   advanced: AdvancedDraft;
-  runs: RunDraft[];
+  stages: StageDraft[];
 }): TrainRequest {
   const shared = {
     dataset,
@@ -190,21 +201,20 @@ export function buildTrainRequest({
     // The backend treats null as "keep the trainer default" (automagic3).
     optimizer: advanced.optimizer === "automagic3" ? null : advanced.optimizer,
   };
-  if (runs.length === 1) {
-    const run = runs[0];
+  if (stages.length === 1) {
+    const stage = stages[0];
     return {
       ...shared,
-      lr: numberOrNull(run.learning_rate),
-      max_steps: numberOrNull(run.max_steps),
-      runs: [],
+      lr: numberOrNull(stage.learning_rate),
+      max_steps: numberOrNull(stage.max_steps),
+      stages: [],
     };
   }
   return {
     ...shared,
-    runs: runs.map((run) => ({
-      label: run.label.trim() || null,
-      max_steps: numberOrNull(run.max_steps),
-      learning_rate: numberOrNull(run.learning_rate),
+    stages: stages.map((stage) => ({
+      max_steps: numberOrNull(stage.max_steps),
+      learning_rate: numberOrNull(stage.learning_rate),
     })),
   };
 }

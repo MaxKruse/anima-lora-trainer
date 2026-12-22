@@ -297,14 +297,14 @@ def test_retry_enforces_readiness_gate(studio, monkeypatch):
         studio.jm._JOBS.pop(job.id, None)
 
 
-def test_retry_rejects_run_plan_conflicts(studio):
+def test_retry_rejects_stage_plan_conflicts(studio):
     make_dataset(studio, "retry-conflict")
     request = {
         "dataset": "retry-conflict",
         "type": "character",
         "name": "Conflict-Anima",
         "max_steps": 100,
-        "runs": [{}],
+        "stages": [{}],
     }
     job = studio.jm.Job(
         id="train-conflict", kind="train", label="Old (character)",

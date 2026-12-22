@@ -55,7 +55,7 @@ export default function Jobs({
   if (jobs.length === 0)
     return (
       <EmptyState>
-        No jobs yet. Downloads, prep, and training runs appear here.
+        No jobs yet. Downloads, prep, and training jobs appear here.
       </EmptyState>
     );
 
@@ -174,7 +174,7 @@ function JobRow({
             {active && running
               ? ` · ${active.step}/${active.total}${
                   active.phase_count > 1
-                    ? ` (phase ${active.phase + 1}/${active.phase_count})`
+                    ? ` (stage ${active.phase + 1}/${active.phase_count})`
                     : ""
                 }`
               : ""}
@@ -338,7 +338,9 @@ function JobDetail({
                 <span className="truncate font-mono">{r.name}</span>
                 <span className={statusTextClass(r.status)}>
                   {r.status}
-                  {r.phase_count > 1 ? ` · p${r.phase + 1}/${r.phase_count}` : ""}
+                  {r.phase_count > 1
+                    ? ` · stage ${r.phase + 1}/${r.phase_count}`
+                    : ""}
                 </span>
               </div>
               <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-track">
@@ -391,13 +393,13 @@ function JobDetail({
           {live.kind === "train" && !live.disk_job && (
             <>
               <div className="panel p-3">
-                <div className="label">Loss (current run)</div>
+                <div className="label">Loss (current stage)</div>
                 <div className="mt-2">
                   <Sparkline points={live.loss} />
                 </div>
               </div>
               <div className="panel p-3">
-                <div className="label">LR (current run)</div>
+                <div className="label">LR (current stage)</div>
                 <div className="mt-2">
                   <Sparkline
                     points={live.lr}

@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   deriveLoraName,
-  freeLabel,
   isValidDatasetName,
   isValidLoraName,
-  isValidRunLabel,
 } from "./naming";
 
 describe("naming rules", () => {
@@ -17,18 +15,10 @@ describe("naming rules", () => {
     expect(isValidDatasetName("x".repeat(65))).toBe(false);
   });
 
-  test("LoRA names and run labels reject path characters", () => {
+  test("LoRA names reject path characters", () => {
     expect(isValidLoraName("Emiru-Anima")).toBe(true);
     expect(isValidLoraName("../evil")).toBe(false);
     expect(isValidLoraName("x".repeat(65))).toBe(false);
-    expect(isValidRunLabel("A_1")).toBe(true);
-    expect(isValidRunLabel("bad label")).toBe(false);
-    expect(isValidRunLabel("A".repeat(17))).toBe(false);
-  });
-
-  test("free labels are assigned A, B, C ...", () => {
-    expect(freeLabel([])).toBe("A");
-    expect(freeLabel([{ label: "A" }, { label: "C" }])).toBe("B");
   });
 
   test("derived LoRA names mirror derive_lora_name", () => {

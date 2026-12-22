@@ -31,6 +31,8 @@ beforeEach(() => {
   fakeApi.settings.mockResolvedValue(sampleSettings());
   fakeApi.trainDefaults.mockReset();
   fakeApi.trainDefaults.mockResolvedValue(sampleDefaults());
+  fakeApi.startTrain.mockReset();
+  fakeApi.startTrain.mockResolvedValue({ job_id: "job-train" });
 });
 
 async function renderTrain() {
@@ -84,7 +86,7 @@ describe("Train dataset preselection", () => {
 });
 
 describe("Train form accessibility", () => {
-  test("labels the dataset, name, preset, run and advanced controls", async () => {
+  test("labels the dataset, name, preset, stage and advanced controls", async () => {
     const user = await renderTrain();
     expect(screen.getByLabelText("Dataset").tagName).toBe("SELECT");
     expect(
@@ -178,5 +180,27 @@ describe("Train form accessibility", () => {
     await user.click(screen.getByRole("button", { name: "Delete preset" }));
     await waitFor(() => expect(fakeApi.savePresets).toHaveBeenCalledTimes(1));
     expect(fakeApi.savePresets.mock.calls[0][0]).toEqual([]);
+  });
+});
+
+describe("Train stages", () => {
+  test("builds a stage plan request from multiple stages", async () => {
+    const user = await renderTrain();
+    await user.click(screen.getByRole("button", { name: "+ add stage" }));
+    const steps = screen.getAllByLabelText("max steps");
+    expect(steps).toHaveLength(2);
+    await user.type(steps[0], "400");
+    await user.type(steps[1], "600");
+    await user.click(
+      screen.getByRole("button", { name: "Start training (2 stages)" }),
+    );
+    await waitFor(() => expect(fakeApi.startTrain).toHaveBeenCalled());
+    const body = fakeApi.startTrain.mock.calls[0][0] as {
+      stages: { max_steps: number | null; learning_rate: number | null }[];
+    };
+    expect(body.stages).toEqual([
+      { max_steps: 400, learning_rate: null },
+      { max_steps: 600, learning_rate: null },
+    ]);
   });
 });

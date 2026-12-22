@@ -13,38 +13,21 @@ from app.backend.job_errors import JobSpawnError, is_oom_error
 from app.backend.paths import check_dataset_name
 from app.backend.schemas import TrainRequest
 from pydantic import ValidationError
-from scripts.naming import PLAN_RUN_LABELS
-
 router = APIRouter()
 
-# Flat fields a run plan owns per run (conflict-checked in _validate_run_plan).
+# Flat fields a stage plan owns per stage (conflict-checked here).
 _PLAN_OWNED_FIELDS = ("lr", "max_steps")
 
 
-def _run_labels(req: TrainRequest) -> list[str]:
-    """Resolved labels per run (explicit or A, B, C...)."""
-    labels = []
-    for i, r in enumerate(req.runs):
-        label = (r.label or "").strip()
-        labels.append(
-            label or (PLAN_RUN_LABELS[i] if i < len(PLAN_RUN_LABELS) else str(i + 1))
-        )
-    return labels
-
-
-def _validate_run_plan(req: TrainRequest) -> None:
-    """Reject flat step/LR conflicts and duplicate run labels."""
+def _validate_stage_plan(req: TrainRequest) -> None:
+    """Reject flat step/LR conflicts when a stage plan is present."""
     bad = [f for f in _PLAN_OWNED_FIELDS if getattr(req, f) is not None]
     if bad:
         raise HTTPException(
             400,
-            "the run plan defines " + ", ".join(bad)
-            + " per run - do not also set them at plan level",
+            "the stage plan defines " + ", ".join(bad)
+            + " per stage - do not also set them at plan level",
         )
-    labels = _run_labels(req)
-    dupes = {label for label in labels if labels.count(label) > 1}
-    if dupes:
-        raise HTTPException(400, f"duplicate run label(s): {', '.join(sorted(dupes))}")
 
 
 def _default_steps_for_request(req: TrainRequest) -> int:
@@ -56,16 +39,21 @@ def _default_steps_for_request(req: TrainRequest) -> int:
     return scale_steps(settings_store.default_base_steps(req.type), batch_size)
 
 
-def _run_plan_json(req: TrainRequest) -> str:
-    """Serialize independent per-run step and LR overrides."""
-    runs = []
-    for label, r in zip(_run_labels(req), req.runs):
-        d: dict = {"label": label}
-        d["max_steps"] = r.max_steps if r.max_steps is not None else _default_steps_for_request(req)
+def _stage_plan_json(req: TrainRequest) -> str:
+    """Serialize per-stage step and LR overrides."""
+    stages = []
+    for r in req.stages:
+        d: dict = {
+            "max_steps": (
+                r.max_steps
+                if r.max_steps is not None
+                else _default_steps_for_request(req)
+            )
+        }
         if r.learning_rate is not None:
             d["learning_rate"] = r.learning_rate
-        runs.append(d)
-    return json.dumps({"runs": runs})
+        stages.append(d)
+    return json.dumps({"stages": stages})
 
 
 def _build_train_args(req: TrainRequest) -> list[str]:
@@ -81,9 +69,9 @@ def _build_train_args(req: TrainRequest) -> list[str]:
         args += ["--bs", str(req.batch_size)]
     if req.repeats is not None:
         args += ["--repeats", str(req.repeats)]
-    if req.runs:
-        _validate_run_plan(req)
-        args += ["--run-plan", _run_plan_json(req)]
+    if req.stages:
+        _validate_stage_plan(req)
+        args += ["--stage-plan", _stage_plan_json(req)]
     else:
         # Legacy flat single-run form.
         if req.lr is not None:

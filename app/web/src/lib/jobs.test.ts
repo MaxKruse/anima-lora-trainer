@@ -355,16 +355,20 @@ describe("jobStageLabel", () => {
     expect(jobStageLabel(job({ kind: "download" }))).toBe("dataset download");
   });
 
-  test("train jobs name the active run or fall back to training", () => {
+  test("train jobs show the active stage or fall back to training", () => {
     const trainJob = (runs: JobRun[]) => job({ kind: "train", runs });
     expect(jobStageLabel(trainJob([]))).toBe("training");
-    expect(jobStageLabel(trainJob([run()]))).toBe("run Sample-A: running");
+    expect(jobStageLabel(trainJob([run()]))).toBe("stage 1/1: running");
     const plan = [
-      run({ name: "Sample-B", status: "completed" }),
-      run({ name: "Sample-A", status: "running" }),
+      run({ phase: 1, phase_count: 2, status: "running" }),
+      run({ phase: 0, phase_count: 2, status: "completed" }),
     ];
-    expect(jobStageLabel(trainJob(plan))).toBe("run Sample-A: running");
-    expect(jobStageLabel(trainJob([run({ name: "Sample-B", status: "completed" })]))).toBe("run Sample-B: completed");
+    expect(jobStageLabel(trainJob(plan))).toBe("stage 2/2: running");
+    expect(
+      jobStageLabel(
+        trainJob([run({ phase: 5, phase_count: 2, status: "completed" })]),
+      ),
+    ).toBe("stage 2/2: completed");
   });
 
   test("unknown kinds fall back to the kind", () => {

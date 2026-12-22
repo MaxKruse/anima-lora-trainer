@@ -3,21 +3,23 @@ import ConfirmDialog from "../components/ConfirmDialog";
 import { EmptyState, ErrorBox, LoadingState } from "../components/Feedback";
 import TrainAdvanced from "../components/TrainAdvanced";
 import TrainPresets from "../components/TrainPresets";
-import TrainRuns from "../components/TrainRuns";
+import TrainStages from "../components/TrainStages";
 import { SelectField } from "../components/fields";
 import { api, type Dataset, type PreflightView, type SettingsView, type TrainDefaults } from "../api";
 import { readableError } from "../lib/errors";
-import { deriveLoraName, freeLabel } from "../lib/naming";
+import { deriveLoraName } from "../lib/naming";
 import { loadStored, saveStored } from "../lib/storage";
 import { staleReasonText } from "../lib/validation";
 import {
   buildTrainRequest,
-  cloneRun,
+  cloneStage,
   defaultAdvanced,
-  makeRun,
+  makeStage,
+  normalizePreset,
   validateTrainDrafts,
   type AdvancedDraft,
-  type RunDraft,
+  type LegacyStage,
+  type StageDraft,
   type TrainPreset,
   type TrainType,
 } from "../lib/train";
@@ -32,6 +34,7 @@ interface StoredDraft {
   type?: string;
   name?: string;
   advanced?: Partial<AdvancedDraft>;
+  stages?: { max_steps?: string; learning_rate?: string }[];
   runs?: { label?: string; max_steps?: string; learning_rate?: string }[];
 }
 
@@ -42,7 +45,11 @@ type PresetDialog = { kind: "replace" | "delete"; name: string };
 
 const loadPresets = (): TrainPreset[] => {
   const stored = loadStored<TrainPreset[]>(PRESETS_KEY, []);
-  return Array.isArray(stored) ? stored : [];
+  return Array.isArray(stored)
+    ? stored.map((preset) =>
+        normalizePreset(preset as TrainPreset & { runs?: LegacyStage[] }),
+      )
+    : [];
 };
 
 const loadDraft = (): StoredDraft | null => {
@@ -85,21 +92,26 @@ export default function Train({
     ...defaultAdvanced(),
     ...(initial?.advanced ?? {}),
   }));
-  const storedRuns = Array.isArray(initial?.runs) ? initial.runs : [];
-  const [runs, setRuns] = useState<RunDraft[]>(() =>
-    storedRuns.length
-      ? storedRuns.map((run) =>
-          makeRun({
-            label: String(run?.label ?? ""),
-            max_steps: String(run?.max_steps ?? ""),
-            learning_rate: String(run?.learning_rate ?? ""),
+  const storedStages = Array.isArray(initial?.stages)
+    ? initial.stages
+    : Array.isArray(initial?.runs)
+      ? initial.runs
+      : [];
+  const [stages, setStages] = useState<StageDraft[]>(() =>
+    storedStages.length
+      ? storedStages.map((stage) =>
+          makeStage({
+            max_steps: String(stage?.max_steps ?? ""),
+            learning_rate: String(stage?.learning_rate ?? ""),
           }),
         )
-      : [makeRun({ label: "A" })],
+      : [makeStage()],
   );
   const [defaults, setDefaults] = useState<TrainDefaults | null>(null);
-  // Resolved plan preview per run id (undefined = pending, null = failed).
-  const [runPlans, setRunPlans] = useState<Record<number, TrainDefaults | null | undefined>>({});
+  // Resolved plan preview per stage id (undefined = pending, null = failed).
+  const [stagePlans, setStagePlans] = useState<
+    Record<number, TrainDefaults | null | undefined>
+  >({});
 
   const [presets, setPresets] = useState<TrainPreset[]>([]);
   const [presetName, setPresetName] = useState("");
@@ -116,8 +128,11 @@ export default function Train({
       .presets()
       .then((r) => {
         if (stale) return;
-        if (r.presets.length > 0) {
-          setPresets(r.presets);
+        const normalized = r.presets.map((preset) =>
+          normalizePreset(preset as TrainPreset & { runs?: LegacyStage[] }),
+        );
+        if (normalized.length > 0) {
+          setPresets(normalized);
           return;
         }
         const local = loadPresets();
@@ -179,13 +194,12 @@ export default function Train({
       type,
       name,
       advanced,
-      runs: runs.map(({ label, max_steps, learning_rate }) => ({
-        label,
+      stages: stages.map(({ max_steps, learning_rate }) => ({
         max_steps,
         learning_rate,
       })),
     });
-  }, [dataset, type, name, advanced, runs]);
+  }, [dataset, type, name, advanced, stages]);
 
   // Re-populate the plan-level fields with the effective values the Python
   // training logic would use for (type, dataset, batch size).
@@ -228,35 +242,41 @@ export default function Train({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshDefaults, reloadKey]);
 
-  // Per-run plan preview: one /api/defaults call per run with that run's
+  // Per-stage plan preview: one /api/defaults call per stage with that
+  // stage's
   // overrides, debounced so typing doesn't storm the backend.
   useEffect(() => {
     const timer = setTimeout(() => {
-      for (const r of runs) {
+      for (const stage of stages) {
         api
           .trainDefaults({
             type,
             dataset: dataset || undefined,
             batch_size: Number(advanced.batch_size) || 4,
-            max_steps: r.max_steps === "" ? null : Number(r.max_steps),
-            learning_rate: r.learning_rate === "" ? null : Number(r.learning_rate),
+            max_steps: stage.max_steps === "" ? null : Number(stage.max_steps),
+            learning_rate:
+              stage.learning_rate === "" ? null : Number(stage.learning_rate),
           })
-          .then((d) => setRunPlans((p) => ({ ...p, [r.id]: d })))
-          .catch(() => setRunPlans((p) => ({ ...p, [r.id]: null })));
+          .then((d) => setStagePlans((p) => ({ ...p, [stage.id]: d })))
+          .catch(() => setStagePlans((p) => ({ ...p, [stage.id]: null })));
       }
     }, 250);
     return () => clearTimeout(timer);
-  }, [runs, type, dataset, advanced.batch_size]);
+  }, [stages, type, dataset, advanced.batch_size]);
 
   // Editing any input invalidates the previous validation messages.
   useEffect(() => {
     setValidationErrors([]);
-  }, [runs, advanced, name, dataset, type]);
+  }, [stages, advanced, name, dataset, type]);
 
-  const updateRun = (id: number, patch: Partial<RunDraft>) =>
-    setRuns((rs) => rs.map((r) => (r.id === id ? { ...r, ...patch } : r)));
+  const updateStage = (id: number, patch: Partial<StageDraft>) =>
+    setStages((ss) => ss.map((s) => (s.id === id ? { ...s, ...patch } : s)));
 
-  const addRun = () => setRuns((rs) => [...rs, makeRun({ label: freeLabel(rs) })]);
+  const addStage = () =>
+    setStages((ss) => [
+      ...ss,
+      makeStage({ max_steps: ss[ss.length - 1]?.max_steps ?? "" }),
+    ]);
 
   const switchType = (t: TrainType) => {
     setType(t);
@@ -280,7 +300,7 @@ export default function Train({
       name: nm,
       type,
       advanced: { ...advanced },
-      runs: runs.map((r) => ({ ...r })),
+      stages: stages.map((stage) => ({ ...stage })),
     };
     void persistPresets([...presets.filter((p) => p.name !== nm), preset]);
     setSelectedPreset(nm);
@@ -305,7 +325,7 @@ export default function Train({
     if (!p) return;
     setType(p.type);
     setAdvanced({ ...defaultAdvanced(), ...p.advanced });
-    setRuns(p.runs.map((r) => cloneRun(r)));
+    setStages(p.stages.map((stage) => cloneStage(stage)));
     refreshDefaults(p.type, dataset, p.advanced.batch_size);
   };
 
@@ -340,17 +360,17 @@ export default function Train({
     if (!dataset || starting) return;
     // Client-side gate: bad numerics, duplicate/missing labels, and illegal
     // names fail here with readable messages instead of an opaque API rejection.
-    const errors = validateTrainDrafts(runs, advanced, name);
+    const errors = validateTrainDrafts(stages, advanced, name);
     if (errors.length > 0) {
       setValidationErrors(errors);
       return;
     }
     setStarting(true);
     setError(null);
-    // One run uses the flat path; an A/B/C plan is sent for 2+ runs.
+    // One stage uses the flat path; a stage plan is sent for 2+ stages.
     try {
       const r = await api.startTrain(
-        buildTrainRequest({ dataset, type, name, advanced, runs }),
+        buildTrainRequest({ dataset, type, name, advanced, stages }),
       );
       onStarted(r.job_id);
     } catch (e) {
@@ -459,8 +479,10 @@ export default function Train({
                 {" "}
                 · saves as{" "}
                 <code className="font-mono">
-                  out/{effectiveName}
-                  {runs.length > 1 ? "-<label>" : ""}.safetensors
+                  out/{effectiveName}.safetensors
+                  {stages.length > 1
+                    ? `, then _stage2 ... _stage${stages.length}.safetensors`
+                    : ""}
                 </code>
               </>
             )}
@@ -480,14 +502,13 @@ export default function Train({
           onDelete={() => selectedPreset && deletePreset(selectedPreset)}
         />
 
-        <TrainRuns
-          runs={runs}
-          runPlans={runPlans}
-          repeats={advanced.repeats}
+        <TrainStages
+          stages={stages}
+          stagePlans={stagePlans}
           optimizer={advanced.optimizer}
-          onUpdate={updateRun}
-          onRemove={(id) => setRuns((rs) => rs.filter((x) => x.id !== id))}
-          onAdd={addRun}
+          onUpdate={updateStage}
+          onRemove={(id) => setStages((ss) => ss.filter((x) => x.id !== id))}
+          onAdd={addStage}
         />
 
         <button
@@ -551,8 +572,8 @@ export default function Train({
         >
           {starting
             ? "Starting…"
-            : runs.length > 1
-              ? `Start training (${runs.length} runs)`
+            : stages.length > 1
+              ? `Start training (${stages.length} stages)`
               : "Start training"}
         </button>
       </div>

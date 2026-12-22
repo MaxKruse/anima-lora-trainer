@@ -24,7 +24,7 @@ class Job:
     label: str
     dataset: str
     training_type: str
-    lora_names: list[str]  # cancel-file names (base output plus each run label)
+    lora_names: list[str]  # cancel-file names (the base output name)
     command: list[str]
     request: dict | None = None  # TrainRequest payload of a training start
     # Latest parsed model download progress (0.15); see job_progress.py.

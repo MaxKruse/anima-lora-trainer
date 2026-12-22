@@ -218,7 +218,7 @@ def test_load_records_rewrites_interrupted_record_as_terminal(tmp_path):
     interrupted failed job on load, preserving its request and log_file: the
     disk state agrees with the surface state and a later restart keeps the
     same terminal timestamp instead of re-detecting the interruption."""
-    request = {"dataset": "sample", "type": "character", "runs": []}
+    request = {"dataset": "sample", "type": "character", "stages": []}
     stuck = _job(id="train-killed", label="Killed (character)", request=request)
     stuck.note_transition("running")
     path = job_records.write_record(

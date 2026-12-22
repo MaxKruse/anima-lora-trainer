@@ -82,15 +82,17 @@ Examples:
     )
 
     parser.add_argument(
-        "--run-plan",
+        "--stage-plan",
         type=str,
         default=None,
         help=(
-            'JSON plan for independent A/B/C... runs: {"runs": [{"label": "A", '
-            '"max_steps": 400, "learning_rate": 0.0002}, ...]}. Each run is one '
-            "training run; labels default to A, B, C.... Multiple runs "
-            "land in out/<Name>-<Label>.safetensors and existing outputs are skipped. "
-            "Conflicts with --lr/--max-steps (the plan defines these per run)."
+            'JSON plan for sequential stages: {"stages": [{"max_steps": 400, '
+            '"learning_rate": 0.0002}, ...]}. All stages continue training the same '
+            "LoRA with the carried optimizer state; max_steps is the extra steps a "
+            "stage adds and learning_rate optionally resets the launch LR at the "
+            "stage start. Stage 1 saves out/<Name>.safetensors, stage N (N>=2) "
+            "out/<Name>_stageN.safetensors. Conflicts with --lr/--max-steps "
+            "(the plan defines these per stage)."
         ),
     )
 

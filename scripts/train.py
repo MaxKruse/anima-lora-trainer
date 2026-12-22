@@ -12,9 +12,7 @@ Usage:
 
 import json
 import logging
-import math
 import os
-import re
 import sys
 import time
 import traceback
@@ -56,10 +54,16 @@ from scripts.constants import (  # noqa: E402
     IMAGE_EXTENSIONS,
     model_paths,
 )
-from scripts.naming import (  # noqa: E402
-    PLAN_RUN_LABELS,
-    RUN_LABEL_PATTERN,
+from scripts.stage_plan import (  # noqa: E402
+    build_stage_phases,
+    parse_stage_plan,
+    resolve_stages,
+    stage_index_for_step,
+    stage_names,
+    stage_output_name,
+    total_steps,
 )
+from scripts.stage_training import make_stage_trainer  # noqa: E402
 from scripts.dataset_toml import (  # noqa: E402
     discover_subsets,
     generate_dataset_toml,
@@ -185,8 +189,12 @@ def _build_config_from_params(params: dict[str, Any], training_type: str) -> dic
         "batch_size": params.get("batch_size"),
         "max_steps": effective_steps,
         "max_steps_auto": params.get("max_steps") is None,
-        "phases": build_training_phases(
-            training_type, batch_size, effective_steps, params.get("learning_rate")
+        "phases": (
+            build_stage_phases(params["stages"])
+            if params.get("stages")
+            else build_training_phases(
+                training_type, batch_size, effective_steps, params.get("learning_rate")
+            )
         ),
         "optimizer": params.get("optimizer"),
         "scheduler": params.get("scheduler"),
@@ -483,6 +491,7 @@ def run_single_training(
     )[0]
     total_steps = phase["steps"]
 
+    stages = params.get("stages") or []
     manifest: dict[str, Any] = {
         "schema_version": JOB_MANIFEST_SCHEMA_VERSION,
         "jobId": job_id,
@@ -491,7 +500,7 @@ def run_single_training(
         "params": {k: v for k, v in params.items() if k != "output_dir"},
         "output_dir": str(output_dir),
         "phase": 0,
-        "phase_count": 1,
+        "phase_count": len(stages) or 1,
         "current_step": 0,
         "total_steps": total_steps,
         "avg_loss": None,
@@ -563,8 +572,9 @@ def run_single_training(
     tb_logs_dir = output_dir / ".tb_logs"
     phase_tb_dir = tb_logs_dir / "phase1"
     lora_name = params["lora_name"]
+    output_name = params.get("output_name", lora_name)
     keep_points = relative_keep_points(total_steps, 0, total_steps)
-    final_model = output_dir / f"{lora_name}.safetensors"
+    final_model = output_dir / f"{output_name}.safetensors"
     tb_phases: list[tuple[Path, int]] = []
     checkpoint_active = False
 
@@ -573,6 +583,14 @@ def run_single_training(
         current_step = step
         if hasattr(bar, "format_dict") and "avr_loss" in bar.format_dict:
             avg_loss = round(float(bar.format_dict["avr_loss"]), 6)
+        if stages:
+            stage_index = stage_index_for_step(stages, step)
+            if stage_index != manifest["phase"]:
+                manifest["phase"] = stage_index
+                manifest["current_step"] = current_step
+                manifest["total_steps"] = total_steps
+                manifest["avg_loss"] = avg_loss
+                write_json(manifest_path, manifest)
         if step % 20 == 0 and step > 0:
             manifest["current_step"] = current_step
             manifest["total_steps"] = total_steps
@@ -596,17 +614,17 @@ def run_single_training(
             tb_phases.append((phase_tb_dir, 0))
             _reset_kohya_global_state()
             args = _build_kohya_args(
-                params, phase, lora_name, keep_points, kohya_parser, phase_tb_dir
+                params, phase, output_name, keep_points, kohya_parser, phase_tb_dir
             )
             train_util.verify_command_line_training_args(args)
             if hasattr(args, "attn_mode") and args.attn_mode == "sdpa":
                 args.attn_mode = "torch"
 
             checkpoint_active = True
-            trainer = AnimaNetworkTrainer()
+            trainer = make_stage_trainer(stages) if stages else AnimaNetworkTrainer()
             trainer.train(args)
             del trainer
-            _cleanup_extra_checkpoints(output_dir, lora_name, set(keep_points))
+            _cleanup_extra_checkpoints(output_dir, output_name, set(keep_points))
             checkpoint_active = False
             if final_model.exists():
                 logger.info("Final model saved: %s", final_model.name)
@@ -620,7 +638,7 @@ def run_single_training(
     finally:
         if checkpoint_active:
             try:
-                _cleanup_extra_checkpoints(output_dir, lora_name, set(keep_points))
+                _cleanup_extra_checkpoints(output_dir, output_name, set(keep_points))
             except Exception:
                 pass
 
@@ -659,98 +677,40 @@ def run_single_training(
 
 
 # ── CLI main ─────────────────────────────────────────────────────────────
-def _parse_run_plan(raw: str) -> list[dict[str, Any]]:
-    """Parse independent runs with optional per-run steps and launch LR."""
+def _parse_stage_plan(raw: str) -> list[dict[str, Any]]:
+    """Parse and validate a --stage-plan JSON string."""
     try:
-        plan = json.loads(raw)
-    except json.JSONDecodeError as e:
-        raise SystemExit(f"ERROR: --run-plan is not valid JSON: {e}")
-    if (
-        not isinstance(plan, dict)
-        or not isinstance(plan.get("runs"), list)
-        or not plan["runs"]
-    ):
-        raise SystemExit(
-            'ERROR: --run-plan must be {"runs": [ {...}, ... ]} with at least one run.'
-        )
-    runs: list[dict[str, Any]] = []
-    labels: set[str] = set()
-    allowed = {"label", "max_steps", "learning_rate"}
-    for i, run in enumerate(plan["runs"]):
-        if not isinstance(run, dict):
-            raise SystemExit(f"ERROR: run {i + 1} in --run-plan must be an object.")
-        unknown = set(run) - allowed
-        if unknown:
-            raise SystemExit(
-                f"ERROR: run {i + 1} has unsupported field(s): {', '.join(sorted(unknown))}."
-            )
-        label = run.get("label")
-        if label is not None:
-            label = str(label).strip()
-            if not label:
-                raise SystemExit(f"ERROR: run {i + 1} has an empty label.")
-        else:
-            label = PLAN_RUN_LABELS[i] if i < len(PLAN_RUN_LABELS) else str(i + 1)
-        if label in labels:
-            raise SystemExit(f"ERROR: duplicate run label {label!r} in --run-plan.")
-        if not re.fullmatch(RUN_LABEL_PATTERN, label):
-            raise SystemExit(
-                f"ERROR: run label {label!r} must match {RUN_LABEL_PATTERN} "
-                "(no path separators or dots)."
-            )
-        labels.add(label)
-        clean: dict[str, Any] = {"label": label}
-        steps = run.get("max_steps")
-        if steps is not None:
-            if isinstance(steps, bool) or not isinstance(steps, int) or steps < 1:
-                raise SystemExit(f"ERROR: run {label!r}: max_steps must be a positive integer.")
-            clean["max_steps"] = steps
-        lr = run.get("learning_rate")
-        if lr is not None:
-            if (
-                isinstance(lr, bool)
-                or not isinstance(lr, (int, float))
-                or lr <= 0
-                or not math.isfinite(lr)
-            ):
-                raise SystemExit(
-                    f"ERROR: run {label!r}: learning_rate must be a finite positive number."
-                )
-            clean["learning_rate"] = float(lr)
-        runs.append(clean)
-    return runs
+        return parse_stage_plan(raw)
+    except ValueError as e:
+        raise SystemExit(f"ERROR: {e}") from None
 
 
-def _plan_run_specs(
-    lora_name: str, runs: list[dict[str, Any]]
-) -> list[dict[str, Any]]:
-    """Build flat output specs for independent single-run entries."""
-    names = (
-        [lora_name]
-        if len(runs) == 1
-        else [f"{lora_name}-{run['label']}" for run in runs]
+def _apply_stage_plan_args(
+    args: Any,
+    training_type: str,
+    lora_name: str,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """Resolve a stage plan onto the parsed type defaults."""
+    raw = _parse_stage_plan(args.stage_plan)
+    default_steps = calculate_max_steps(params.get("batch_size", 4), training_type)
+    stages = resolve_stages(
+        raw,
+        default_steps=default_steps,
+        base_learning_rate=params["learning_rate"],
     )
-    return [
-        {
-            "dir": ".",
-            "name": name,
-            "overrides": {
-                k: run[k] for k in ("max_steps", "learning_rate") if k in run
-            },
-            "work_dir": ".work" if len(runs) == 1 else f".work/{run['label']}",
-        }
-        for name, run in zip(names, runs)
-    ]
-
-
-def _describe_run(spec: dict[str, Any]) -> str:
-    """Short identity line for a run in the log."""
-    return " ".join(f"{k}={v}" for k, v in spec["overrides"].items()) or "defaults"
+    for i, stage in enumerate(stages):
+        stage["name"] = stage_output_name(lora_name, i)
+    params["max_steps"] = total_steps(stages)
+    params["learning_rate"] = stages[0]["learning_rate"]
+    params["stages"] = stages
+    params["output_name"] = stages[-1]["name"]
+    return params
 
 
 def _check_plan_args(args: Any) -> None:
-    """Reject flat step/LR flags that conflict with a run plan."""
-    if args.run_plan is None:
+    """Reject flat step/LR flags that conflict with a stage plan."""
+    if args.stage_plan is None:
         return
     conflicts = []
     if args.max_steps is not None:
@@ -759,47 +719,40 @@ def _check_plan_args(args: Any) -> None:
         conflicts.append("--lr/--learning-rate")
     if conflicts:
         raise SystemExit(
-            "ERROR: --run-plan defines these per run; also passing "
-            + ", ".join(conflicts)
-            + " is ambiguous. Remove the flag(s)."
+            "ERROR: --stage-plan defines steps and learning rate per stage; "
+            "also passing " + ", ".join(conflicts) + " is ambiguous. "
+            "Remove the flag(s)."
         )
-    _parse_run_plan(args.run_plan)
-
-
-def _apply_run_overrides(
-    params: dict[str, Any], overrides: dict[str, Any]
-) -> dict[str, Any]:
-    """Merge per-run overrides onto parsed params (None values skipped)."""
-    return {**params, **{k: v for k, v in overrides.items() if v is not None}}
+    _parse_stage_plan(args.stage_plan)
 
 
 def _run_training(args: Any, dataset_path: Path, lora_name: str, training_type: str) -> None:
-    """Execute one run or a plan of independent single-run entries."""
+    """Execute one training job (a single run or a stage plan)."""
     output_base = build_output_dir(str(dataset_path), args.output)
     output_base.mkdir(parents=True, exist_ok=True)
     img_dir = get_dataset_img_dir(str(dataset_path))
+    params = parse_params(args, training_type)
+    if args.stage_plan is not None:
+        _apply_stage_plan_args(args, training_type, lora_name, params)
+    _run_single(args, img_dir, output_base, lora_name, training_type, params)
 
-    if args.run_plan is not None:
-        specs = _plan_run_specs(lora_name, _parse_run_plan(args.run_plan))
-    else:
-        specs = [{"dir": ".", "name": lora_name, "overrides": {}, "work_dir": ".work"}]
 
-    for i, spec in enumerate(specs, start=1):
-        if len(specs) > 1:
-            logger.info(
-                "Run %d/%d: %s -> out/%s/%s",
-                i, len(specs), _describe_run(spec), spec["dir"], spec["name"],
-            )
-        _run_single(
-            args,
-            img_dir,
-            output_base / spec["dir"],
-            spec["name"],
-            training_type,
-            spec["overrides"],
-            skip_existing=len(specs) > 1,
-            work_dir_name=spec.get("work_dir"),
-        )
+def _publish_stage_outputs(
+    out_dir: Path, work_dir: Path, img_dir: str, names: list[str]
+) -> list[Path]:
+    """Swap metadata and copy every completed stage LoRA to the output dir."""
+    sources = [work_dir / f"{name}.safetensors" for name in names]
+    sources = [src for src in sources if src.exists()]
+    if not sources:
+        return []
+    swap_metadata_on_all(str(work_dir), str(img_dir))
+    copied: list[Path] = []
+    for src in sources:
+        dest = out_dir / src.name
+        dest.write_bytes(src.read_bytes())
+        copied.append(dest)
+        logger.info("Copied stage model: %s", dest.name)
+    return copied
 
 
 def _run_single(
@@ -808,29 +761,21 @@ def _run_single(
     out_dir: Path,
     lora_name: str,
     training_type: str,
-    overrides: dict[str, Any],
-    skip_existing: bool = False,
-    work_dir_name: str | None = None,
+    params: dict[str, Any],
 ) -> None:
-    """Execute one independent training run."""
+    """Execute one training job (single run or stage plan)."""
     out_dir.mkdir(parents=True, exist_ok=True)
+    stages = params.get("stages")
+    output_name = params.get("output_name", lora_name)
 
-    # Abort if the final model already exists at the output path (in a multi-run
-    # job a completed run is skipped instead, so re-running resumes).
-    existing_model = out_dir / f"{lora_name}.safetensors"
+    # Abort if the final model already exists at the output path.
+    existing_model = out_dir / f"{output_name}.safetensors"
     if existing_model.exists():
-        if skip_existing:
-            logger.info("Skipping %s: model already exists (%s)",
-                        lora_name, existing_model)
-            return
         print(f"ERROR: Output model already exists: {existing_model}", file=sys.stderr)
         print("  Remove the existing file, or run with a different LoRA name.", file=sys.stderr)
         sys.exit(1)
 
-    # Run-plan entries need separate manifests even though outputs stay flat.
-    work_dir = out_dir / (work_dir_name or ".work")
-
-    params = _apply_run_overrides(parse_params(args, training_type), overrides)
+    work_dir = out_dir / ".work"
     params.update({
         "lora_name": lora_name,
         "training_images": str(img_dir),
@@ -855,33 +800,48 @@ def _run_single(
         batch_size, training_type
     )
     params["max_steps"] = effective_steps
-    logger.info(
-        "Starting %s training: %s (dim=%d, lr=%.6g, steps=%d, bs=%d)",
-        training_type, lora_name,
-        params.get("network_dim", 8),
-        params.get("learning_rate", 0.0002),
-        effective_steps,
-        batch_size,
-    )
-    logger.info(
-        "  %s: one run; LR self-adapting; scheduler disabled",
-        params.get("optimizer", "Automagic3"),
-    )
-    logger.info("  training run: %d steps @ lr=%.6g", effective_steps, params["learning_rate"])
+    if stages:
+        logger.info(
+            "Starting %s training: %s (dim=%d, optimizer=%s, stages=%d, steps=%d, bs=%d)",
+            training_type, lora_name,
+            params.get("network_dim", 8),
+            params.get("optimizer", "Automagic3"),
+            len(stages),
+            effective_steps,
+            batch_size,
+        )
+        for i, stage in enumerate(stages, start=1):
+            logger.info(
+                "  stage %d/%d: +%d steps (total %d), learning rate %.6g",
+                i, len(stages), stage["steps"], stage["cumulative_step"],
+                stage["learning_rate"],
+            )
+    else:
+        logger.info(
+            "Starting %s training: %s (dim=%d, lr=%.6g, steps=%d, bs=%d)",
+            training_type, lora_name,
+            params.get("network_dim", 8),
+            params.get("learning_rate", 0.0002),
+            effective_steps,
+            batch_size,
+        )
+        logger.info(
+            "  %s: one run; LR self-adapting; scheduler disabled",
+            params.get("optimizer", "Automagic3"),
+        )
+        logger.info("  training run: %d steps @ lr=%.6g", effective_steps, params["learning_rate"])
 
     result = run_single_training(params, work_dir, lora_name)
+    names = stage_names(lora_name, stages) if stages else [lora_name]
+    copied = _publish_stage_outputs(out_dir, work_dir, str(img_dir), names)
+
     if result["status"] == "completed":
-        # Swap tag-frequency metadata with clean .tags data (all .safetensors files)
-        swap_metadata_on_all(str(work_dir), str(img_dir))
-
-        # Copy final model from work dir to the run's output dir
-        final_model = work_dir / f"{lora_name}.safetensors"
-        if final_model.exists():
-            dest = out_dir / f"{lora_name}.safetensors"
-            dest.write_bytes(final_model.read_bytes())
-            logger.info("Copied final model: %s", dest.name)
-
-        print(f"\n\u2713 Training completed -> {out_dir / (lora_name + '.safetensors')}")
+        final_path = out_dir / f"{output_name}.safetensors"
+        if copied:
+            print(f"\n\u2713 Training completed -> {final_path}")
+        else:
+            print(f"\n\u2713 Training completed, but no model was written to {final_path}",
+                  file=sys.stderr)
 
         # Write reproducibility config artifact
         _write_training_config(out_dir, lora_name, params, training_type)
@@ -924,7 +884,7 @@ def main() -> None:
     parser = build_parser()
     args = parser.parse_args()
 
-    # Reject conflicting run-plan arguments before anything else.
+    # Reject conflicting stage-plan arguments before anything else.
     _check_plan_args(args)
 
     # Validate mode

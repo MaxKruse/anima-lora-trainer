@@ -99,7 +99,7 @@ Dataset folder layout:
 | `img/` | Training images and matching `.txt` captions; optional `.tags` files. Immediate subfolders are training subsets. |
 | `downloads/` | Downloader output plus `download_job.json` (live status). |
 | `out/` | Results: `<Name>.safetensors` final models, `<Name>_training_chart.png`, `<Name>_training_config.json` and `training_config.json`, `.validation.json`, and `.work/`. |
-| `out/.work/` | Work dir for a single run: `dataset.toml`, `job_manifest.json`, `.tb_logs/phase1/`, `training-data.zip`, checkpoints `<Name>-step<8 digits>.safetensors` (50%, 75%, 100% of the budget), and the work-dir final model. Run plans use `out/.work/<Label>/`. |
+| `out/.work/` | Work dir for a training job: `dataset.toml`, `job_manifest.json`, `.tb_logs/phase1/`, `training-data.zip`, checkpoints `<Name>-step<8 digits>.safetensors` (50%, 75%, 100% of the budget), and the work-dir final model. All stages of a stage plan share this one work dir; intermediate stage LoRAs are saved as `<Name>.safetensors`, `<Name>_stage2.safetensors`, ... |
 | `.scratch/` | `unique_frames`: `frames/`, `index.csv`, `survivors.csv`, `manifest.csv`, `contact_sheet.png`. `crop_sweep`: `crops.csv`, `fullres/` (originals), `dropped/`. |
 | `.trash/` | Restorable `batch-<YYYYmmdd-HHMMSS>-<hex6>/` folders with `manifest.json` (section 6). |
 
@@ -170,10 +170,10 @@ config location uses `<repo>/presets.json`. File shape:
     {"schema_version": 1, "presets": [Preset, ...]}
 
 `Preset` is `{"name": string, "type": "character" | "style" | "concept",
-"advanced": object, "runs": [object, ...]}`. The API GET/PUT shape is only
+"advanced": object, "stages": [object, ...]}`. The API GET/PUT shape is only
 `{"presets": [...]}`; `schema_version` is not exposed through the API.
 Validation: `name` 1-128 characters and unique (duplicates and blank names
-are 400s), `type` is the literal choice, `advanced` is a dict, `runs` is a
+are 400s), `type` is the literal choice, `advanced` is a dict, `stages` is a
 list of dicts, and unknown top-level or preset keys are 422s (schemas use
 `extra="forbid"`). PUT replaces the whole list and writes atomically.
 Reading tolerates a missing/corrupt file (empty list), a file without
@@ -190,11 +190,10 @@ Source: [scripts/train.py](../scripts/train.py),
 [scripts/validation_marker.py](../scripts/validation_marker.py),
 [tests/test_train_phase_wiring.py](../tests/test_train_phase_wiring.py).
 
-`training_config.json` is written after a successful run as
+`training_config.json` is written after a successful training job as
 `out/<Name>_training_config.json` and, for compatibility, as
-`out/training_config.json` (same content; in a multi-run plan each run
-writes its own `<Name>-<Label>_training_config.json` while the shared
-`training_config.json` holds the last run's config). Top-level fields:
+`out/training_config.json` (same content; one config per job, including a
+multi-stage chain). Top-level fields:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -208,9 +207,11 @@ writes its own `<Name>-<Label>_training_config.json` while the shared
 | `params` | object | Effective parameters (below) |
 
 `params` fields: `training_type`, `network_dim`, `network_alpha`,
-`learning_rate`, `batch_size`, `max_steps`, `max_steps_auto` (bool),
-`phases` (one entry: `{steps, learning_rate, init_from_previous: false,
-scheduler: "constant"}`), `optimizer` (`Automagic3` or `Automagic5`),
+`learning_rate`, `batch_size`, `max_steps` (total budget across all stages),
+`max_steps_auto` (bool), `phases` (one entry per stage: `{steps,
+learning_rate, init_from_previous, scheduler: "constant"}`, where `steps` is
+that stage's extra steps, `learning_rate` its configured rate, and
+`init_from_previous` is true after the first stage), `optimizer` (`Automagic3` or `Automagic5`),
 `scheduler`
 (`constant`), `resolution`, `compile`, `mixed_precision`,
 `timestep_sampling`, `gradient_checkpointing`, `cache_latents`,
@@ -220,15 +221,17 @@ scheduler: "constant"}`), `optimizer` (`Automagic3` or `Automagic5`),
 `rebalance_buckets`, `bucket_dominance_threshold`,
 `bucket_rebalance_max_aug`, `bucket_rebalance_seed`.
 
-Outputs and naming: a single run writes `out/<Name>.safetensors`,
+Outputs and naming: a single-stage job writes `out/<Name>.safetensors`,
 `out/<Name>_training_chart.png` and the configs; checkpoints kept are at
-50%, 75% and 100% of the budget in the work dir, and the final model is
-copied from the work dir to `out/`. A run plan with several entries writes
-flat `out/<Name>-<Label>.safetensors` files (each with its own
-`.work/<Label>/` and per-run config) and skips entries whose final model
-already exists. A single run aborts if the final model exists (exit 1). An
-incomplete run restarts from scratch (`save_state=False`; no checkpoint
-resume). Auto repeats: `ceil(max_steps * batch_size / num_images)`; steps
+50%, 75% and 100% of the total budget in the work dir, and the final stage
+model is copied from the work dir to `out/`. A stage plan trains one LoRA
+continuously through all stages (weights and optimizer state carry over):
+stage 1 saves `out/<Name>.safetensors`, stage N (N >= 2) saves
+`out/<Name>_stageN.safetensors`; every completed stage output is copied to
+`out/` even when a later stage fails. The job aborts if its final stage
+output already exists (exit 1). An incomplete job restarts from scratch
+(`save_state=False`; no checkpoint resume). Auto repeats:
+`ceil(max_steps * batch_size / num_images)` with `max_steps` the total; steps
 scale from the bs=4 defaults by `{4: 1.0, 3: 1.35, 2: 2.0, 1: 4.0}`
 (unknown batch sizes use 1.0). Full training-type defaults are in the root
 [AGENTS.md](../AGENTS.md).
@@ -244,8 +247,8 @@ every 20 steps and in the final block; `schema_version: 1`):
 | `status` | string | `running`, `completed`, `failed` or `cancelled` |
 | `params` | object | Training params (all params except `output_dir`) |
 | `output_dir` | string | Work dir |
-| `phase` | integer | `0` |
-| `phase_count` | integer | `1` |
+| `phase` | integer | Active stage index (0-based; `0` for a single-stage job) |
+| `phase_count` | integer | Stage count (`1` for a single-stage job) |
 | `current_step` | integer | Latest reported step |
 | `total_steps` | integer | Budget |
 | `avg_loss` | number or null | Latest average loss |
@@ -295,7 +298,7 @@ Persisted record at `<jobs>/<job-id>.json` (`schema_version: 1`):
 | `label` | string | Display label; interrupting adds `(interrupted)` |
 | `dataset` | string | Dataset name, or `""` for models |
 | `training_type` | string | Training type or `""` |
-| `lora_names` | list of string | Cancel-file stems for training (base name + run labels); `[]` otherwise |
+| `lora_names` | list of string | Cancel-file stems for training (the base name); `[]` otherwise |
 | `command` | list of string | Full argv |
 | `request` | object or null | Saved `TrainRequest` (training only) |
 | `progress` | object or null | Model download progress `{label, done_bytes, total_bytes, speed_bytes_per_s, percent}` |
@@ -324,8 +327,8 @@ behind `[... earlier output truncated ...]`). Retention: 200 records and
 protected, cancel files are never touched, and orphan logs are only evicted
 as a last resort for the size cap.
 
-Cancel files: training writes `<lora-name>.cancel` for the base output and
-every run-plan label (the trainer polls these); prep, dataset download and
+Cancel files: training writes `<lora-name>.cancel` for the base output
+(all stages run under that one name); prep, dataset download and
 base-model jobs write `<job-id>.cancel` (children see `ANIMA_STUDIO_JOB_ID`).
 The watcher waits 20s for cooperative Python children and at most 2s for
 the Rust sidecars, then tree-kills. Cancel returns false for terminal and
@@ -410,7 +413,7 @@ python scripts/train.py` or the `lora-train` console script.
 | `--validate` | off | Validate the dataset and exit: 0 valid (warnings allowed), 1 hard errors |
 | `--name`, `-n` | derived from dataset folder | Output stem; derivation is `CamelCase` + `-Anima` / `-Style-Anima` / `-Concept` |
 | `--output`, `-o` | `<dataset>/out` | Output base directory |
-| `--run-plan` | none | JSON independent runs (see below); conflicts with `--max-steps` and `--lr`/`--learning-rate` |
+| `--stage-plan` | none | JSON sequential stages (see below); conflicts with `--max-steps` and `--lr`/`--learning-rate` |
 | `--network-dim` | 8 / 16 / 4 by type | Integer >= 1 |
 | `--alpha`, `-a` | `1` | Finite positive float |
 | `--learning-rate`, `--lr` | 0.0002 / 0.0001 / 0.0002 | Finite positive float (launch LR of the selected optimizer) |
@@ -433,21 +436,24 @@ python scripts/train.py` or the `lora-train` console script.
 | `--bucket-rebalance-seed` | `42` | RNG seed for rebalance crops |
 | `--compile` | off | Opt-in per-block `torch.compile` |
 
-Run plans: `{"runs": [{"label"?: string, "max_steps"?: integer,
-"learning_rate"?: number}]}`. At least one run is required; every entry is
-an object; only those three fields are allowed. Labels default to A, B, C...
-then `27`, `28`, ... (`PLAN_RUN_LABELS` in
-[scripts/naming.py](../scripts/naming.py)) and must match
-`[A-Za-z0-9_-]{1,16}`; duplicate labels are rejected. `max_steps` must be a
-positive integer and `learning_rate` a finite positive number (bools are
-rejected). Flat `--max-steps` or `--lr` together with `--run-plan` is
-ambiguous and exits 1. One entry keeps the plain `<Name>` output; several
-entries produce `out/<Name>-<Label>.safetensors` and skip existing outputs.
-Run plan parse/validation errors exit 1 with `ERROR: ...`.
+Stage plans: `{"stages": [{"max_steps"?: integer, "learning_rate"?: number}]}`.
+At least one stage is required; every entry is an object; only those two
+fields are allowed (no labels or other fields). All stages train the same
+LoRA continuously in one job, carrying the LoRA weights and optimizer state
+across stage boundaries. `max_steps` is the number of *extra* steps that stage
+adds on top of the previous stage (missing: the type/batch-size default
+budget); it must be a positive integer. `learning_rate` is optional, a finite
+positive number (bools are rejected); when set on a later stage it resets the
+optimizer's live learning rate to that value at the stage boundary (the
+adaptive optimizer state is kept), and when omitted the stage inherits the
+previous stage's configured rate. Flat `--max-steps` or `--lr` together with
+`--stage-plan` is ambiguous and exits 1. The first stage saves
+`out/<Name>.safetensors`; stage N (N >= 2) saves
+`out/<Name>_stageN.safetensors`. Stage plan parse/validation errors exit 1
+with `ERROR: ...`.
 
 Naming rules ([scripts/naming.py](../scripts/naming.py)):
-`LORA_NAME_PATTERN = [A-Za-z0-9_-]{1,64}` for API-supplied LoRA names,
-`RUN_LABEL_PATTERN = [A-Za-z0-9_-]{1,16}` for run labels, and
+`LORA_NAME_PATTERN = [A-Za-z0-9_-]{1,64}` for API-supplied LoRA names, and
 `DATASET_NAME_PATTERN = [A-Za-z0-9_ -]{1,64}` for new dataset folders.
 Existing dataset folders are accepted as-is by the path guard; only the
 download flow restricts new names. The frontend mirrors these patterns
@@ -458,12 +464,12 @@ missing base models (listed as absolute paths from `ANIMA_MODELS_DIR` or the
 repo `models/`), an unvalidated/stale dataset, an existing output model, or
 a failed/cancelled training run exits 1. `--validate` exits 1 on hard errors
 (`img/` missing, no images, no captions) and 0 otherwise. Training refuses
-to start until `check_validation` passes (section 5). Overwrite protection:
-a single run aborts when `{name}.safetensors` exists at its output path;
-multiple run-plan entries skip complete outputs instead. Resume: a run is
-complete iff the final model exists in its output path; an incomplete run
-restarts from scratch (manifest status `running`/`failed`/`cancelled` logs a
-restart message).
+to start until `check_validation` passes (section 5). Overwrite protection: a
+job aborts when its final stage output exists at its output path
+(`<Name>.safetensors` for a single stage, the last `<Name>_stageN.safetensors`
+for a stage plan). Resume: a job is complete iff the final stage output
+exists; an incomplete job restarts from scratch (manifest status
+`running`/`failed`/`cancelled` logs a restart message).
 
 Utility CLI contracts ([README_SCRIPTS.md](../README_SCRIPTS.md)):
 `dedupe_images.py <dir> [--apply] [--trash] [--trash-dir DIR]
@@ -501,7 +507,7 @@ checks the version constants and documentation links.
 | training_config.json | `schema_version: 1` (`scripts.train.TRAINING_CONFIG_SCHEMA_VERSION`) | [train.py](../scripts/train.py) | [test_train_phase_wiring.py](../tests/test_train_phase_wiring.py) |
 | job_manifest.json | `schema_version: 1` (`scripts.train.JOB_MANIFEST_SCHEMA_VERSION`) | [train.py](../scripts/train.py) | [test_train_phase_wiring.py](../tests/test_train_phase_wiring.py), [test_backend_jobs.py](../tests/test_backend_jobs.py) |
 | Validation marker staleness | no schema_version (`dataset`, `fingerprint`) | [validation_marker.py](../scripts/validation_marker.py) | [test_validation_marker.py](../tests/test_validation_marker.py), [test_validation_dataset.py](../tests/test_validation_dataset.py) |
-| CLI flags and `--run-plan` | frozen with app version | [cli_args.py](../scripts/cli_args.py), [train.py](../scripts/train.py) | [test_cli_args.py](../tests/test_cli_args.py), [test_run_plan.py](../tests/test_run_plan.py), [test_train_phase_wiring.py](../tests/test_train_phase_wiring.py) |
+| CLI flags and `--stage-plan` | frozen with app version | [cli_args.py](../scripts/cli_args.py), [train.py](../scripts/train.py) | [test_cli_args.py](../tests/test_cli_args.py), [test_stage_plan.py](../tests/test_stage_plan.py), [test_stage_training.py](../tests/test_stage_training.py), [test_train_phase_wiring.py](../tests/test_train_phase_wiring.py) |
 | Backend API (38 routes) | frozen with app version | [main.py](../app/backend/main.py), [routers/](../app/backend/routers/) | [test_api_route_coverage.py](../tests/test_api_route_coverage.py) |
 | SSE streaming | frozen with app version | [jobs_api.py](../app/backend/routers/jobs_api.py), [job_runtime.py](../app/backend/job_runtime.py) | [test_backend_sse.py](../tests/test_backend_sse.py) |
 | Trash batches | frozen with app version | [trash.py](../scripts/trash.py) | [test_trash.py](../tests/test_trash.py), [test_backend_dataset_delete.py](../tests/test_backend_dataset_delete.py) |

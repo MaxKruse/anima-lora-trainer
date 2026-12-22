@@ -42,11 +42,11 @@ What already exists, so the milestones only list the gap.
 
 - **Workflow**: Download (Rust sidecar) -> prep stages (extract, cluster,
   materialize, dedupe, crop, enhance) -> validate -> train (Automagic3
-  default / Automagic5 experimental via the trainer CLI, independent A/B/C
-  run plans) -> live monitoring (SSE logs, loss/LR sparklines, cancel). One
+  default / Automagic5 experimental via the trainer CLI, sequential stage
+  plans) -> live monitoring (SSE logs, loss/LR sparklines, cancel). One
   GPU, one job at a time.
 - **Pages**: Datasets, Dataset detail (prep, validation, image grid,
-  lightbox caption editor, trained LoRAs), Download, Train (runs, advanced,
+  lightbox caption editor, trained LoRAs), Download, Train (stages, advanced,
   presets, live preview), Jobs. No Settings page and no onboarding flow.
 - **Backend**: FastAPI on `127.0.0.1:10200`, routes listed in
   `app/docs/backend.md`. Jobs live in memory; startup reconciles uncovered
@@ -491,7 +491,7 @@ Release checklist:
 Explicit non-goals, so scope does not creep:
 
 - Multi-GPU, parallel jobs, or a job queue beyond the existing sequential
-  run plans. One GPU, one job at a time stays.
+  stage plans. One GPU, one job at a time stays.
 - Optimizer, scheduler or strategy UI in the app. The app stays on the
   Automagic3 default; the trainer CLI offers the experimental
   `--optimizer automagic5` (vendored from ostris/ai-toolkit).

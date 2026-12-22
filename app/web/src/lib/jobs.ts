@@ -212,7 +212,7 @@ export function cancelJobCopy(job: JobView): string {
       );
     case "train":
       return (
-        "Stops the training run. Incomplete training is not kept and " +
+        "Stops the training job (all stages). Incomplete training is not kept and " +
         "restarts from scratch next time."
       );
     case "download":
@@ -258,7 +258,13 @@ export function jobStageLabel(job: JobView): string {
     case "train": {
       const active =
         job.runs.find((run) => run.status === "running") ?? job.runs[0];
-      return active ? `run ${active.name}: ${active.status}` : "training";
+      if (!active) return "training";
+      const count = Math.max(1, active.phase_count || 1);
+      const index = Math.min(
+        Math.max(Math.floor(active.phase || 0), 0),
+        count - 1,
+      );
+      return `stage ${index + 1}/${count}: ${active.status}`;
     }
     default:
       return job.kind || job.status;

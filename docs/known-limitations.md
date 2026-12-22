@@ -14,9 +14,9 @@ platform and GPU paths are in [release-checklist.md](release-checklist.md).
   when no GPU or driver is detected; training itself needs CUDA. CPU-only
   training is not supported.
 - **One GPU and one job at a time.** A second training job is rejected
-  while one is running. There is no job queue: independent A/B/C runs in a
-  run plan execute sequentially as one training job, and prep/download jobs
-  are not queued either.
+  while one is running. There is no job queue: the stages of a stage plan
+  execute sequentially in one training job continuing the same LoRA, and
+  prep/download jobs are not queued either.
 - **Windows long paths over 260 characters** require the OS
   `LongPathsEnabled` setting. Without it, deeply nested paths (including
   trash moves that lengthen a path) can fail.
@@ -62,9 +62,9 @@ platform and GPU paths are in [release-checklist.md](release-checklist.md).
 ## Training and workflow scope
 
 - **No training resume from checkpoints.** A run is complete only when its
-  final model exists. An incomplete run restarts from scratch; completed
-  run-plan entries are skipped on re-run. Checkpoints saved at 50% and 75%
-  are results/backups, not resume state.
+  final stage output exists. An incomplete job restarts from scratch; stage
+  outputs saved before a failure are results only, not resume state.
+  Checkpoints saved at 50% and 75% are results/backups, not resume state.
 - **No image generation, preview or inference** in the app. Anima Studio
   trains and manages results; a separate consumer owns generation.
 - **No captioning or model merging.** Captioning stays with external
@@ -89,7 +89,7 @@ The explicit non-goals from the roadmap (section 4), so scope does not
 creep:
 
 - Multi-GPU, parallel jobs, or a job queue beyond the existing sequential
-  run plans. One GPU, one job at a time stays.
+  stage plans. One GPU, one job at a time stays.
 - Scheduler or strategy UI in the app. The optimizer became selectable in
   the app after 1.0 (Train > advanced parameters: Automagic3 default,
   experimental Automagic5 via `--optimizer`, vendored from ostris/ai-toolkit);

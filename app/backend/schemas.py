@@ -5,7 +5,7 @@ import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from scripts.naming import DATASET_NAME_PATTERN, LORA_NAME_PATTERN, RUN_LABEL_PATTERN
+from scripts.naming import DATASET_NAME_PATTERN, LORA_NAME_PATTERN
 
 
 class ValidateRequest(BaseModel):
@@ -19,15 +19,11 @@ class CaptionRequest(BaseModel):
     caption: str
 
 
-class RunSpec(BaseModel):
-    """One independent run with optional step and launch-LR overrides."""
+class StageSpec(BaseModel):
+    """One continuation stage with optional extra-step and launch-LR overrides."""
 
     model_config = ConfigDict(extra="forbid")
 
-    # The label becomes <Name>-<Label> (cancel files, output dirs), so it
-    # must stay file-name-safe; the trainer's _parse_run_plan enforces the
-    # same charset.
-    label: str | None = Field(default=None, pattern=rf"^{RUN_LABEL_PATTERN}$")
     max_steps: int | None = Field(default=None, gt=0)
     learning_rate: float | None = None
 
@@ -58,8 +54,9 @@ class TrainRequest(BaseModel):
     no_cache_latents: bool = False
     # Plan-level optimizer choice; None keeps the trainer default (automagic3).
     optimizer: Literal["automagic3", "automagic5"] | None = None
-    # Independent A/B/C... runs. The flat lr/max_steps fields must be absent.
-    runs: list[RunSpec] = []
+    # Sequential continuation stages of one LoRA. The flat lr/max_steps
+    # fields must be absent when stages are present.
+    stages: list[StageSpec] = []
 
     @field_validator("lr", "alpha")
     @classmethod
@@ -134,7 +131,7 @@ class OpenUrlRequest(BaseModel):
 
 class PresetSpec(BaseModel):
     """One saved training preset. Draft-shaped (the client owns the
-    semantics of advanced/runs); the top level is strict so a drifted
+    semantics of advanced/stages); the top level is strict so a drifted
     payload fails loudly instead of storing junk."""
 
     model_config = ConfigDict(extra="forbid")
@@ -142,7 +139,7 @@ class PresetSpec(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     type: Literal["character", "style", "concept"]
     advanced: dict
-    runs: list[dict]
+    stages: list[dict]
 
 
 class PresetsRequest(BaseModel):

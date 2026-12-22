@@ -285,7 +285,7 @@ def save_preset_and_settings(base: str) -> None:
         "name": "restart-preset",
         "type": "character",
         "advanced": {"batch_size": "4", "rebalance": True},
-        "runs": [{"id": 1, "label": "A", "max_steps": "", "learning_rate": ""}],
+        "stages": [{"id": 1, "max_steps": "", "learning_rate": ""}],
     }
     status, body = http_json(base, "PUT", "/api/presets", {"presets": [preset]})
     assert status == 200, body

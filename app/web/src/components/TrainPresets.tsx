@@ -30,7 +30,7 @@ export default function TrainPresets({
           <option value="">load preset…</option>
           {presets.map((p) => (
             <option key={p.name} value={p.name}>
-              {p.name} ({p.runs.length} run{p.runs.length > 1 ? "s" : ""}, {p.type})
+              {p.name} ({p.stages.length} stage{p.stages.length > 1 ? "s" : ""}, {p.type})
             </option>
           ))}
         </select>
@@ -44,7 +44,7 @@ export default function TrainPresets({
           value={name}
           onChange={(e) => onNameChange(e.target.value)}
           aria-label="Preset name"
-          placeholder="preset name - saves type, runs and advanced params"
+          placeholder="preset name - saves type, stages and advanced params"
         />
         <button className="btn btn-sm" onClick={onSave}>
           Save

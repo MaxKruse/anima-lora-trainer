@@ -4,6 +4,19 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Training plans are now sequential stages (`--stage-plan` and the API
+  `stages` field) replacing the independent A/B/C `--run-plan` / `runs`
+  feature. All stages train the same LoRA in one continuous job: the LoRA
+  weights and optimizer state carry over, `max_steps` is the extra steps a
+  stage adds, and a later stage's `learning_rate` resets the optimizer's
+  live learning rate at the stage boundary. Stage 1 saves
+  `out/<Name>.safetensors` and stage N saves `out/<Name>_stageN.safetensors`.
+  Saved presets and drafts with the old `runs` shape are converted on load.
+
 ## [1.2.0] - 2026-12-22
 
 ### Added

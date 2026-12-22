@@ -330,7 +330,7 @@ def test_view_omits_log_lines(job_env):
 
 
 def test_view_exposes_saved_request(job_env):
-    request = {"dataset": "stub", "type": "character", "batch_size": 2, "runs": []}
+    request = {"dataset": "stub", "type": "character", "batch_size": 2, "stages": []}
     job = jm.Job(
         id="j-request", kind="train", label="Stub-Anima", dataset="stub",
         training_type="character", lora_names=["Stub-Anima"], command=["stub"],
@@ -387,12 +387,11 @@ def test_finalize_waits_for_output_reader(job_env):
     assert "late proof" in job.tail_lines()
 
 
-def test_train_lora_names_cover_plan_labels(job_env):
-    """Cancel files cover the base output and each independent run."""
-    # Run plan: explicit labels, one auto-assigned (B), charset-safe custom.
-    plan = json.dumps({"runs": [{"label": "A"}, {}, {"label": "C_1"}]})
-    names = jm._train_lora_names("character", "X-Anima", ["--run-plan", plan])
-    assert names == ["X-Anima", "X-Anima-A", "X-Anima-B", "X-Anima-C_1"]
+def test_train_lora_names_are_the_base_name(job_env):
+    """All stages run in one process under the base cancel-file name."""
+    plan = json.dumps({"stages": [{"max_steps": 400}, {"max_steps": 400}]})
+    names = jm._train_lora_names("character", "X-Anima", ["--stage-plan", plan])
+    assert names == ["X-Anima"]
     # The base name comes from the spawned args (--name), not the parameter.
     assert jm._train_lora_names("character", "Param", ["--name", "Arg"]) == ["Arg"]
     # Concept is one compact run, not a strategy sweep.
