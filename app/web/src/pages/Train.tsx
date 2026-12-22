@@ -14,6 +14,8 @@ import {
   buildTrainRequest,
   cloneStage,
   defaultAdvanced,
+  draftStages,
+  isTrainOptimizer,
   makeStage,
   normalizePreset,
   validateTrainDrafts,
@@ -33,9 +35,9 @@ interface StoredDraft {
   dataset?: string;
   type?: string;
   name?: string;
-  advanced?: Partial<AdvancedDraft>;
-  stages?: { max_steps?: string; learning_rate?: string }[];
-  runs?: { label?: string; max_steps?: string; learning_rate?: string }[];
+  advanced?: Partial<AdvancedDraft> & { optimizer?: unknown };
+  stages?: LegacyStage[];
+  runs?: LegacyStage[];
 }
 
 const PRESETS_KEY = "anima-studio:train-presets";
@@ -88,25 +90,25 @@ export default function Train({
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
 
+  const initialAdvanced = (initial?.advanced ?? {}) as Partial<AdvancedDraft> & {
+    optimizer?: unknown;
+  };
+  const legacyOptimizer = isTrainOptimizer(initialAdvanced.optimizer)
+    ? initialAdvanced.optimizer
+    : "automagic3";
+  const { optimizer: _legacyOptimizer, ...initialAdvancedRest } = initialAdvanced;
   const [advanced, setAdvanced] = useState<AdvancedDraft>(() => ({
     ...defaultAdvanced(),
-    ...(initial?.advanced ?? {}),
+    ...initialAdvancedRest,
   }));
-  const storedStages = Array.isArray(initial?.stages)
-    ? initial.stages
-    : Array.isArray(initial?.runs)
-      ? initial.runs
-      : [];
-  const [stages, setStages] = useState<StageDraft[]>(() =>
-    storedStages.length
-      ? storedStages.map((stage) =>
-          makeStage({
-            max_steps: String(stage?.max_steps ?? ""),
-            learning_rate: String(stage?.learning_rate ?? ""),
-          }),
-        )
-      : [makeStage()],
-  );
+  const [stages, setStages] = useState<StageDraft[]>(() => {
+    const stored = Array.isArray(initial?.stages)
+      ? initial.stages
+      : Array.isArray(initial?.runs)
+        ? initial.runs
+        : [];
+    return stored.length ? draftStages(stored, legacyOptimizer) : [makeStage()];
+  });
   const [defaults, setDefaults] = useState<TrainDefaults | null>(null);
   // Resolved plan preview per stage id (undefined = pending, null = failed).
   const [stagePlans, setStagePlans] = useState<
@@ -194,10 +196,7 @@ export default function Train({
       type,
       name,
       advanced,
-      stages: stages.map(({ max_steps, learning_rate }) => ({
-        max_steps,
-        learning_rate,
-      })),
+      stages: stages.map(({ id: _id, ...rest }) => rest),
     });
   }, [dataset, type, name, advanced, stages]);
 
@@ -273,10 +272,12 @@ export default function Train({
     setStages((ss) => ss.map((s) => (s.id === id ? { ...s, ...patch } : s)));
 
   const addStage = () =>
-    setStages((ss) => [
-      ...ss,
-      makeStage({ max_steps: ss[ss.length - 1]?.max_steps ?? "" }),
-    ]);
+    setStages((ss) => {
+      const last = ss[ss.length - 1];
+      if (!last) return [...ss, makeStage()];
+      const { id: _id, ...rest } = last;
+      return [...ss, makeStage(rest)];
+    });
 
   const switchType = (t: TrainType) => {
     setType(t);
@@ -367,7 +368,7 @@ export default function Train({
     }
     setStarting(true);
     setError(null);
-    // One stage uses the flat path; a stage plan is sent for 2+ stages.
+    // Every stage job carries the full per-stage optimizer/scheduler plan.
     try {
       const r = await api.startTrain(
         buildTrainRequest({ dataset, type, name, advanced, stages }),
@@ -505,7 +506,6 @@ export default function Train({
         <TrainStages
           stages={stages}
           stagePlans={stagePlans}
-          optimizer={advanced.optimizer}
           onUpdate={updateStage}
           onRemove={(id) => setStages((ss) => ss.filter((x) => x.id !== id))}
           onAdd={addStage}

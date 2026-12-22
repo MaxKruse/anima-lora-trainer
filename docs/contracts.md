@@ -209,11 +209,12 @@ multi-stage chain). Top-level fields:
 `params` fields: `training_type`, `network_dim`, `network_alpha`,
 `learning_rate`, `batch_size`, `max_steps` (total budget across all stages),
 `max_steps_auto` (bool), `phases` (one entry per stage: `{steps,
-learning_rate, init_from_previous, scheduler: "constant"}`, where `steps` is
-that stage's extra steps, `learning_rate` its configured rate, and
-`init_from_previous` is true after the first stage), `optimizer` (`Automagic3` or `Automagic5`),
-`scheduler`
-(`constant`), `resolution`, `compile`, `mixed_precision`,
+learning_rate, optimizer, scheduler, lr_warmup_steps, lr_decay_steps,
+lr_scheduler_num_cycles, lr_scheduler_power, lr_scheduler_timescale,
+lr_scheduler_min_lr_ratio, init_from_previous}`, where `steps` is that stage's
+extra steps, `learning_rate` its configured rate, and `init_from_previous` is
+true after the first stage), `optimizer` (`Automagic3`, `Automagic5`, `AdamW`
+or `AdamW8bit`), `scheduler`, `resolution`, `compile`, `mixed_precision`,
 `timestep_sampling`, `gradient_checkpointing`, `cache_latents`,
 `qwen_image_vae_2d`, `cache_text_encoder`, `caption_tag_dropout_rate`,
 `keep_tokens`, `repeats`, `repeats_auto`, `coverage_pair_meet_probability`,
@@ -225,7 +226,9 @@ Outputs and naming: a single-stage job writes `out/<Name>.safetensors`,
 `out/<Name>_training_chart.png` and the configs; checkpoints kept are at
 50%, 75% and 100% of the total budget in the work dir, and the final stage
 model is copied from the work dir to `out/`. A stage plan trains one LoRA
-continuously through all stages (weights and optimizer state carry over):
+continuously through all stages (weights always carry over; optimizer state
+carries over while the optimizer type is unchanged and starts fresh when it
+changes):
 stage 1 saves `out/<Name>.safetensors`, stage N (N >= 2) saves
 `out/<Name>_stageN.safetensors`; every completed stage output is copied to
 `out/` even when a later stage fails. The job aborts if its final stage
@@ -367,7 +370,7 @@ API route inventory (all 38 routes, pinned by
 | Health and capabilities | `GET /api/health` identity (`ok`, `service: "anima-studio"`, `version`, `pid`, `project_root`, `data_dir`, `datasets_dir`, `jobs_dir`; no torch/secrets); `GET /api/capabilities` sidecar snapshot `{sidecars, missing, sidecars_dir}`. |
 | Datasets (read, edit, validate) | `GET /api/datasets` list; `GET /api/datasets/{name}` scan; `GET /api/datasets/{name}/images`; `GET /api/datasets/{name}/file?p=`; `GET /api/datasets/{name}/caption?p=`; `POST /api/datasets/{name}/caption?p=` (`{caption}`, empty deletes); `POST /api/datasets/{name}/validate` (`{training_type, batch_size}`, rewrites the marker, answers `{valid, warnings, validation}`); `GET /api/datasets/{name}/storage`; `POST /api/datasets/{name}/open?p=`. |
 | Dataset lifecycle | `GET /api/datasets/{name}/cleanup-plan?target=`; `POST /api/datasets/{name}/cleanup` (409 active/unfinished, 404 nothing to clean); `GET /api/datasets/{name}/delete-plan`; `DELETE /api/datasets/{name}` (typed `confirm_name`, moves the folder to datasets-root `.trash`, 409 while referenced); `GET /api/datasets/{name}/dedupe-plan?target=`; `POST /api/datasets/{name}/restore-originals` (replaced crops go to `.trash`). |
-| Training, prep, download | `GET /api/defaults` one-phase plan preview; `POST /api/train` validation/readiness/one-GPU gated, optional `optimizer` (`automagic3`/`automagic5`, forwarded as `--optimizer`), stores the request for retry; `POST /api/jobs/{job_id}/retry-lower` half batch size for a failed OOM train job (`{job_id, batch_size, previous_batch_size}`, 404/400/409); `POST /api/prep` chained stages, eager preflight, sidecar stages 503 when absent; `POST /api/download` new dataset only (`DATASET_NAME_PATTERN`), 503 without the downloader, 400 with API-key instructions when `download.rule34_api_key`/`rule34_user_id` are missing, passes them to the downloader as environment variables, chains prep on success. |
+| Training, prep, download | `GET /api/defaults` one-phase plan preview; `POST /api/train` validation/readiness/one-GPU gated, optional plan-level `optimizer` (`automagic3`/`automagic5`/`adamw`/`adamw8bit`, forwarded as `--optimizer`), per-stage `stages[]` with steps, LR, optimizer, scheduler and scheduler parameters, stores the request for retry; `POST /api/jobs/{job_id}/retry-lower` half batch size for a failed OOM train job (`{job_id, batch_size, previous_batch_size}`, 404/400/409); `POST /api/prep` chained stages, eager preflight, sidecar stages 503 when absent; `POST /api/download` new dataset only (`DATASET_NAME_PATTERN`), 503 without the downloader, 400 with API-key instructions when `download.rule34_api_key`/`rule34_user_id` are missing, passes them to the downloader as environment variables, chains prep on success. |
 | Jobs | `GET /api/jobs?include_curves=`; `GET /api/jobs/{job_id}/log?tail=`; `POST /api/jobs/{job_id}/cancel` (409 when not running); `GET /api/jobs/{job_id}/stream` SSE replay/live stream. |
 | Settings, models, presets | `GET /api/settings` and `PUT /api/settings` (section 3, `restart_required`); `GET /api/preflight` eight checks (gpu, disk, uv, webview2, env, models, datasets, rule34) plus `ready`, `train_ready`, `train_blockers`; missing rule34 credentials are a warning with action `rule34-credentials`, not a training blocker, and are reported OK when the download sidecar is absent; `GET /api/about` app version, engine commit, Python, torch, `uv_lock`, `licenses`; `GET /api/update-check` `{current_version, latest_version, update_available, url, published_at, notes, checked_at, error}` (10-minute cache, failures 200 with `error`); `POST /api/open-url` strict `{url}`, allowlist `https://github.com/MaxKruse/anima-lora-trainer/releases` and subpaths plus the exact `https://rule34.xxx/index.php?page=account&s=options` page, no credentials/whitespace/`..`/`%2e`/backslash, answers `{opened: url}`, 400 otherwise; `GET /api/models` registry; `GET /api/models/hub` sizes/sha256 (cached, nulls offline); `POST /api/models/download` disk preflight then `models` job (409 if present/running); `GET /api/presets` and `PUT /api/presets` (section 4, strict shape 422s, duplicate/blank names 400). |
 | Diagnostics | `POST /api/diagnostics/export` builds the support bundle, answers `{path, bytes}` under `<data>/diagnostics/`. |
@@ -419,7 +422,7 @@ python scripts/train.py` or the `lora-train` console script.
 | `--learning-rate`, `--lr` | 0.0002 / 0.0001 / 0.0002 | Finite positive float (launch LR of the selected optimizer) |
 | `--batch-size`, `--bs` | `4` | Integer >= 1 |
 | `--max-steps`, `--ss` | auto from type and batch size | Integer >= 1 |
-| `--optimizer` | `automagic3` | Self-adapting optimizer: `automagic3` or the experimental `automagic5` (case-insensitive; any other type exits 2) |
+| `--optimizer` | `automagic3` | Optimizer: `automagic3`/`automagic5` (experimental), `adamw` or `adamw8bit` (case-insensitive; any other type exits 2) |
 | `--resolution` | `768` | Dataset bucket resolution; clamped to 768-1024 in `dataset.toml` |
 | `--repeats`, `-r` | auto | Integer >= 0; overrides `ceil(max_steps * batch_size / num_images)` |
 | `--mixed-precision` | `bf16` | Mixed precision value passed through |
@@ -436,17 +439,31 @@ python scripts/train.py` or the `lora-train` console script.
 | `--bucket-rebalance-seed` | `42` | RNG seed for rebalance crops |
 | `--compile` | off | Opt-in per-block `torch.compile` |
 
-Stage plans: `{"stages": [{"max_steps"?: integer, "learning_rate"?: number}]}`.
-At least one stage is required; every entry is an object; only those two
-fields are allowed (no labels or other fields). All stages train the same
-LoRA continuously in one job, carrying the LoRA weights and optimizer state
-across stage boundaries. `max_steps` is the number of *extra* steps that stage
+Stage plans: `{"stages": [{"max_steps"?: integer, "learning_rate"?: number,
+"optimizer"?: string, "scheduler"?: string, ...scheduler parameters}]}`.
+At least one stage is required; every entry is an object; only those fields
+(no labels) are allowed. All stages train the same LoRA continuously in one
+job. The LoRA weights always carry over; optimizer state carries over while
+the optimizer type is unchanged and starts fresh when it changes. `max_steps`
+is the number of *extra* steps that stage
 adds on top of the previous stage (missing: the type/batch-size default
 budget); it must be a positive integer. `learning_rate` is optional, a finite
 positive number (bools are rejected); when set on a later stage it resets the
-optimizer's live learning rate to that value at the stage boundary (the
-adaptive optimizer state is kept), and when omitted the stage inherits the
-previous stage's configured rate. Flat `--max-steps` or `--lr` together with
+optimizer's live learning rate to that value at the stage boundary, and when
+omitted the stage inherits the previous stage's configured rate. A stage may
+set `optimizer` to `automagic3`, `automagic5`, `adamw` or `adamw8bit` and
+(for AdamW stages) `scheduler` to one of `constant`,
+`constant_with_warmup`, `linear`, `cosine`, `cosine_with_restarts`,
+`polynomial`, `inverse_sqrt`, `cosine_with_min_lr` or
+`warmup_stable_decay`. Scheduler parameters are `lr_warmup_steps` and
+`lr_decay_steps` (whole steps, or a fraction of the stage's steps),
+`lr_scheduler_num_cycles`, `lr_scheduler_power`, `lr_scheduler_timescale` and
+`lr_scheduler_min_lr_ratio`. Optimizer and scheduler inherit from the previous
+stage when omitted; scheduler parameters use their defaults (`0`, `0`, `1`,
+`1`, none, and `0.1`/`0.0` for the min-lr schedulers) unless set. Self-adaptive
+optimizers ignore the scheduler. Each AdamW stage's scheduler runs over that
+stage's own steps and restarts at the stage boundary. `constant` does not
+accept a non-zero warmup. Flat `--max-steps` or `--lr` together with
 `--stage-plan` is ambiguous and exits 1. The first stage saves
 `out/<Name>.safetensors`; stage N (N >= 2) saves
 `out/<Name>_stageN.safetensors`. Stage plan parse/validation errors exit 1

@@ -172,9 +172,29 @@ export interface TrainDefaults {
 }
 
 /** One continuation stage of a staged training plan. */
+export type OptimizerName = "automagic3" | "automagic5" | "adamw" | "adamw8bit";
+export type SchedulerName =
+  | "constant"
+  | "constant_with_warmup"
+  | "linear"
+  | "cosine"
+  | "cosine_with_restarts"
+  | "polynomial"
+  | "inverse_sqrt"
+  | "cosine_with_min_lr"
+  | "warmup_stable_decay";
+
 export interface StageSpec {
   max_steps?: number | null;
   learning_rate?: number | null;
+  optimizer?: OptimizerName;
+  scheduler?: SchedulerName;
+  lr_warmup_steps?: number | null;
+  lr_decay_steps?: number | null;
+  lr_scheduler_num_cycles?: number | null;
+  lr_scheduler_power?: number | null;
+  lr_scheduler_timescale?: number | null;
+  lr_scheduler_min_lr_ratio?: number | null;
 }
 
 export interface TrainRequest {
@@ -190,8 +210,8 @@ export interface TrainRequest {
   compile?: boolean | null;
   no_gradient_checkpointing?: boolean;
   no_cache_latents?: boolean;
-  /** Plan-level optimizer; null keeps the trainer default (automagic3). */
-  optimizer?: "automagic3" | "automagic5" | null;
+  /** Plan-level legacy optimizer; stages carry their own optimizer. */
+  optimizer?: OptimizerName | null;
   /** Sequential continuation stages; only sent when there are 2+ stages. */
   stages: StageSpec[];
   // Flat single-stage fields; used when `stages` is empty.

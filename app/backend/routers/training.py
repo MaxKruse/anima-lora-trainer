@@ -17,6 +17,17 @@ router = APIRouter()
 
 # Flat fields a stage plan owns per stage (conflict-checked here).
 _PLAN_OWNED_FIELDS = ("lr", "max_steps")
+_STAGE_OPTIONAL_FIELDS = (
+    "learning_rate",
+    "optimizer",
+    "scheduler",
+    "lr_warmup_steps",
+    "lr_decay_steps",
+    "lr_scheduler_num_cycles",
+    "lr_scheduler_power",
+    "lr_scheduler_timescale",
+    "lr_scheduler_min_lr_ratio",
+)
 
 
 def _validate_stage_plan(req: TrainRequest) -> None:
@@ -50,8 +61,10 @@ def _stage_plan_json(req: TrainRequest) -> str:
                 else _default_steps_for_request(req)
             )
         }
-        if r.learning_rate is not None:
-            d["learning_rate"] = r.learning_rate
+        for field in _STAGE_OPTIONAL_FIELDS:
+            value = getattr(r, field)
+            if value is not None:
+                d[field] = value
         stages.append(d)
     return json.dumps({"stages": stages})
 

@@ -55,9 +55,11 @@ from scripts.constants import (  # noqa: E402
     model_paths,
 )
 from scripts.stage_plan import (  # noqa: E402
+    SCHEDULER_FIELDS,
     build_stage_phases,
     parse_stage_plan,
     resolve_stages,
+    scheduler_defaults,
     stage_index_for_step,
     stage_names,
     stage_output_name,
@@ -400,6 +402,7 @@ def _build_kohya_args(
 ) -> Any:
     """Build the kohya-ss Namespace for the single training run."""
     p = params
+    stage = _initial_stage_settings(p, phase)
     args = kohya_parser.parse_args([])
     # Absolute paths: ANIMA_MODELS_DIR (the app's models-dir override) must
     # also redirect what kohya loads, not just the preflight check.
@@ -414,12 +417,14 @@ def _build_kohya_args(
     args.network_module = "networks.lora_anima"
     args.network_dim = p["network_dim"]
     args.network_alpha = p["network_alpha"]
-    args.learning_rate = phase["learning_rate"]
+    args.learning_rate = stage["learning_rate"]
     args.train_batch_size = p["batch_size"]
-    args.optimizer_type = p["optimizer"]
-    # The self-adapting optimizer disables this scheduler through its
+    args.optimizer_type = stage["optimizer"]
+    # The self-adapting optimizers ignore this scheduler through their
     # dummy-scheduler guard.
-    args.lr_scheduler = phase.get("scheduler", p["scheduler"])
+    args.lr_scheduler = stage["scheduler"]
+    for field in SCHEDULER_FIELDS:
+        setattr(args, field, stage[field])
     args.timestep_sampling = p["timestep_sampling"]
     args.discrete_flow_shift = 1.0
     args.mixed_precision = p["mixed_precision"]
@@ -462,6 +467,22 @@ def _reset_kohya_global_state() -> None:
         strategy_base.TextEncoderOutputsCachingStrategy._strategy = None
     except ImportError:
         pass
+
+
+def _initial_stage_settings(params: dict[str, Any], phase: dict[str, Any]) -> dict[str, Any]:
+    """Optimizer/scheduler settings for the first stage (or the flat run)."""
+    stages = params.get("stages")
+    if stages:
+        return stages[0]
+    scheduler = phase.get("scheduler", params["scheduler"])
+    return {
+        "steps": phase["steps"],
+        "learning_rate": phase["learning_rate"],
+        "learning_rate_set": True,
+        "optimizer": params["optimizer"],
+        "scheduler": scheduler,
+        **scheduler_defaults(scheduler),
+    }
 
 
 def run_single_training(
@@ -698,11 +719,15 @@ def _apply_stage_plan_args(
         raw,
         default_steps=default_steps,
         base_learning_rate=params["learning_rate"],
+        base_optimizer=params["optimizer"],
+        base_scheduler=params.get("scheduler", "constant"),
     )
     for i, stage in enumerate(stages):
         stage["name"] = stage_output_name(lora_name, i)
     params["max_steps"] = total_steps(stages)
     params["learning_rate"] = stages[0]["learning_rate"]
+    params["optimizer"] = stages[0]["optimizer"]
+    params["scheduler"] = stages[0]["scheduler"]
     params["stages"] = stages
     params["output_name"] = stages[-1]["name"]
     return params
@@ -812,8 +837,10 @@ def _run_single(
         )
         for i, stage in enumerate(stages, start=1):
             logger.info(
-                "  stage %d/%d: +%d steps (total %d), learning rate %.6g",
+                "  stage %d/%d: +%d steps (total %d), optimizer=%s, "
+                "scheduler=%s, learning rate %.6g",
                 i, len(stages), stage["steps"], stage["cumulative_step"],
+                stage["optimizer"], stage["scheduler"],
                 stage["learning_rate"],
             )
     else:
@@ -826,8 +853,9 @@ def _run_single(
             batch_size,
         )
         logger.info(
-            "  %s: one run; LR self-adapting; scheduler disabled",
+            "  optimizer=%s, scheduler=%s",
             params.get("optimizer", "Automagic3"),
+            params.get("scheduler", "constant"),
         )
         logger.info("  training run: %d steps @ lr=%.6g", effective_steps, params["learning_rate"])
 

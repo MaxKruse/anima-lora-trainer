@@ -98,8 +98,9 @@ The navigation has **Datasets**, **Download**, **Train**, **Jobs** and
   stale until you validate again.
 - **Train.** On **Train**, pick the dataset and type (character, style or
   concept), add sequential stages with their own extra-step/LR settings
-  (stage 2 continues the same LoRA from stage 1 with its optimizer state),
-  save named presets and preview the plan. Start is blocked until the dataset is
+  and per-stage optimizer/scheduler choices (stage 2 continues the same LoRA
+  from stage 1 with its optimizer state), save named presets and preview the
+  plan. Start is blocked until the dataset is
   validated and the environment and base models are ready. Only one
   training job runs at a time.
 - **Monitor.** The **Jobs** tab shows live logs, step/loss/LR progress and

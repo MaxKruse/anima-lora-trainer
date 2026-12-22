@@ -184,14 +184,27 @@ export function samplePreset(name: string): TrainPreset {
       alpha: "",
       batch_size: "4",
       repeats: "",
-      optimizer: "automagic3",
       rebalance: true,
       vae_2d: true,
       compile: false,
       no_gradient_checkpointing: false,
       no_cache_latents: false,
     },
-    stages: [{ id: 1, max_steps: "", learning_rate: "" }],
+    stages: [
+      {
+        id: 1,
+        max_steps: "",
+        learning_rate: "",
+        optimizer: "automagic3",
+        scheduler: "constant",
+        lr_warmup_steps: "",
+        lr_decay_steps: "",
+        lr_scheduler_num_cycles: "",
+        lr_scheduler_power: "",
+        lr_scheduler_timescale: "",
+        lr_scheduler_min_lr_ratio: "",
+      },
+    ],
   };
 }
 

@@ -90,10 +90,9 @@ creep:
 
 - Multi-GPU, parallel jobs, or a job queue beyond the existing sequential
   stage plans. One GPU, one job at a time stays.
-- Scheduler or strategy UI in the app. The optimizer became selectable in
-  the app after 1.0 (Train > advanced parameters: Automagic3 default,
-  experimental Automagic5 via `--optimizer`, vendored from ostris/ai-toolkit);
-  scheduler and strategy stay CLI-only.
+- Strategy UI in the app. Optimizers (`automagic3`, experimental `automagic5`,
+  `adamw`, `adamw8bit`) and the AdamW schedulers are selectable per stage in
+  Train; strategy stays CLI-only.
 - Linux/macOS builds.
 - Image generation, LoRA preview or inference in the app. A separate
   consumer owns that; 1.0 ships training and result management.

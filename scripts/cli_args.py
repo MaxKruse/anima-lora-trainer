@@ -16,6 +16,7 @@ from scripts.constants import (
     SHARED_DEFAULTS,
     STYLE_DEFAULTS,
 )
+from scripts.stage_plan import OPTIMIZERS
 
 
 def _type_defaults(type_: str) -> dict[str, Any]:
@@ -160,12 +161,12 @@ Examples:
     parser.add_argument(
         "--optimizer",
         type=str.lower,
-        choices=["automagic3", "automagic5"],
+        choices=list(OPTIMIZERS),
         default=None,
         help=(
-            "Self-adapting LR optimizer [default: automagic3]. automagic5 is "
-            "experimental: Householder-rotated Adafactor + pooled cosine-SNR "
-            "lr control (vendored from ostris/ai-toolkit)"
+            "Optimizer [default: automagic3]. automagic3/automagic5 are the "
+            "self-adapting LR optimizers (automagic5 experimental); adamw and "
+            "adamw8bit use the learning-rate scheduler selected per stage"
         ),
     )
     parser.add_argument(
@@ -311,7 +312,9 @@ def parse_params(
             if args.max_steps is not None
             else None
         ),
-        "optimizer": args.optimizer.title() if args.optimizer else td["optimizer"],
+        "optimizer": (
+            OPTIMIZERS[args.optimizer] if args.optimizer else td["optimizer"]
+        ),
         "scheduler": td["scheduler"],
         "resolution": int(args.resolution),
         "mixed_precision": args.mixed_precision,

@@ -75,8 +75,10 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   different dataset the draft's type is ignored in favor of the dataset's
   training type and the draft's LoRA name is cleared; live
   per-stage preview from `/api/defaults`, naming the selected
-  optimizer (advanced section: `automagic3` default or experimental
-  `automagic5`, sent as the request `optimizer`); selecting `automagic5`
+  optimizer and scheduler; each stage selects an optimizer (`automagic3`
+  default, experimental `automagic5`, `adamw`, `adamw8bit`) and AdamW stages
+  also select a scheduler with its parameters (self-adaptive stages ignore
+  the scheduler). Selecting `automagic5`
   also shows a `.notice-warn` hint to cut the step budget to 60% of the
   default (same-settings A/B runs moved the LoRA weights ~3x further than
   Automagic3 at equal steps); named presets persisted

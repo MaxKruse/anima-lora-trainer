@@ -666,6 +666,68 @@ class TestTrainStagePlan:
         )
         assert r.status_code == 400
 
+    def test_stages_carry_optimizer_and_scheduler_fields(self, studio):
+        make_dataset(studio, "e2e-plan-opt")
+        r = studio.client.post(
+            "/api/train",
+            json={
+                "dataset": "e2e-plan-opt",
+                "type": "character",
+                "stages": [
+                    {
+                        "max_steps": 400,
+                        "optimizer": "adamw",
+                        "scheduler": "cosine",
+                        "lr_warmup_steps": 0.1,
+                        "lr_decay_steps": 200,
+                        "lr_scheduler_num_cycles": 2,
+                        "lr_scheduler_power": 1.5,
+                        "lr_scheduler_timescale": 50,
+                        "lr_scheduler_min_lr_ratio": 0.05,
+                    },
+                    {"max_steps": 600, "optimizer": "automagic3"},
+                ],
+            },
+        )
+        assert r.status_code == 200, r.text
+        job_id = r.json()["job_id"]
+        cmd = studio.jm._JOBS[job_id].command
+        plan = json.loads(cmd[cmd.index("--stage-plan") + 1])
+        assert plan["stages"][0] == {
+            "max_steps": 400,
+            "optimizer": "adamw",
+            "scheduler": "cosine",
+            "lr_warmup_steps": 0.1,
+            "lr_decay_steps": 200,
+            "lr_scheduler_num_cycles": 2,
+            "lr_scheduler_power": 1.5,
+            "lr_scheduler_timescale": 50,
+            "lr_scheduler_min_lr_ratio": 0.05,
+        }
+        assert plan["stages"][1] == {
+            "max_steps": 600,
+            "optimizer": "automagic3",
+        }
+        wait_terminal(studio, job_id)
+
+    def test_unknown_stage_optimizer_or_scheduler_rejected(self, studio):
+        make_dataset(studio, "e2e-plan-badopt")
+        for stage in (
+            {"optimizer": "prodigy"},
+            {"scheduler": "reduce_lr_on_plateau"},
+            {"scheduler": "constant", "lr_warmup_steps": 10},
+            {"lr_scheduler_min_lr_ratio": 1.5},
+        ):
+            r = studio.client.post(
+                "/api/train",
+                json={
+                    "dataset": "e2e-plan-badopt",
+                    "type": "character",
+                    "stages": [stage],
+                },
+            )
+            assert r.status_code == 422, (stage, r.text)
+
     def test_concept_stages_use_the_compact_default(self, studio):
         make_dataset(studio, "e2e-plan-cs")
         r = studio.client.post(
@@ -721,7 +783,7 @@ class TestTrainStagePlan:
         assert plan["stages"][1] == {"max_steps": 400}
         wait_terminal(studio, job_id)
 
-    @pytest.mark.parametrize("field,value", [("strategy", "constant"), ("optimizer", "Automagic3"), ("scheduler", "cosine")])
+    @pytest.mark.parametrize("field,value", [("strategy", "constant"), ("phases", [{"steps": 400}]), ("optimizer_args", ["a=1"])])
     def test_removed_stage_fields_are_rejected(self, studio, field, value):
         dataset = f"e2e-plan-ca-{field}"
         make_dataset(studio, dataset)
@@ -893,7 +955,7 @@ class TestTrainOptimizer:
             json={
                 "dataset": "e2e-opt-bad",
                 "type": "character",
-                "optimizer": "adamw8bit",
+                "optimizer": "lion",
             },
         )
         assert r.status_code == 422, r.text

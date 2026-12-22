@@ -6,17 +6,14 @@ import {
   cloneStage,
   defaultAdvanced,
   makeStage,
+  normalizePreset,
   planSummary,
   validateTrainDrafts,
   type StageDraft,
 } from "./train";
 
-const stage = (patch: Partial<StageDraft> = {}): StageDraft => ({
-  id: 1,
-  max_steps: "",
-  learning_rate: "",
-  ...patch,
-});
+const stage = (patch: Partial<StageDraft> = {}): StageDraft =>
+  makeStage({ id: 1, ...patch });
 
 describe("training stages", () => {
   test("cloneStage assigns a fresh id", () => {
@@ -40,18 +37,24 @@ describe("planSummary", () => {
   });
 
   test("describes a stage preview", () => {
-    expect(planSummary(defaults(800, 2), "automagic3")).toBe(
+    expect(planSummary(defaults(800, 2), "automagic3", "constant")).toBe(
       "800 steps · LR self-adapting (Automagic3)",
     );
   });
 
   test("hides missing previews", () => {
-    expect(planSummary(null, "automagic3")).toBe("");
+    expect(planSummary(null, "automagic3", "constant")).toBe("");
   });
 
   test("names the selected optimizer", () => {
-    expect(planSummary(defaults(800, 2), "automagic5")).toContain(
+    expect(planSummary(defaults(800, 2), "automagic5", "constant")).toContain(
       "(Automagic5)",
+    );
+  });
+
+  test("names the AdamW scheduler", () => {
+    expect(planSummary(defaults(800, 2), "adamw", "cosine")).toBe(
+      "800 steps · AdamW + cosine",
     );
   });
 });
@@ -77,6 +80,22 @@ describe("training submission validation", () => {
     ]);
   });
 
+  test("validates the selected scheduler parameters", () => {
+    const errors = validateTrainDrafts(
+      [
+        stage({
+          optimizer: "adamw",
+          scheduler: "cosine_with_min_lr",
+          lr_scheduler_num_cycles: "0",
+          lr_scheduler_min_lr_ratio: "2",
+        }),
+      ],
+      defaultAdvanced(),
+    );
+    expect(errors.some((e) => e.includes("cycles"))).toBe(true);
+    expect(errors.some((e) => e.includes("min LR ratio"))).toBe(true);
+  });
+
   test("rejects an invalid LoRA name", () => {
     const errors = validateTrainDrafts(
       [stage()],
@@ -97,9 +116,16 @@ describe("training submission validation", () => {
       advanced: defaultAdvanced(),
       stages: [stage({ max_steps: "500", learning_rate: "0.0002" })],
     });
-    expect(body.max_steps).toBe(500);
-    expect(body.lr).toBe(0.0002);
-    expect(body.stages).toEqual([]);
+    expect(body.max_steps).toBeUndefined();
+    expect(body.lr).toBeUndefined();
+    expect(body.stages).toEqual([
+      {
+        max_steps: 500,
+        learning_rate: 0.0002,
+        optimizer: "automagic3",
+        scheduler: "constant",
+      },
+    ]);
   });
 
   test("builds stage-plan requests with per-stage overrides", () => {
@@ -114,10 +140,65 @@ describe("training submission validation", () => {
       ],
     });
     expect(body.stages).toEqual([
-      { max_steps: 400, learning_rate: 0.0002 },
-      { max_steps: 600, learning_rate: 0.0001 },
+      {
+        max_steps: 400,
+        learning_rate: 0.0002,
+        optimizer: "automagic3",
+        scheduler: "constant",
+      },
+      {
+        max_steps: 600,
+        learning_rate: 0.0001,
+        optimizer: "automagic3",
+        scheduler: "constant",
+      },
     ]);
     expect(body.lr).toBeUndefined();
+  });
+
+  test("sends per-stage optimizer and scheduler settings", () => {
+    const body = buildTrainRequest({
+      dataset: "data",
+      type: "character",
+      name: "",
+      advanced: defaultAdvanced(),
+      stages: [
+        stage({
+          optimizer: "adamw",
+          scheduler: "cosine",
+          lr_warmup_steps: "0.1",
+          lr_scheduler_power: "5",
+        }),
+        stage({ id: 2, optimizer: "automagic5", scheduler: "cosine" }),
+      ],
+    });
+    expect(body.stages[0]).toEqual({
+      optimizer: "adamw",
+      scheduler: "cosine",
+      lr_warmup_steps: 0.1,
+    });
+    expect(body.stages[1]).toEqual({
+      optimizer: "automagic5",
+      scheduler: "constant",
+    });
+  });
+
+  test("legacy presets with runs and an advanced optimizer migrate to stages", () => {
+    const legacy = {
+      name: "old",
+      type: "character",
+      advanced: { ...defaultAdvanced(), optimizer: "automagic5" },
+      runs: [{ max_steps: "500", learning_rate: "0.0001" }],
+    };
+    const preset = normalizePreset(
+      legacy as unknown as Parameters<typeof normalizePreset>[0],
+    );
+    expect(preset.stages).toHaveLength(1);
+    expect(preset.stages[0].optimizer).toBe("automagic5");
+    expect(preset.stages[0].max_steps).toBe("500");
+    expect(
+      "optimizer" in (preset.advanced as unknown as Record<string, unknown>),
+    ).toBe(false);
   });
 });
 
@@ -138,10 +219,10 @@ describe("automagic5 step hint", () => {
 
 describe("optimizer selection", () => {
   test("defaults to automagic3", () => {
-    expect(defaultAdvanced().optimizer).toBe("automagic3");
+    expect(makeStage().optimizer).toBe("automagic3");
   });
 
-  test("sends the selected optimizer, null for the default", () => {
+  test("sends the selected per-stage optimizer", () => {
     const base = {
       dataset: "data",
       type: "character" as const,
@@ -150,13 +231,14 @@ describe("optimizer selection", () => {
     };
     const am5 = buildTrainRequest({
       ...base,
-      advanced: { ...defaultAdvanced(), optimizer: "automagic5" },
+      advanced: defaultAdvanced(),
+      stages: [stage({ optimizer: "automagic5" })],
     });
-    expect(am5.optimizer).toBe("automagic5");
+    expect(am5.stages[0].optimizer).toBe("automagic5");
     const am3 = buildTrainRequest({
       ...base,
       advanced: defaultAdvanced(),
     });
-    expect(am3.optimizer).toBeNull();
+    expect(am3.stages[0].optimizer).toBe("automagic3");
   });
 });

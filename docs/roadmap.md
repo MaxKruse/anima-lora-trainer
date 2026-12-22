@@ -492,9 +492,9 @@ Explicit non-goals, so scope does not creep:
 
 - Multi-GPU, parallel jobs, or a job queue beyond the existing sequential
   stage plans. One GPU, one job at a time stays.
-- Optimizer, scheduler or strategy UI in the app. The app stays on the
-  Automagic3 default; the trainer CLI offers the experimental
-  `--optimizer automagic5` (vendored from ostris/ai-toolkit).
+- Strategy UI in the app. Optimizers and AdamW schedulers are selectable per
+  stage (Automagic3 default, experimental Automagic5, AdamW/AdamW8bit);
+  strategy stays CLI-only.
 - Linux/macOS builds (unless the Windows-only decision below is reversed,
   which would be a much larger release).
 - Image generation / LoRA preview / inference in the app. A separate consumer

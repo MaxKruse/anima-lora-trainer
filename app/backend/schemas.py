@@ -4,7 +4,7 @@ import math
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from scripts.naming import DATASET_NAME_PATTERN, LORA_NAME_PATTERN
 
 
@@ -19,13 +19,35 @@ class CaptionRequest(BaseModel):
     caption: str
 
 
+OptimizerName = Literal["automagic3", "automagic5", "adamw", "adamw8bit"]
+SchedulerName = Literal[
+    "constant",
+    "constant_with_warmup",
+    "linear",
+    "cosine",
+    "cosine_with_restarts",
+    "polynomial",
+    "inverse_sqrt",
+    "cosine_with_min_lr",
+    "warmup_stable_decay",
+]
+
+
 class StageSpec(BaseModel):
-    """One continuation stage with optional extra-step and launch-LR overrides."""
+    """One continuation stage with its own optimizer and scheduler settings."""
 
     model_config = ConfigDict(extra="forbid")
 
     max_steps: int | None = Field(default=None, gt=0)
     learning_rate: float | None = None
+    optimizer: OptimizerName | None = None
+    scheduler: SchedulerName | None = None
+    lr_warmup_steps: int | float | None = None
+    lr_decay_steps: int | float | None = None
+    lr_scheduler_num_cycles: int | None = Field(default=None, ge=1)
+    lr_scheduler_power: float | None = Field(default=None, gt=0)
+    lr_scheduler_timescale: int | None = Field(default=None, ge=1)
+    lr_scheduler_min_lr_ratio: float | None = None
 
     @field_validator("learning_rate")
     @classmethod
@@ -33,6 +55,37 @@ class StageSpec(BaseModel):
         if v is not None and (not math.isfinite(v) or v <= 0):
             raise ValueError("learning_rate must be a finite positive number")
         return v
+
+    @field_validator("lr_warmup_steps", "lr_decay_steps")
+    @classmethod
+    def _nonnegative_step_values(cls, v: int | float | None) -> int | float | None:
+        if v is None:
+            return v
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            raise ValueError("must be a number")
+        if not math.isfinite(v) or v < 0:
+            raise ValueError("must be a finite number >= 0")
+        return v
+
+    @field_validator("lr_scheduler_power")
+    @classmethod
+    def _positive_finite_power(cls, v: float | None) -> float | None:
+        if v is not None and (not math.isfinite(v) or v <= 0):
+            raise ValueError("lr_scheduler_power must be a finite number > 0")
+        return v
+
+    @field_validator("lr_scheduler_min_lr_ratio")
+    @classmethod
+    def _ratio_in_unit_interval(cls, v: float | None) -> float | None:
+        if v is not None and (not math.isfinite(v) or not 0 <= v <= 1):
+            raise ValueError("lr_scheduler_min_lr_ratio must be in [0, 1]")
+        return v
+
+    @model_validator(mode="after")
+    def _constant_scheduler_has_no_warmup(self) -> "StageSpec":
+        if self.scheduler == "constant" and self.lr_warmup_steps not in (None, 0):
+            raise ValueError("the constant scheduler does not use lr_warmup_steps")
+        return self
 
 
 class TrainRequest(BaseModel):
@@ -53,7 +106,7 @@ class TrainRequest(BaseModel):
     no_gradient_checkpointing: bool = False
     no_cache_latents: bool = False
     # Plan-level optimizer choice; None keeps the trainer default (automagic3).
-    optimizer: Literal["automagic3", "automagic5"] | None = None
+    optimizer: OptimizerName | None = None
     # Sequential continuation stages of one LoRA. The flat lr/max_steps
     # fields must be absent when stages are present.
     stages: list[StageSpec] = []

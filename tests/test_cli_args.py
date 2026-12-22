@@ -83,11 +83,15 @@ def test_optimizer_flag_is_case_insensitive():
     assert _parse(["--optimizer", "Automagic5"])["optimizer"] == "Automagic5"
 
 
+def test_optimizer_flag_accepts_adamw_optimizers():
+    assert _parse(["--optimizer", "adamw"])["optimizer"] == "AdamW"
+    assert _parse(["--optimizer", "AdamW8Bit"])["optimizer"] == "AdamW8bit"
+
+
 def test_optimizer_flag_rejects_other_optimizers():
-    # Only the vendored self-adapting optimizers are wired into the trainer;
-    # any other kohya optimizer type stays rejected.
+    # Only the optimizers the app exposes are wired into the trainer.
     with pytest.raises(SystemExit):
-        _parse(["--optimizer", "AdamW8Bit"])
+        _parse(["--optimizer", "Lion"])
 
 
 def test_nan_lr_rejected():

@@ -2,6 +2,7 @@
 
 import json
 import sys
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -63,7 +64,13 @@ class TestCheckPlanArgs:
 
 class TestApplyStagePlanArgs:
     def _apply(self, stages, **params):
-        base = {"batch_size": 4, "learning_rate": 0.0002, "max_steps": None}
+        base = {
+            "batch_size": 4,
+            "learning_rate": 0.0002,
+            "max_steps": None,
+            "optimizer": "Automagic3",
+            "scheduler": "constant",
+        }
         base.update(params)
         args = _args("--stage-plan", _plan(*stages))
         return _apply_stage_plan_args(args, "character", "My-LoRA", base)
@@ -108,9 +115,9 @@ class TestStageConfig:
         }
         config = _build_config_from_params(params, "character")
         assert config["max_steps"] == 1000
-        assert config["phases"] == [
-            {"steps": 400, "learning_rate": 0.0002, "init_from_previous": False, "scheduler": "constant"},
-            {"steps": 600, "learning_rate": 0.0001, "init_from_previous": True, "scheduler": "constant"},
+        assert [(p["steps"], p["learning_rate"], p["optimizer"], p["scheduler"]) for p in config["phases"]] == [
+            (400, 0.0002, "Automagic3", "constant"),
+            (600, 0.0001, "Automagic3", "constant"),
         ]
 
     def test_single_stage_still_records_one_phase(self):
@@ -168,8 +175,48 @@ class _FakeTrainer:
 
 
 class _FakeAccelerator:
+    num_processes = 1
+
     def unwrap_model(self, network):
         return network
+
+    def prepare(self, *objs):
+        return objs if len(objs) > 1 else objs[0]
+
+
+class _FakeNetwork:
+    def __init__(self):
+        self.param = torch.nn.Parameter(torch.randn(4, 4))
+
+    def parameters(self):
+        return [self.param]
+
+    def prepare_optimizer_params(self, text_encoder_lr, unet_lr, default_lr=None):
+        return [{"params": [self.param]}]
+
+
+def _stage_args(**overrides):
+    args = Namespace(
+        optimizer_type="Automagic3",
+        optimizer_args=None,
+        use_8bit_adam=False,
+        use_lion_optimizer=False,
+        fused_backward_pass=False,
+        learning_rate=0.0002,
+        lr_scheduler="constant",
+        max_train_steps=20,
+        lr_warmup_steps=0,
+        lr_decay_steps=0,
+        lr_scheduler_num_cycles=1,
+        lr_scheduler_power=1.0,
+        lr_scheduler_timescale=None,
+        lr_scheduler_min_lr_ratio=None,
+        lr_scheduler_args=None,
+        lr_scheduler_type="",
+    )
+    for key, value in overrides.items():
+        setattr(args, key, value)
+    return args
 
 
 class TestStageController:
@@ -191,7 +238,7 @@ class TestStageController:
 
         controller.on_step_end(
             trainer, args=None, accelerator=_FakeAccelerator(), network=object(),
-            optimizer=opt, global_step=10, save_dtype=None, epoch_no=0,
+            optimizer=opt, lr_scheduler=None, global_step=10, save_dtype=None, epoch_no=0,
         )
         assert [c["ckpt_name"] for c in trainer.saved] == ["LoRA.safetensors"]
         assert opt.param_groups[0]["lr"] == pytest.approx(0.0001)
@@ -207,7 +254,7 @@ class TestStageController:
 
         controller.on_step_end(
             trainer, args=None, accelerator=_FakeAccelerator(), network=object(),
-            optimizer=opt, global_step=10, save_dtype=None, epoch_no=0,
+            optimizer=opt, lr_scheduler=None, global_step=10, save_dtype=None, epoch_no=0,
         )
         assert [c["ckpt_name"] for c in trainer.saved] == ["LoRA.safetensors"]
         assert opt.param_groups[0]["lr"] == pytest.approx(0.0002)
@@ -220,7 +267,7 @@ class TestStageController:
 
         controller.on_step_end(
             trainer, args=None, accelerator=_FakeAccelerator(), network=object(),
-            optimizer=None, global_step=10, save_dtype=None, epoch_no=0,
+            optimizer=None, lr_scheduler=None, global_step=10, save_dtype=None, epoch_no=0,
         )
         assert trainer.saved == []
 
@@ -233,9 +280,84 @@ class TestStageController:
 
         controller.on_step_end(
             trainer, args=None, accelerator=_FakeAccelerator(), network=object(),
-            optimizer=None, global_step=5, save_dtype=None, epoch_no=0,
+            optimizer=None, lr_scheduler=None, global_step=5, save_dtype=None, epoch_no=0,
         )
         assert trainer.saved == []
+
+    def test_switching_optimizer_builds_a_new_optimizer_and_scheduler(self):
+        stages = self._stages(
+            {"max_steps": 10, "optimizer": "automagic3"},
+            {"max_steps": 10, "optimizer": "adamw", "scheduler": "cosine"},
+        )
+        stages[0]["name"] = "LoRA"
+        stages[1]["name"] = "LoRA_stage2"
+        network = _FakeNetwork()
+        old_opt = torch.optim.SGD([network.param], lr=0.0002)
+        trainer = _FakeTrainer()
+        controller = StageController(stages)
+
+        result = controller.on_step_end(
+            trainer, args=_stage_args(), accelerator=_FakeAccelerator(), network=network,
+            optimizer=old_opt, lr_scheduler=None, global_step=10, save_dtype=None, epoch_no=0,
+        )
+
+        assert result is not None
+        new_opt, new_sched = result
+        assert isinstance(new_opt, torch.optim.AdamW)
+        assert new_opt is not old_opt
+        assert new_opt.param_groups[0]["lr"] == pytest.approx(0.0002)
+        assert type(new_sched).__name__ == "LambdaLR"
+
+    def test_same_adamw_keeps_state_but_restarts_the_stage_scheduler(self):
+        stages = self._stages(
+            {"max_steps": 10, "optimizer": "adamw", "scheduler": "constant"},
+            {
+                "max_steps": 10,
+                "optimizer": "adamw",
+                "scheduler": "cosine",
+                "learning_rate": 0.0001,
+                "lr_warmup_steps": 0,
+            },
+        )
+        stages[0]["name"] = "LoRA"
+        stages[1]["name"] = "LoRA_stage2"
+        network = _FakeNetwork()
+        opt = torch.optim.AdamW([network.param], lr=0.0002)
+        network.param.grad = torch.randn_like(network.param)
+        opt.step()
+        old_sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda step: 1.0)
+        trainer = _FakeTrainer()
+        controller = StageController(stages)
+
+        result = controller.on_step_end(
+            trainer, args=_stage_args(), accelerator=_FakeAccelerator(), network=network,
+            optimizer=opt, lr_scheduler=old_sched, global_step=10, save_dtype=None, epoch_no=0,
+        )
+
+        assert result is not None
+        new_opt, new_sched = result
+        assert new_opt is opt
+        assert new_opt.state
+        assert new_sched is not old_sched
+        assert opt.param_groups[0]["lr"] == pytest.approx(0.0001)
+
+    def test_automagic_switch_from_same_type_keeps_scheduler(self):
+        stages = self._stages(
+            {"max_steps": 10, "optimizer": "automagic3"},
+            {"max_steps": 10, "optimizer": "automagic3"},
+        )
+        stages[0]["name"] = "LoRA"
+        stages[1]["name"] = "LoRA_stage2"
+        opt = torch.optim.SGD([torch.nn.Parameter(torch.randn(2, 2))], lr=0.0002)
+        trainer = _FakeTrainer()
+        controller = StageController(stages)
+
+        result = controller.on_step_end(
+            trainer, args=_stage_args(), accelerator=_FakeAccelerator(),
+            network=_FakeNetwork(), optimizer=opt, lr_scheduler=None,
+            global_step=10, save_dtype=None, epoch_no=0,
+        )
+        assert result is None
 
 
 class TestRunSingleStages:

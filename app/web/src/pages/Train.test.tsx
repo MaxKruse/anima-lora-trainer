@@ -97,6 +97,7 @@ describe("Train form accessibility", () => {
     expect(screen.getByLabelText("Preset name").tagName).toBe("INPUT");
     expect(screen.getByLabelText("max steps").tagName).toBe("INPUT");
     expect(screen.getByLabelText("learning rate").tagName).toBe("INPUT");
+    expect(screen.getByLabelText("optimizer").tagName).toBe("SELECT");
 
     await user.click(
       screen.getByRole("button", { name: /advanced parameters/ }),
@@ -106,7 +107,6 @@ describe("Train form accessibility", () => {
       "alpha",
       "batch size",
       "repeats (empty = auto)",
-      "optimizer",
       "rebalance buckets",
       "2D Qwen VAE",
       "compile (triton)",
@@ -119,9 +119,6 @@ describe("Train form accessibility", () => {
 
   test("selecting automagic5 updates the plan preview label", async () => {
     const user = await renderTrain();
-    await user.click(
-      screen.getByRole("button", { name: /advanced parameters/ }),
-    );
     await user.selectOptions(screen.getByLabelText("optimizer"), "automagic5");
     await waitFor(() =>
       expect(screen.getByText(/LR self-adapting \(Automagic5\)/)).toBeTruthy(),
@@ -130,16 +127,26 @@ describe("Train form accessibility", () => {
 
   test("shows the 60% step hint only while automagic5 is selected", async () => {
     const user = await renderTrain();
-    await user.click(
-      screen.getByRole("button", { name: /advanced parameters/ }),
-    );
     expect(screen.queryByText(/60% of the default steps/)).toBeNull();
 
     await user.selectOptions(screen.getByLabelText("optimizer"), "automagic5");
-    expect(screen.getByText(/480 instead of 800/)).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByText(/480 instead of 800/)).toBeTruthy(),
+    );
 
     await user.selectOptions(screen.getByLabelText("optimizer"), "automagic3");
     expect(screen.queryByText(/60% of the default steps/)).toBeNull();
+  });
+
+  test("selecting adamw shows the scheduler controls", async () => {
+    const user = await renderTrain();
+    expect(screen.queryByLabelText("scheduler")).toBeNull();
+    await user.selectOptions(screen.getByLabelText("optimizer"), "adamw");
+    await waitFor(() =>
+      expect(screen.getByLabelText("scheduler").tagName).toBe("SELECT"),
+    );
+    await user.selectOptions(screen.getByLabelText("scheduler"), "cosine");
+    expect(screen.getByLabelText("warmup steps")).toBeTruthy();
   });
 
   test("replacing an existing preset confirms through ConfirmDialog", async () => {
@@ -196,11 +203,16 @@ describe("Train stages", () => {
     );
     await waitFor(() => expect(fakeApi.startTrain).toHaveBeenCalled());
     const body = fakeApi.startTrain.mock.calls[0][0] as {
-      stages: { max_steps: number | null; learning_rate: number | null }[];
+      stages: {
+        max_steps?: number;
+        learning_rate?: number;
+        optimizer?: string;
+        scheduler?: string;
+      }[];
     };
     expect(body.stages).toEqual([
-      { max_steps: 400, learning_rate: null },
-      { max_steps: 600, learning_rate: null },
+      { max_steps: 400, optimizer: "automagic3", scheduler: "constant" },
+      { max_steps: 600, optimizer: "automagic3", scheduler: "constant" },
     ]);
   });
 });
