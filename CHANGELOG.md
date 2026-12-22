@@ -6,6 +6,13 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Train > advanced parameters shows an Automagic5 hint to use 60% of the
+  default steps (same-settings A/B runs showed Automagic5 moving the LoRA
+  weights about 3x further than Automagic3 at the same step count, which
+  can wash out colors).
+
 ### Changed
 
 - Automagic5 updated to upstream e933fafb (2026-12-21): 1-buffer momentum

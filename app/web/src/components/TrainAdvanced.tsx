@@ -1,5 +1,9 @@
 import type { TrainDefaults } from "../api";
-import type { AdvancedDraft, TrainOptimizer } from "../lib/train";
+import {
+  automagic5StepHint,
+  type AdvancedDraft,
+  type TrainOptimizer,
+} from "../lib/train";
 import { Check, NumField, SelectField } from "./fields";
 
 export default function TrainAdvanced({
@@ -46,6 +50,11 @@ export default function TrainAdvanced({
         ]}
         onChange={(v) => onChange({ optimizer: v })}
       />
+      {advanced.optimizer === "automagic5" && (
+        <p className="notice-warn col-span-2">
+          {automagic5StepHint(defaults?.max_steps)}
+        </p>
+      )}
       <Check
         label="rebalance buckets"
         checked={advanced.rebalance}

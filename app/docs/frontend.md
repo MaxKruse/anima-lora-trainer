@@ -76,7 +76,10 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   training type and the draft's LoRA name is cleared; live
   one-phase preview per run from `/api/defaults`, naming the selected
   optimizer (advanced section: `automagic3` default or experimental
-  `automagic5`, sent as the request `optimizer`); named presets persisted
+  `automagic5`, sent as the request `optimizer`); selecting `automagic5`
+  also shows a `.notice-warn` hint to cut the step budget to 60% of the
+  default (same-settings A/B runs moved the LoRA weights ~3x further than
+  Automagic3 at equal steps); named presets persisted
   by the backend (`GET/PUT /api/presets`, 0.13 - a localStorage stash
   from earlier versions migrates once, then the key is cleared); working
   draft persisted under

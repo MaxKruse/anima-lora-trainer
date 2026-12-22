@@ -116,6 +116,30 @@ export function validateTrainDrafts(
   return errors;
 }
 
+/** Fraction of the default step budget recommended for Automagic5. */
+export const AUTOMAGIC5_STEP_FACTOR = 0.6;
+
+/**
+ * Hint for Train > advanced parameters: same-settings 1000-step A/B runs
+ * showed Automagic5 moving the LoRA weights about 3x further than
+ * Automagic3 (delta squared energy 18.7 vs 5.7), which reads as washed-out
+ * colors - so cut the step budget to 60%.
+ */
+export function automagic5StepHint(
+  defaultSteps: number | null | undefined,
+): string {
+  const rule =
+    "Automagic5 moves the LoRA weights about 3x further than Automagic3 at the same steps and can wash out colors. Use 60% of the default steps";
+  if (
+    defaultSteps != null &&
+    Number.isFinite(defaultSteps) &&
+    defaultSteps > 0
+  ) {
+    return `${rule}: ${Math.round(defaultSteps * AUTOMAGIC5_STEP_FACTOR)} instead of ${defaultSteps}.`;
+  }
+  return `${rule}.`;
+}
+
 const numberOrNull = (value: string): number | null =>
   value.trim() === "" ? null : Number(value);
 

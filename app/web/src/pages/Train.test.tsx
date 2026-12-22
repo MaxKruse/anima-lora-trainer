@@ -126,6 +126,20 @@ describe("Train form accessibility", () => {
     );
   });
 
+  test("shows the 60% step hint only while automagic5 is selected", async () => {
+    const user = await renderTrain();
+    await user.click(
+      screen.getByRole("button", { name: /advanced parameters/ }),
+    );
+    expect(screen.queryByText(/60% of the default steps/)).toBeNull();
+
+    await user.selectOptions(screen.getByLabelText("optimizer"), "automagic5");
+    expect(screen.getByText(/480 instead of 800/)).toBeTruthy();
+
+    await user.selectOptions(screen.getByLabelText("optimizer"), "automagic3");
+    expect(screen.queryByText(/60% of the default steps/)).toBeNull();
+  });
+
   test("replacing an existing preset confirms through ConfirmDialog", async () => {
     const user = await renderTrain();
     await user.type(screen.getByLabelText("Preset name"), "alpha");

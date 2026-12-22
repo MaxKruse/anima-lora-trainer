@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AUTOMAGIC5_STEP_FACTOR,
+  automagic5StepHint,
   buildTrainRequest,
   cloneRun,
   defaultAdvanced,
@@ -115,6 +117,21 @@ describe("training submission validation", () => {
       { label: "B", max_steps: 600, learning_rate: 0.0001 },
     ]);
     expect(body.lr).toBeUndefined();
+  });
+});
+
+describe("automagic5 step hint", () => {
+  test("suggests 60% of the default steps", () => {
+    expect(AUTOMAGIC5_STEP_FACTOR).toBe(0.6);
+    expect(automagic5StepHint(800)).toContain("480 instead of 800");
+    expect(automagic5StepHint(1000)).toContain("600 instead of 1000");
+    expect(automagic5StepHint(1600)).toContain("960 instead of 1600");
+  });
+
+  test("falls back to the generic 60% rule without a preview", () => {
+    const hint = automagic5StepHint(null);
+    expect(hint).toContain("60% of the default steps");
+    expect(hint).not.toContain("instead of");
   });
 });
 
