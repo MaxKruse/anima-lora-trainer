@@ -1,6 +1,6 @@
 [package]
 name = "anima-studio"
-version = "1.1.0"
+version = "1.2.0"
 description = "Anima Studio desktop shell"
 edition = "2021"
 
