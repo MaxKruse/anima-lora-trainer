@@ -79,9 +79,10 @@ def test_optimizer_flag_accepts_automagic3():
     assert _parse(["--optimizer", "automagic3"])["optimizer"] == "Automagic3"
 
 
-def test_optimizer_flag_accepts_autolithium():
-    assert _parse(["--optimizer", "autolithium"])["optimizer"] == "AutoLithium"
-    assert _parse(["--optimizer", "AutoLithium"])["optimizer"] == "AutoLithium"
+def test_optimizer_flag_rejects_autolithium():
+    # AutoLithium was removed from the trainer's optimizer set.
+    with pytest.raises(SystemExit):
+        _parse(["--optimizer", "autolithium"])
 
 
 def test_optimizer_flag_is_case_insensitive():
@@ -123,6 +124,17 @@ def test_nan_lr_rejected():
 def test_nonpositive_or_nonfinite_training_numbers_rejected(argv):
     with pytest.raises(SystemExit):
         _parse(argv)
+
+
+@pytest.mark.parametrize("value", ["0.000009", "0.0011"])
+def test_learning_rate_outside_caps_rejected(value):
+    with pytest.raises(SystemExit):
+        _parse(["--lr", value])
+
+
+@pytest.mark.parametrize("value", ["0.00001", "0.001"])
+def test_learning_rate_at_caps_accepted(value):
+    assert _parse(["--lr", value])["learning_rate"] == float(value)
 
 
 def test_concept_uses_automagic3_default():

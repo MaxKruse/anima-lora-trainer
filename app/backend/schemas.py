@@ -5,7 +5,20 @@ import re
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from scripts.constants import LEARNING_RATE_MAX, LEARNING_RATE_MIN
 from scripts.naming import DATASET_NAME_PATTERN, LORA_NAME_PATTERN
+
+
+def _checked_learning_rate(value: float | None) -> float | None:
+    """Reject a learning rate outside the trainer's supported range."""
+    if value is not None and (
+        not math.isfinite(value)
+        or not LEARNING_RATE_MIN <= value <= LEARNING_RATE_MAX
+    ):
+        raise ValueError(
+            f"must be a finite number in [{LEARNING_RATE_MIN}, {LEARNING_RATE_MAX}]"
+        )
+    return value
 
 
 class ValidateRequest(BaseModel):
@@ -20,7 +33,7 @@ class CaptionRequest(BaseModel):
 
 
 OptimizerName = Literal[
-    "automagic3", "automagic5", "autolithium", "adamw", "adamw8bit"
+    "automagic3", "automagic5", "adamw", "adamw8bit"
 ]
 SchedulerName = Literal[
     "constant",
@@ -53,10 +66,8 @@ class StageSpec(BaseModel):
 
     @field_validator("learning_rate")
     @classmethod
-    def _positive_finite_learning_rate(cls, v: float | None) -> float | None:
-        if v is not None and (not math.isfinite(v) or v <= 0):
-            raise ValueError("learning_rate must be a finite positive number")
-        return v
+    def _learning_rate_in_range(cls, v: float | None) -> float | None:
+        return _checked_learning_rate(v)
 
     @field_validator("lr_warmup_steps", "lr_decay_steps")
     @classmethod
@@ -113,9 +124,14 @@ class TrainRequest(BaseModel):
     # fields must be absent when stages are present.
     stages: list[StageSpec] = []
 
-    @field_validator("lr", "alpha")
+    @field_validator("lr")
     @classmethod
-    def _positive_finite(cls, v: float | None) -> float | None:
+    def _learning_rate_in_range(cls, v: float | None) -> float | None:
+        return _checked_learning_rate(v)
+
+    @field_validator("alpha")
+    @classmethod
+    def _positive_finite_alpha(cls, v: float | None) -> float | None:
         if v is not None and (not math.isfinite(v) or v <= 0):
             raise ValueError("must be a finite positive number")
         return v

@@ -511,7 +511,7 @@ def test_validate_marker_uses_settings_default_steps(studio, tmp_path, monkeypat
     marker = json.loads(
         (ds / "out" / ".validation.json").read_text(encoding="utf-8")
     )
-    assert marker["params"]["max_steps"] == 2400
+    assert marker["params"]["max_steps"] == 2000
 
 
 def test_non_eager_prep_preflight_failure_is_visible(studio):
@@ -580,7 +580,7 @@ class TestDefaults:
         scaled = studio.client.get(
             "/api/defaults", params={"type": "style", "batch_size": 2}
         ).json()
-        assert scaled["max_steps"] == 4000
+        assert scaled["max_steps"] == 2000
         character = studio.client.get(
             "/api/defaults", params={"type": "character"}
         ).json()
@@ -614,6 +614,15 @@ class TestDefaults:
     )
     def test_defaults_reject_nonpositive_numbers(self, studio, params):
         r = studio.client.get("/api/defaults", params={"type": "character", **params})
+
+        assert r.status_code == 400, r.text
+
+    @pytest.mark.parametrize("learning_rate", [0.000001, 0.0011])
+    def test_defaults_reject_out_of_range_learning_rate(self, studio, learning_rate):
+        r = studio.client.get(
+            "/api/defaults",
+            params={"type": "character", "learning_rate": learning_rate},
+        )
 
         assert r.status_code == 400, r.text
 
@@ -714,6 +723,7 @@ class TestTrainStagePlan:
         make_dataset(studio, "e2e-plan-badopt")
         for stage in (
             {"optimizer": "prodigy"},
+            {"optimizer": "autolithium"},
             {"scheduler": "reduce_lr_on_plateau"},
             {"scheduler": "constant", "lr_warmup_steps": 10},
             {"lr_scheduler_min_lr_ratio": 1.5},
@@ -758,7 +768,7 @@ class TestTrainStagePlan:
         assert r.status_code == 200, r.text
         job_id = r.json()["job_id"]
         cmd = studio.jm._JOBS[job_id].command
-        assert cmd[cmd.index("--max-steps") + 1] == "2468"
+        assert cmd[cmd.index("--max-steps") + 1] == "2000"
         wait_terminal(studio, job_id)
 
     def test_stage_plan_fills_settings_default_steps(self, studio, tmp_path, monkeypatch):
@@ -877,6 +887,23 @@ class TestTrainStagePlan:
 
         assert r.status_code == 422, r.text
 
+    @pytest.mark.parametrize(
+        "fields",
+        [
+            {"lr": 0.000001},
+            {"lr": 0.0011},
+            {"stages": [{"learning_rate": 0.000001}]},
+            {"stages": [{"learning_rate": 0.0011}]},
+        ],
+    )
+    def test_out_of_range_learning_rate_rejected(self, studio, fields):
+        r = studio.client.post(
+            "/api/train",
+            json={"dataset": "not-reached", "type": "character", **fields},
+        )
+
+        assert r.status_code == 422, r.text
+
 
 # ===========================================================================
 # Optimizer selection (plan level, flat and run-plan paths)
@@ -917,7 +944,7 @@ class TestTrainOptimizer:
         assert cmd[cmd.index("--optimizer") + 1] == "automagic3"
         wait_terminal(studio, job_id)
 
-    def test_autolithium_reaches_the_cli(self, studio):
+    def test_autolithium_optimizer_rejected(self, studio):
         make_dataset(studio, "e2e-opt-autolithium")
         r = studio.client.post(
             "/api/train",
@@ -927,11 +954,7 @@ class TestTrainOptimizer:
                 "optimizer": "autolithium",
             },
         )
-        assert r.status_code == 200, r.text
-        job_id = r.json()["job_id"]
-        cmd = studio.jm._JOBS[job_id].command
-        assert cmd[cmd.index("--optimizer") + 1] == "autolithium"
-        wait_terminal(studio, job_id)
+        assert r.status_code == 422, r.text
 
     def test_omitted_when_unset(self, studio):
         """No optimizer in the request keeps the CLI at its own default."""

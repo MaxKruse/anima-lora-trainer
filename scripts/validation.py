@@ -14,6 +14,8 @@ from typing import Any
 from PIL import Image
 
 from scripts.constants import (
+    AUTO_STEPS_MAX,
+    AUTO_STEPS_MIN,
     CHARACTER_DEFAULTS,
     CONCEPT_DEFAULTS,
     MAX_IMAGES_BASE,
@@ -186,12 +188,14 @@ def write_validation_marker(
 # ── Auto step budgets ────────────────────────────────────────────────────
 # The bs=4 defaults are the source of truth. Other batch sizes use the
 # established exposure-scaling factors; unknown sizes use the bs=4 budget.
+# The scaled budget clamps to [AUTO_STEPS_MIN, AUTO_STEPS_MAX].
 _BATCH_SIZE_FACTORS = {4: 1.0, 3: 1.35, 2: 2.0, 1: 4.0}
 
 
 def scale_steps(base_steps: int, batch_size: int) -> int:
-    """Scale a bs=4 step budget to another batch size."""
-    return int(round(base_steps * _BATCH_SIZE_FACTORS.get(batch_size, 1.0)))
+    """Scale a bs=4 step budget to another batch size and clamp it."""
+    scaled = int(round(base_steps * _BATCH_SIZE_FACTORS.get(batch_size, 1.0)))
+    return max(AUTO_STEPS_MIN, min(AUTO_STEPS_MAX, scaled))
 
 
 def calculate_concept_steps(batch_size: int = 4) -> int:

@@ -4,8 +4,8 @@ A stage plan is a list of stages that train the same LoRA one after another.
 Each stage's ``max_steps`` is the number of *additional* steps it adds on top
 of the previous stage; ``learning_rate`` optionally resets the optimizer's
 learning rate at the start of that stage. Each stage can also select its own
-optimizer and (for the AdamW optimizers) learning-rate scheduler. AutoLithium
-owns its own two-phase schedule, like the Automagic optimizers.
+optimizer and (for the AdamW optimizers) learning-rate scheduler. The
+Automagic optimizers are self-adaptive and ignore the scheduler.
 
 The LoRA weights always carry over between stages. The optimizer state carries
 over while the optimizer type stays the same; switching optimizer type starts
@@ -16,15 +16,16 @@ import json
 import math
 from typing import Any
 
+from scripts.constants import LEARNING_RATE_MAX, LEARNING_RATE_MIN
+
 # API/CLI keys mapped to the optimizer_type names kohya-ss understands.
 OPTIMIZERS = {
     "automagic3": "Automagic3",
     "automagic5": "Automagic5",
-    "autolithium": "AutoLithium",
     "adamw": "AdamW",
     "adamw8bit": "AdamW8bit",
 }
-SELF_ADAPTIVE_OPTIMIZERS = ("Automagic3", "Automagic5", "AutoLithium")
+SELF_ADAPTIVE_OPTIMIZERS = ("Automagic3", "Automagic5")
 
 # Scheduler names supported by kohya-ss's get_scheduler_fix for AdamW.
 SCHEDULERS = (
@@ -153,9 +154,14 @@ def parse_stage_plan(raw: str) -> list[dict[str, Any]]:
             clean["max_steps"] = steps
         lr = stage.get("learning_rate")
         if lr is not None:
-            if not _is_number(lr) or not math.isfinite(lr) or lr <= 0:
+            if (
+                not _is_number(lr)
+                or not math.isfinite(lr)
+                or not LEARNING_RATE_MIN <= lr <= LEARNING_RATE_MAX
+            ):
                 raise ValueError(
-                    f"{label}: learning_rate must be a finite positive number."
+                    f"{label}: learning_rate must be a finite number in "
+                    f"[{LEARNING_RATE_MIN}, {LEARNING_RATE_MAX}]."
                 )
             clean["learning_rate"] = float(lr)
         optimizer = stage.get("optimizer")
@@ -210,6 +216,15 @@ def resolve_stages(
         raise ValueError("stage plan must have at least one stage.")
     if default_steps < 1:
         raise ValueError("default_steps must be at least 1.")
+    if (
+        not _is_number(base_learning_rate)
+        or not math.isfinite(base_learning_rate)
+        or not LEARNING_RATE_MIN <= base_learning_rate <= LEARNING_RATE_MAX
+    ):
+        raise ValueError(
+            "base_learning_rate must be a finite number in "
+            f"[{LEARNING_RATE_MIN}, {LEARNING_RATE_MAX}]."
+        )
     previous_optimizer = canonical_optimizer(base_optimizer)
     if base_scheduler not in SCHEDULERS:
         raise ValueError(f"unknown base scheduler {base_scheduler!r}")

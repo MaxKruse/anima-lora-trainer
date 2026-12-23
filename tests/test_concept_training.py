@@ -17,7 +17,7 @@ def test_concept_budget_scales_from_bs4():
     assert calculate_concept_steps(4) == 1000
     assert calculate_concept_steps(3) == 1350
     assert calculate_concept_steps(2) == 2000
-    assert calculate_concept_steps(1) == 4000
+    assert calculate_concept_steps(1) == 2000
     assert calculate_concept_steps(8) == 1000
     assert calculate_max_steps(4, "concept") == 1000
 

@@ -61,6 +61,10 @@ platform and GPU paths are in [release-checklist.md](release-checklist.md).
 
 ## Training and workflow scope
 
+- **Learning rates are bounded.** Every user-supplied learning rate (app,
+  API, stage plan and CLI) must stay between 0.00001 and 0.001. Auto step
+  budgets are clamped between 600 and 2000 steps after batch-size scaling;
+  explicit step counts are used as entered.
 - **No training resume from checkpoints.** A run is complete only when its
   final stage output exists. An incomplete job restarts from scratch; stage
   outputs saved before a failure are results only, not resume state.
@@ -91,8 +95,8 @@ creep:
 - Multi-GPU, parallel jobs, or a job queue beyond the existing sequential
   stage plans. One GPU, one job at a time stays.
 - Strategy UI in the app. Optimizers (`automagic3`, experimental `automagic5`,
-  two-phase `autolithium`, `adamw`, `adamw8bit`) and the AdamW schedulers are
-  selectable per stage in Train; strategy stays CLI-only.
+  `adamw`, `adamw8bit`) and the AdamW schedulers are selectable per stage
+  in Train; strategy stays CLI-only.
 - Linux/macOS builds.
 - Image generation, LoRA preview or inference in the app. A separate
   consumer owns that; 1.0 ships training and result management.

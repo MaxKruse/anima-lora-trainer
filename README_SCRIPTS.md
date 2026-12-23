@@ -86,19 +86,24 @@ uv run python scripts/train.py --type concept --dataset datasets/<name>/    # ->
 
 | Type | dim | LR | Steps (bs=4) | Schedule |
 |---|---|---|---|---|
-| `character` | 8 | 0.0002 | 800 | one Automagic3 run |
-| `style` | 16 | 0.0001 | 1400 | one Automagic3 run |
-| `concept` | 4 | 0.0002 | 500 | one Automagic3 run |
+| `character` | 8 | 0.0002 | 1000 | one Automagic3 run |
+| `style` | 16 | 0.0001 | 1600 | one Automagic3 run |
+| `concept` | 4 | 0.0002 | 1000 | one Automagic3 run |
 
 Common overrides: `--name`, `--output`, `--lr`, `--bs`, `--max-steps`, `--network-dim`, `--repeats`, `--compile`.
 Full list: `--help`.
 `uv run lora-train ...` is registered after `uv sync` and takes the same flags as `scripts/train.py`.
 
-`--optimizer automagic3` stays the default. `--optimizer autolithium` (the
-Train form calls it AutoLithium) runs an automatic two-phase schedule
-instead: AdamW settles for the first 60% of the step budget, then a fresh
-adaptive detail phase starts at the launch LR. `--optimizer automagic5`
-selects the experimental Automagic5 optimizer.
+`--optimizer automagic3` stays the default. `--optimizer automagic5`
+selects the experimental Automagic5 optimizer, intended for a finishing
+stage (add a later stage with `"optimizer": "automagic5"` in
+`--stage-plan`). `--optimizer adamw` and `adamw8bit` use the scheduler
+selected per stage.
+
+Learning rates must stay between 0.00001 and 0.001 (`--lr`, the stage plan's
+`learning_rate` and the app/API reject values outside that range). Auto step
+budgets scale with batch size and clamp to 600 to 2000 steps; an explicit
+`--max-steps` is used as given.
 
 Cancel a running job: `echo > jobs/<Name>.cancel` (e.g. `jobs/Emiru-Anima.cancel`).
 

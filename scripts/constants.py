@@ -9,9 +9,8 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # ── Shared defaults (used by args that don't vary by type) ───────────────
 SHARED_DEFAULTS = {
     # A self-adapting optimizer (Automagic3 by default; --optimizer selects
-    # Automagic5 or the two-phase AutoLithium) owns the learning-rate
-    # schedule. Kohya still needs a scheduler argument, so use an inert
-    # constant schedule.
+    # Automagic5) owns the learning-rate schedule. Kohya still needs a
+    # scheduler argument, so use an inert constant schedule.
     "optimizer": "Automagic3",
     "scheduler": "constant",
     "resolution": 768,
@@ -59,6 +58,16 @@ MIN_IMAGES_PER_FOLDER = 10
 MAX_IMAGES_PER_FOLDER = 25
 MAX_IMAGES_PER_OUTFIT = 15
 MAX_IMAGES_BASE = 25
+
+# ── Training bounds ──────────────────────────────────────────────────────
+# User-supplied learning rates stay inside this range (Anima trains best
+# around 0.000075 x batch size).
+LEARNING_RATE_MIN = 0.00001
+LEARNING_RATE_MAX = 0.001
+
+# Auto step budgets clamp to this range after batch-size scaling.
+AUTO_STEPS_MIN = 600
+AUTO_STEPS_MAX = 2000
 
 VALIDATION_MARKER = ".validation.json"
 

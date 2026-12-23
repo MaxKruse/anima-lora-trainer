@@ -115,6 +115,8 @@ def train_defaults(
     learning_rate: float | None = None,
 ) -> dict:
     """Return the effective one-phase Automagic3 plan for a run preview."""
+    from scripts.constants import LEARNING_RATE_MAX, LEARNING_RATE_MIN
+
     if type not in ("character", "style", "concept"):
         raise HTTPException(400, "type must be character, style or concept")
     if batch_size < 1:
@@ -122,9 +124,14 @@ def train_defaults(
     if max_steps is not None and max_steps < 1:
         raise HTTPException(400, "max_steps must be at least 1")
     if learning_rate is not None and (
-        not math.isfinite(learning_rate) or learning_rate <= 0
+        not math.isfinite(learning_rate)
+        or not LEARNING_RATE_MIN <= learning_rate <= LEARNING_RATE_MAX
     ):
-        raise HTTPException(400, "learning_rate must be a finite positive number")
+        raise HTTPException(
+            400,
+            "learning_rate must be a finite number in "
+            f"[{LEARNING_RATE_MIN}, {LEARNING_RATE_MAX}]",
+        )
     from app.backend import settings as settings_store
     from scripts.constants import CHARACTER_DEFAULTS, CONCEPT_DEFAULTS, STYLE_DEFAULTS
     from scripts.validation import build_training_phases, calculate_repeats, scale_steps

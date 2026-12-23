@@ -13,6 +13,8 @@ from typing import Any
 from scripts.constants import (
     CHARACTER_DEFAULTS,
     CONCEPT_DEFAULTS,
+    LEARNING_RATE_MAX,
+    LEARNING_RATE_MIN,
     SHARED_DEFAULTS,
     STYLE_DEFAULTS,
 )
@@ -165,9 +167,8 @@ Examples:
         default=None,
         help=(
             "Optimizer [default: automagic3]. automagic3/automagic5 are the "
-            "self-adapting LR optimizers (automagic5 experimental); "
-            "autolithium runs an automatic AdamW settle then Automagic5-style "
-            "detail phase; adamw and adamw8bit use the learning-rate scheduler "
+            "self-adapting LR optimizers (automagic5 is for finishing "
+            "stages); adamw and adamw8bit use the learning-rate scheduler "
             "selected per stage"
         ),
     )
@@ -279,10 +280,18 @@ def _parse_int_at_least(raw: str, flag: str, minimum: int) -> int:
 
 
 def _parse_learning_rate(args: argparse.Namespace, td: dict[str, Any]) -> float:
-    """Use the type default unless a positive, finite --lr override is given."""
+    """Use the type default unless an in-range, finite --lr override is given."""
     if args.learning_rate is None:
         return td["learning_rate"]
-    return _parse_positive_float(args.learning_rate, "--lr")
+    value = float(args.learning_rate)
+    if not math.isfinite(value) or not (
+        LEARNING_RATE_MIN <= value <= LEARNING_RATE_MAX
+    ):
+        raise SystemExit(
+            f"ERROR: --lr must be a finite number in "
+            f"[{LEARNING_RATE_MIN}, {LEARNING_RATE_MAX}]."
+        )
+    return value
 
 
 def parse_params(

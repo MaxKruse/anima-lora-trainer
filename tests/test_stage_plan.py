@@ -35,8 +35,8 @@ class TestParseStagePlan:
         ]
 
     def test_learning_rate_is_float(self):
-        stages = parse_stage_plan(_plan({"learning_rate": 1}))
-        assert stages[0]["learning_rate"] == 1.0
+        stages = parse_stage_plan(_plan({"learning_rate": 0.0005}))
+        assert stages[0]["learning_rate"] == 0.0005
         assert isinstance(stages[0]["learning_rate"], float)
 
     def test_optimizer_and_scheduler_fields_are_kept(self):
@@ -71,9 +71,9 @@ class TestParseStagePlan:
         with pytest.raises(ValueError):
             parse_stage_plan(_plan({"scheduler": "reduce_lr_on_plateau"}))
 
-    def test_autolithium_is_an_optimizer_choice(self):
-        stages = parse_stage_plan(_plan({"optimizer": "AutoLithium"}))
-        assert stages[0]["optimizer"] == "autolithium"
+    def test_autolithium_optimizer_rejected(self):
+        with pytest.raises(ValueError):
+            parse_stage_plan(_plan({"optimizer": "autolithium"}))
 
     @pytest.mark.parametrize(
         "field,value",
@@ -106,6 +106,16 @@ class TestParseStagePlan:
     def test_invalid_learning_rate_rejected(self, value):
         with pytest.raises(ValueError):
             parse_stage_plan(_plan({"learning_rate": value}))
+
+    @pytest.mark.parametrize("value", [0.000009, 0.0011])
+    def test_learning_rate_outside_caps_rejected(self, value):
+        with pytest.raises(ValueError):
+            parse_stage_plan(_plan({"learning_rate": value}))
+
+    @pytest.mark.parametrize("value", [0.00001, 0.001])
+    def test_learning_rate_at_caps_accepted(self, value):
+        stages = parse_stage_plan(_plan({"learning_rate": value}))
+        assert stages[0]["learning_rate"] == value
 
     @pytest.mark.parametrize("value", [0, -1, 1.5, "400", True])
     def test_invalid_steps_rejected(self, value):
@@ -172,6 +182,16 @@ class TestResolveStages:
     def test_empty_plan_rejected(self):
         with pytest.raises(ValueError):
             resolve_stages([], default_steps=500, base_learning_rate=0.0002)
+
+    @pytest.mark.parametrize("value", [0.000009, 0.0011])
+    def test_base_learning_rate_outside_caps_rejected(self, value):
+        with pytest.raises(ValueError):
+            resolve_stages([{}], default_steps=100, base_learning_rate=value)
+
+    @pytest.mark.parametrize("value", [0.00001, 0.001])
+    def test_base_learning_rate_at_caps_accepted(self, value):
+        resolved = resolve_stages([{}], default_steps=100, base_learning_rate=value)
+        assert resolved[0]["learning_rate"] == value
 
     def test_optimizer_and_scheduler_default_to_the_base(self):
         resolved = resolve_stages(
@@ -241,15 +261,6 @@ class TestResolveStages:
             default_steps=100,
             base_learning_rate=0.0002,
         )
-        assert resolved[0]["scheduler"] == "constant"
-
-    def test_autolithium_forces_a_constant_scheduler(self):
-        resolved = resolve_stages(
-            [{"optimizer": "autolithium", "scheduler": "cosine"}],
-            default_steps=100,
-            base_learning_rate=0.0002,
-        )
-        assert resolved[0]["optimizer"] == "AutoLithium"
         assert resolved[0]["scheduler"] == "constant"
 
 

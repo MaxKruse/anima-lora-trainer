@@ -493,7 +493,7 @@ Explicit non-goals, so scope does not creep:
 - Multi-GPU, parallel jobs, or a job queue beyond the existing sequential
   stage plans. One GPU, one job at a time stays.
 - Strategy UI in the app. Optimizers and AdamW schedulers are selectable per
-  stage (Automagic3 default, experimental Automagic5, AutoLithium,
+  stage (Automagic3 default, experimental Automagic5 as a finishing pass,
   AdamW/AdamW8bit); strategy stays CLI-only.
 - Linux/macOS builds (unless the Windows-only decision below is reversed,
   which would be a much larger release).

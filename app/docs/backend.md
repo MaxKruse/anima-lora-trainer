@@ -321,12 +321,15 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   (duplicate count + bytes for the prep confirmation). Trash batches come
   from `scripts/trash.py` (docs/adr/0004).
 - `GET /api/defaults` - effective one-phase Automagic3 plan for
-  type/dataset/batch with optional max_steps/learning_rate overrides;
-  unset steps resolve from the `training.default_steps_<type>` settings
-  (scaled for the batch size) instead of `scripts.constants`.
+  type/dataset/batch with optional max_steps/learning_rate overrides
+  (learning_rate outside 0.00001-0.001 is a 400); unset steps resolve from
+  the `training.default_steps_<type>` settings (scaled for the batch size and
+  clamped to 600-2000) instead of `scripts.constants`.
 - `POST /api/train` - validation-gated, one GPU; optional `optimizer`
-  (`automagic3`/`automagic5`/`autolithium`/`adamw`/`adamw8bit`, unset keeps the trainer default) forwarded as
-  `--optimizer` on both the flat and the `stages[]` path; the plan serializes
+  (`automagic3`/`automagic5`/`adamw`/`adamw8bit`, unset keeps the trainer
+  default) forwarded as `--optimizer` on both the flat and the `stages[]`
+  path; learning rates outside 0.00001-0.001 (flat `lr` and per-stage
+  `learning_rate`) and unknown optimizers are 422s; the plan serializes
   to `--stage-plan` for sequential continuation stages with per-stage
   max_steps/learning_rate/optimizer/scheduler/scheduler parameters; stages
   without steps receive the settings-derived budget, and a flat single stage
