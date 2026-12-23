@@ -68,29 +68,52 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   account-page steps, the Settings > Download defaults location, the
   60-requests-per-60-seconds / one-key-per-account limits and the safe
   default rate.
-- **Train** (`pages/Train.tsx`) - sequential stage editor split into
-  `components/TrainStages.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`;
+- **Train** (`pages/Train.tsx`) - guided sequential stage editor split into
+  `components/TrainStages.tsx`, `TrainAdvanced.tsx`, `TrainPresets.tsx`,
+  `TrainPlanFields.tsx`, `TrainRunControls.tsx`, `BatchSizeField.tsx` and the
+  visible `TrainHelp.tsx` guide (an open `<details>` styled with the shared
+  `.notice-info` class covering optimizers, steps, LR limits, the batch size
+  table and multi-stage behavior). Fresh
+  pages start from `defaultStages()`: an AdamW cosine base stage plus an
+  Automagic5 finishing pass; saved drafts and presets still win.
   `initialDataset` (set by the dataset detail "Train now" button and cleared
   by nav or on start) wins over the saved draft's dataset; when it names a
   different dataset the draft's type is ignored in favor of the dataset's
-  training type and the draft's LoRA name is cleared; live
-  per-stage preview from `/api/defaults`, naming the selected
-  optimizer and scheduler; each stage selects an optimizer (`automagic3`
-  default, experimental `automagic5`, two-phase `autolithium`, `adamw`,
-  `adamw8bit`) and AdamW stages
-  also select a scheduler with its parameters (self-adaptive stages ignore
-  the scheduler). Selecting `autolithium` explains its automatic AdamW
-  settle then fresh adaptive detail phase. Selecting `automagic5`
-  also shows a `.notice-warn` hint to cut the step budget to 60% of the
-  default (same-settings A/B runs moved the LoRA weights ~3x further than
-  Automagic3 at equal steps); named presets persisted
-  by the backend (`GET/PUT /api/presets`, 0.13 - a localStorage stash
-  from earlier versions migrates once, then the key is cleared); working
-  draft persisted under
-  `anima-studio:train-draft`; Start is disabled until the selected dataset is
-  validated, with an inline link to open it; the not-validated warning
-  explains a moved folder, changed content, or an invalid/legacy marker via
-  `staleReasonText`. Errors render as a list.
+  training type and the draft's LoRA name is cleared.
+  The plan resolves client-side (`lib/train.ts` `resolveStagePlan` with a
+  `PlanContext` built from the single `/api/defaults` preview, clamped to
+  600 to 2000 steps): blank stage steps follow the recommended allocation
+  (the final Automagic5 stage at index > 0 gets the remainder after the base
+  stages share 80% of the total; a single stage gets the full budget) and
+  blank learning rates use `lib/trainGuidance.ts` `recommendedLearningRate`
+  (0.000075 x batch size, clamped to 0.00001 to 0.001, multiplied by 1.5 for
+  Automagic5). Stage cards show resolved step/LR placeholders, a
+  "planned: N steps at LR ..." line with optimizer and scheduler, a Total
+  step line and a reset-recommended action. Optimizers are `automagic3`,
+  `automagic5` (finishing pass), `adamw` and `adamw8bit`; AutoLithium is
+  removed from the UI (old presets and drafts containing it fall back to
+  Automagic3 without throwing). The base stage select hides Automagic5,
+  later stages show all four, AdamW stages show the scheduler with its
+  parameters, and self-adaptive stages ignore the scheduler (switching to
+  Automagic3/Automagic5 forces constant; switching back to AdamW from a
+  self-adaptive stage uses cosine when the stored scheduler was constant).
+  Adding the finishing pass is the primary action; remove is offered only
+  for index > 0. A first/only or non-final Automagic5 stage, an explicit LR
+  outside 0.00001 to 0.001, or a base share below 80% of the resolved total
+  is a validation error; resolved totals outside 600 to 2000 steps and a
+  finishing LR below 1.5x the previous stage LR show `.notice-warn` guidance
+  without blocking Start. Batch size moved out of the collapsed advanced
+  parameters to the main panel: `batchSizeAdvice` recommends a batch size
+  from the dataset image count (15-25: 1, 26-50: 2, 51-200: 4, 201-600: 8,
+  601+: 8) with a "Use N" button, shown in warning tone when the current
+  value is outside the suggested options. Requests always send explicit
+  numeric `max_steps` and `learning_rate` for every stage. Named presets
+  persisted by the backend (`GET/PUT /api/presets`, 0.13 - a localStorage
+  stash from earlier versions migrates once, then the key is cleared);
+  working draft persisted under `anima-studio:train-draft`; Start is disabled
+  until the selected dataset is validated, with an inline link to open it;
+  the not-validated warning explains a moved folder, changed content, or an
+  invalid/legacy marker via `staleReasonText`. Errors render as a list.
 - **Jobs** (`pages/Jobs.tsx`) - status dot + status chip, elapsed time,
   stage label (`jobStageLabel`: prep-chain stage position, base model
   download, dataset download, the active training stage or `training`), an
@@ -179,8 +202,11 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   Train warning reuse `staleReasonText`.
 - `lib/naming.ts` mirrors `scripts/naming.py` (`isValidLoraName`,
   `isValidRunLabel`, `isValidDatasetName`, `freeLabel`, `deriveLoraName`).
-- `lib/train.ts` holds draft validation, request building, `cloneRun`,
-  `defaultAdvanced`, `planSummary`.
+- `lib/train.ts` holds draft validation, request building, `resolveStagePlan`,
+  `trainWarnings`, `defaultStages`/`makeFinishStage`, `defaultAdvanced` and
+  `planSummary`; `lib/trainGuidance.ts` holds the shared guidance facts
+  (`recommendedLearningRate`, `batchSizeAdvice`, `defaultTotalSteps`, the
+  batch size table and finishing-pass copy).
 - `lib/jobs.ts` holds status classifiers, `mergeJobView`, `appendLogLine`,
   `appendLogLines`, `classifyEventId`, `streamReconnectDelay`,
   `detectFinishedJobs`, `formatDuration`, `errorHint`
@@ -250,8 +276,9 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   across pages and panels; `EmptyState`, `ErrorBox` and `ErrorBanner` stay
   the shared empty/error blocks. Contextual inline form errors keep their
   inline `role="alert"` placement. `.notice-warn` is the shared warning
-  notice class used by the Download sidecar notice and the Train readiness
-  gate.
+  notice class used by the Download sidecar notice, the Train plan warnings
+  and the Train readiness gate; `.notice-info` is the shared info notice
+  class used by the Train help box.
 - Accessibility (0.15): `components/fields.tsx` (`TextField`, `NumField`,
   `SelectField`) and the page forms associate labels via `useId` + `htmlFor`;
   other controls carry `aria-label`, and grouped radios use

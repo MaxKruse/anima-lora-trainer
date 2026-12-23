@@ -58,4 +58,11 @@ describe("shared notice style", () => {
     expect(notice).toMatch(/bg-warn\/10/);
     expect(notice).toMatch(/text-warn/);
   });
+
+  test("info notices use one component class with the accent tone", () => {
+    const notice = blockAfter(css, ".notice-info {");
+    expect(notice).toMatch(/border-accent\/40/);
+    expect(notice).toMatch(/bg-accent\/10/);
+    expect(notice).toMatch(/text-xs/);
+  });
 });

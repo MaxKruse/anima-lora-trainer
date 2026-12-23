@@ -2,31 +2,38 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import ConfirmDialog from "../components/ConfirmDialog";
 import { EmptyState, ErrorBox, LoadingState } from "../components/Feedback";
 import TrainAdvanced from "../components/TrainAdvanced";
+import TrainHelp from "../components/TrainHelp";
+import TrainPlanFields from "../components/TrainPlanFields";
 import TrainPresets from "../components/TrainPresets";
+import TrainRunControls from "../components/TrainRunControls";
 import TrainStages from "../components/TrainStages";
-import { SelectField } from "../components/fields";
 import { api, type Dataset, type PreflightView, type SettingsView, type TrainDefaults } from "../api";
 import { readableError } from "../lib/errors";
-import { deriveLoraName } from "../lib/naming";
 import { loadStored, saveStored } from "../lib/storage";
-import { staleReasonText } from "../lib/validation";
+import {
+  STEPS_MAX,
+  STEPS_MIN,
+  defaultTotalSteps,
+} from "../lib/trainGuidance";
 import {
   buildTrainRequest,
   cloneStage,
   defaultAdvanced,
+  defaultStages,
   draftStages,
   isTrainOptimizer,
+  makeFinishStage,
   makeStage,
   normalizePreset,
+  trainWarnings,
   validateTrainDrafts,
   type AdvancedDraft,
   type LegacyStage,
+  type PlanContext,
   type StageDraft,
   type TrainPreset,
   type TrainType,
 } from "../lib/train";
-
-const TYPES: TrainType[] = ["character", "style", "concept"];
 
 const isTrainType = (value: unknown): value is TrainType =>
   value === "character" || value === "style" || value === "concept";
@@ -107,13 +114,9 @@ export default function Train({
       : Array.isArray(initial?.runs)
         ? initial.runs
         : [];
-    return stored.length ? draftStages(stored, legacyOptimizer) : [makeStage()];
+    return stored.length ? draftStages(stored, legacyOptimizer) : defaultStages();
   });
   const [defaults, setDefaults] = useState<TrainDefaults | null>(null);
-  // Resolved plan preview per stage id (undefined = pending, null = failed).
-  const [stagePlans, setStagePlans] = useState<
-    Record<number, TrainDefaults | null | undefined>
-  >({});
 
   const [presets, setPresets] = useState<TrainPreset[]>([]);
   const [presetName, setPresetName] = useState("");
@@ -213,7 +216,6 @@ export default function Train({
         // them on every dataset/type/batch change silently lost that
         // tuning. Empty fields fall back to the type default (the
         // placeholder shows it) and the request sends null.
-        setAdvanced((a) => ({ ...a, batch_size: String(bsNum ?? 4) }));
       })
       .catch(() => setDefaults(null));
   }, []);
@@ -241,28 +243,6 @@ export default function Train({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshDefaults, reloadKey]);
 
-  // Per-stage plan preview: one /api/defaults call per stage with that
-  // stage's
-  // overrides, debounced so typing doesn't storm the backend.
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      for (const stage of stages) {
-        api
-          .trainDefaults({
-            type,
-            dataset: dataset || undefined,
-            batch_size: Number(advanced.batch_size) || 4,
-            max_steps: stage.max_steps === "" ? null : Number(stage.max_steps),
-            learning_rate:
-              stage.learning_rate === "" ? null : Number(stage.learning_rate),
-          })
-          .then((d) => setStagePlans((p) => ({ ...p, [stage.id]: d })))
-          .catch(() => setStagePlans((p) => ({ ...p, [stage.id]: null })));
-      }
-    }, 250);
-    return () => clearTimeout(timer);
-  }, [stages, type, dataset, advanced.batch_size]);
-
   // Editing any input invalidates the previous validation messages.
   useEffect(() => {
     setValidationErrors([]);
@@ -271,13 +251,26 @@ export default function Train({
   const updateStage = (id: number, patch: Partial<StageDraft>) =>
     setStages((ss) => ss.map((s) => (s.id === id ? { ...s, ...patch } : s)));
 
+  // Custom stages go before an Automagic5 finishing pass so it stays final.
   const addStage = () =>
     setStages((ss) => {
-      const last = ss[ss.length - 1];
-      if (!last) return [...ss, makeStage()];
-      const { id: _id, ...rest } = last;
-      return [...ss, makeStage(rest)];
+      const finishIndex =
+        ss.length > 1 && ss[ss.length - 1].optimizer === "automagic5"
+          ? ss.length - 1
+          : ss.length;
+      return [
+        ...ss.slice(0, finishIndex),
+        makeStage(),
+        ...ss.slice(finishIndex),
+      ];
     });
+
+  const addFinish = () => setStages((ss) => [...ss, makeFinishStage()]);
+
+  const resetRecommended = () =>
+    setStages((ss) =>
+      ss.map((stage) => ({ ...stage, max_steps: "", learning_rate: "" })),
+    );
 
   const switchType = (t: TrainType) => {
     setType(t);
@@ -357,11 +350,22 @@ export default function Train({
     if (selectedPreset === pending.name) setSelectedPreset("");
   };
 
+  const batchSizeNum = Math.max(1, Number(advanced.batch_size) || 4);
+  const totalSteps = Math.min(
+    STEPS_MAX,
+    Math.max(
+      STEPS_MIN,
+      defaults?.max_steps ?? defaultTotalSteps(type, batchSizeNum),
+    ),
+  );
+  const planContext: PlanContext = { totalSteps, batchSize: batchSizeNum };
+  const warnings = trainWarnings(stages, planContext);
+
   const start = async () => {
     if (!dataset || starting) return;
     // Client-side gate: bad numerics, duplicate/missing labels, and illegal
     // names fail here with readable messages instead of an opaque API rejection.
-    const errors = validateTrainDrafts(stages, advanced, name);
+    const errors = validateTrainDrafts(stages, advanced, name, planContext);
     if (errors.length > 0) {
       setValidationErrors(errors);
       return;
@@ -371,7 +375,14 @@ export default function Train({
     // Every stage job carries the full per-stage optimizer/scheduler plan.
     try {
       const r = await api.startTrain(
-        buildTrainRequest({ dataset, type, name, advanced, stages }),
+        buildTrainRequest({
+          dataset,
+          type,
+          name,
+          advanced,
+          stages,
+          context: planContext,
+        }),
       );
       onStarted(r.job_id);
     } catch (e) {
@@ -381,7 +392,6 @@ export default function Train({
   };
 
   const sel = datasets?.find((d) => d.name === dataset);
-  const effectiveName = name.trim() || (dataset ? deriveLoraName(dataset, type) : "");
   const gateBlocked = gate !== null && !gate.train_ready;
 
   if (!datasets && datasetsError) {
@@ -412,83 +422,35 @@ export default function Train({
   return (
     <div className="mx-auto max-w-2xl">
       <div className="panel space-y-3 p-4">
-        <div>
-          <SelectField
-            label="Dataset"
-            value={dataset}
-            options={datasets.map((d) => ({
-              value: d.name,
-              label: `${d.name} (${d.images} images${
-                d.validated ? "" : " - NOT validated"
-              })`,
-            }))}
-            onChange={(d0) => {
-              const d = datasets.find((x) => x.name === d0);
-              const t = d?.training_type;
-              const t0 = isTrainType(t) ? t : type;
-              setDataset(d0);
-              setType(t0);
-              refreshDefaults(t0, d0, advanced.batch_size);
-            }}
-          />
-          {sel && !sel.validated && (
-            <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-warn">
-              <span>
-                {sel.validation_stale
-                  ? staleReasonText(sel)
-                  : "This dataset has not been validated - run Validate before training."}
-              </span>
-              <button className="btn btn-sm" onClick={() => onOpenDataset(dataset)}>
-                Open dataset to validate
-              </button>
-            </p>
-          )}
-        </div>
-
-        <div>
-          <div className="label">Type</div>
-          <div className="mt-1 flex gap-2">
-            {TYPES.map((t) => (
-              <button
-                key={t}
-                className={"btn btn-sm" + (type === t ? " btn-primary" : "")}
-                onClick={() => switchType(t)}
-                aria-pressed={type === t}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div>
-          <label className="label block" htmlFor={nameId}>
-            LoRA name (default: derived from dataset + type)
-          </label>
-          <input
-            id={nameId}
-            className="input mt-1 w-full"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="derived from dataset + type"
-            maxLength={64}
-          />
-          <p className="mt-1 text-xs text-muted">
-            if set: letters, digits, _ and - only, up to 64 characters
-            {effectiveName && (
-              <>
-                {" "}
-                · saves as{" "}
-                <code className="font-mono">
-                  out/{effectiveName}.safetensors
-                  {stages.length > 1
-                    ? `, then _stage2 ... _stage${stages.length}.safetensors`
-                    : ""}
-                </code>
-              </>
-            )}
-          </p>
-        </div>
+        <TrainPlanFields
+          datasets={datasets}
+          dataset={dataset}
+          selected={sel}
+          type={type}
+          name={name}
+          nameId={nameId}
+          batchSize={advanced.batch_size}
+          stageCount={stages.length}
+          onDatasetChange={(d0) => {
+            const d = datasets.find((x) => x.name === d0);
+            const t = d?.training_type;
+            const t0 = isTrainType(t) ? t : type;
+            setDataset(d0);
+            setType(t0);
+            refreshDefaults(t0, d0, advanced.batch_size);
+          }}
+          onTypeChange={switchType}
+          onNameChange={setName}
+          onBatchSizeChange={(v) => {
+            setAdvanced((a) => ({ ...a, batch_size: v }));
+            refreshDefaults(type, dataset, v);
+          }}
+          onUseBatchSize={(v) => {
+            setAdvanced((a) => ({ ...a, batch_size: String(v) }));
+            refreshDefaults(type, dataset, String(v));
+          }}
+          onOpenDataset={onOpenDataset}
+        />
 
         <TrainPresets
           presets={presets}
@@ -503,12 +465,17 @@ export default function Train({
           onDelete={() => selectedPreset && deletePreset(selectedPreset)}
         />
 
+        <TrainHelp />
+
         <TrainStages
           stages={stages}
-          stagePlans={stagePlans}
+          batchSize={batchSizeNum}
+          totalSteps={totalSteps}
           onUpdate={updateStage}
           onRemove={(id) => setStages((ss) => ss.filter((x) => x.id !== id))}
-          onAdd={addStage}
+          onAddFinish={addFinish}
+          onAddStage={addStage}
+          onResetRecommended={resetRecommended}
         />
 
         <button
@@ -524,58 +491,22 @@ export default function Train({
             advanced={advanced}
             defaults={defaults}
             onChange={(patch) => setAdvanced((a) => ({ ...a, ...patch }))}
-            onBatchSizeChange={(v) => {
-              setAdvanced((a) => ({ ...a, batch_size: v }));
-              refreshDefaults(type, dataset, v);
-            }}
           />
         )}
 
-        {validationErrors.length > 0 && (
-          <ul className="list-inside list-disc text-xs text-danger" role="alert">
-            {validationErrors.map((e, i) => (
-              <li key={i}>{e}</li>
-            ))}
-          </ul>
-        )}
-        {error && (
-          <p className="text-xs text-danger" role="alert">
-            {error}
-          </p>
-        )}
-
-        {gateBlocked && gate && (
-          <div className="notice-warn" role="alert">
-            <p className="font-medium">Not ready to train:</p>
-            <ul className="mt-1 list-inside list-disc">
-              {gate.train_blockers.map((b) => (
-                <li key={b.id}>
-                  {b.label}: {b.detail}
-                </li>
-              ))}
-            </ul>
-            <div className="mt-2 flex gap-2">
-              <button className="btn btn-sm" onClick={onOpenSettings}>
-                Open Settings
-              </button>
-              <button className="btn btn-sm" onClick={refreshGate}>
-                Re-check
-              </button>
-            </div>
-          </div>
-        )}
-
-        <button
-          className="btn btn-primary w-full"
-          onClick={() => void start()}
-          disabled={starting || !dataset || !sel?.validated || gateBlocked}
-        >
-          {starting
-            ? "Starting…"
-            : stages.length > 1
-              ? `Start training (${stages.length} stages)`
-              : "Start training"}
-        </button>
+        <TrainRunControls
+          validationErrors={validationErrors}
+          warnings={warnings}
+          error={error}
+          gate={gate}
+          gateBlocked={gateBlocked}
+          starting={starting}
+          canStart={Boolean(dataset && sel?.validated)}
+          stageCount={stages.length}
+          onStart={() => void start()}
+          onOpenSettings={onOpenSettings}
+          onRefreshGate={refreshGate}
+        />
       </div>
       {presetDialog && (
         <ConfirmDialog

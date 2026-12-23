@@ -2,14 +2,38 @@ import type {
   OptimizerName,
   SchedulerName,
   StageSpec,
-  TrainDefaults,
   TrainRequest,
 } from "../api";
 import { isValidLoraName } from "./naming";
+import {
+  BASE_STAGE_SHARE,
+  FINISH_LR_MULTIPLIER,
+  LR_MAX,
+  LR_MIN,
+  STEPS_MAX,
+  STEPS_MIN,
+  defaultTotalSteps,
+  formatLearningRate,
+  recommendedLearningRate,
+} from "./trainGuidance";
 
 export type TrainType = TrainRequest["type"];
 
 export type TrainOptimizer = OptimizerName;
+
+/** Plan-level context used to resolve blank step and LR fields. */
+export interface PlanContext {
+  totalSteps: number;
+  batchSize: number;
+}
+
+/** One stage after blank fields were resolved to recommended values. */
+export interface ResolvedStage {
+  steps: number;
+  learningRate: number;
+  stepsAuto: boolean;
+  learningRateAuto: boolean;
+}
 
 export type SchedulerField =
   | "lr_warmup_steps"
@@ -33,8 +57,7 @@ export const SCHEDULER_OPTIONS: { value: SchedulerName; label: string }[] = [
 
 export const OPTIMIZER_OPTIONS: { value: TrainOptimizer; label: string }[] = [
   { value: "automagic3", label: "automagic3" },
-  { value: "automagic5", label: "automagic5 (experimental)" },
-  { value: "autolithium", label: "AutoLithium (auto 2-phase)" },
+  { value: "automagic5", label: "automagic5 (finishing pass)" },
   { value: "adamw", label: "adamw" },
   { value: "adamw8bit", label: "adamw8bit" },
 ];
@@ -73,14 +96,11 @@ export const schedulerFields = (scheduler: SchedulerName): SchedulerField[] =>
   SCHEDULER_PARAMS[scheduler] ?? [];
 
 export const isSelfAdaptiveOptimizer = (optimizer: TrainOptimizer): boolean =>
-  optimizer === "automagic3" ||
-  optimizer === "automagic5" ||
-  optimizer === "autolithium";
+  optimizer === "automagic3" || optimizer === "automagic5";
 
 const OPTIMIZER_LABELS: Record<TrainOptimizer, string> = {
   automagic3: "Automagic3",
   automagic5: "Automagic5",
-  autolithium: "AutoLithium",
   adamw: "AdamW",
   adamw8bit: "AdamW8bit",
 };
@@ -133,8 +153,8 @@ export const makeStage = (patch: Partial<StageDraft> = {}): StageDraft => ({
   id: nextStageId++,
   max_steps: "",
   learning_rate: "",
-  optimizer: "automagic3",
-  scheduler: "constant",
+  optimizer: "adamw",
+  scheduler: "cosine",
   lr_warmup_steps: "",
   lr_decay_steps: "",
   lr_scheduler_num_cycles: "",
@@ -143,6 +163,17 @@ export const makeStage = (patch: Partial<StageDraft> = {}): StageDraft => ({
   lr_scheduler_min_lr_ratio: "",
   ...patch,
 });
+
+/** The Automagic5 finishing pass: a real second stage after a base stage. */
+export const makeFinishStage = (patch: Partial<StageDraft> = {}): StageDraft =>
+  makeStage({
+    optimizer: "automagic5",
+    scheduler: "constant",
+    ...patch,
+  });
+
+/** Fresh page default: an AdamW cosine base plus the Automagic5 finish. */
+export const defaultStages = (): StageDraft[] => [makeStage(), makeFinishStage()];
 
 /** A copy with a fresh id - restored preset stages must not collide. */
 export const cloneStage = (stage: StageDraft): StageDraft => ({
@@ -169,6 +200,8 @@ const draftField = (stage: Record<string, unknown>, field: string): string =>
 /**
  * Convert stored stage/run entries (any age) into fresh stage drafts. The
  * legacy plan-level optimizer, when present, becomes the stage optimizer.
+ * Unknown optimizers (for example one removed from an old preset) fall back
+ * to the legacy/default Automagic3.
  */
 export const draftStages = (
   raw: unknown,
@@ -261,11 +294,104 @@ function checkNumber(
   }
 }
 
+const numericOrNull = (value: string): number | null => {
+  const trimmed = value.trim();
+  if (trimmed === "") return null;
+  const number = Number(trimmed);
+  return Number.isFinite(number) && number > 0 ? number : null;
+};
+
+const splitPool = (pool: number, count: number): number[] => {
+  if (count <= 0) return [];
+  const base = Math.floor(pool / count);
+  const remainder = pool - base * count;
+  return Array.from(
+    { length: count },
+    (_, index) => base + (index < remainder ? 1 : 0),
+  );
+};
+
+/** Split `pool` over the blank stages; explicit stage values win. */
+const allocateSteps = (
+  pool: number,
+  indices: number[],
+  explicit: (number | null)[],
+): Map<number, number> => {
+  const allocated = new Map<number, number>();
+  const blanks: number[] = [];
+  let explicitSum = 0;
+  for (const index of indices) {
+    const value = explicit[index];
+    if (value === null) {
+      blanks.push(index);
+    } else {
+      allocated.set(index, value);
+      explicitSum += value;
+    }
+  }
+  const remaining = Math.max(pool - explicitSum, blanks.length);
+  splitPool(remaining, blanks.length).forEach((steps, position) => {
+    allocated.set(blanks[position], steps);
+  });
+  return allocated;
+};
+
+/**
+ * Resolve each stage's steps and learning rate. Blank steps follow the
+ * recommended allocation (the base stages own 80% before an Automagic5
+ * finishing pass); blank learning rates use the batch-size recommendation.
+ * Explicit numbers win.
+ */
+export function resolveStagePlan(
+  stages: StageDraft[],
+  context: PlanContext,
+): ResolvedStage[] {
+  if (stages.length === 0) return [];
+  const explicitSteps = stages.map((stage) => numericOrNull(stage.max_steps));
+  const steps = new Array<number>(stages.length).fill(1);
+  const lastIndex = stages.length - 1;
+  const finishIndex =
+    stages.length > 1 && stages[lastIndex].optimizer === "automagic5"
+      ? lastIndex
+      : -1;
+  if (finishIndex === -1) {
+    const allocated = allocateSteps(
+      context.totalSteps,
+      stages.map((_, index) => index),
+      explicitSteps,
+    );
+    for (const [index, value] of allocated) steps[index] = value;
+  } else {
+    const baseIndices = stages.slice(0, lastIndex).map((_, index) => index);
+    const basePool = Math.round(context.totalSteps * BASE_STAGE_SHARE);
+    const allocated = allocateSteps(basePool, baseIndices, explicitSteps);
+    let baseSum = 0;
+    for (const [index, value] of allocated) {
+      steps[index] = value;
+      baseSum += value;
+    }
+    steps[lastIndex] =
+      explicitSteps[lastIndex] ?? Math.max(1, context.totalSteps - baseSum);
+  }
+  return stages.map((stage, index) => {
+    const explicitLr = numericOrNull(stage.learning_rate);
+    return {
+      steps: steps[index],
+      learningRate:
+        explicitLr ??
+        recommendedLearningRate(context.batchSize, stage.optimizer),
+      stepsAuto: explicitSteps[index] === null,
+      learningRateAuto: explicitLr === null,
+    };
+  });
+}
+
 /** Validate all user-editable values before constructing a train request. */
 export function validateTrainDrafts(
   stages: StageDraft[],
   advanced: AdvancedDraft,
   name?: string,
+  context?: PlanContext,
 ): string[] {
   const errors: string[] = [];
   if (stages.length === 0) errors.push("Add at least one stage.");
@@ -282,6 +408,31 @@ export function validateTrainDrafts(
       minimum: 1,
     });
     checkNumber(stage.learning_rate, `${identity}: learning rate`, errors);
+    const lrText = stage.learning_rate.trim();
+    if (lrText !== "") {
+      const learningRate = Number(lrText);
+      if (
+        Number.isFinite(learningRate) &&
+        learningRate > 0 &&
+        (learningRate < LR_MIN || learningRate > LR_MAX)
+      ) {
+        errors.push(
+          `${identity}: learning rate ${lrText} is outside the allowed range 0.00001 to 0.001.`,
+        );
+      }
+    }
+    if (stage.optimizer === "automagic5") {
+      if (index === 0) {
+        errors.push(
+          `${identity}: Automagic5 is a finishing pass - start with AdamW or Automagic3, then finish with Automagic5.`,
+        );
+      }
+      if (index < stages.length - 1) {
+        errors.push(
+          `${identity}: Automagic5 is a finishing pass and must be the final stage.`,
+        );
+      }
+    }
     if (fields.includes("lr_warmup_steps")) {
       checkNumber(stage.lr_warmup_steps, `${identity}: warmup steps`, errors, {
         minimum: 0,
@@ -327,66 +478,90 @@ export function validateTrainDrafts(
   checkNumber(advanced.alpha, "alpha", errors);
   checkNumber(advanced.batch_size, "batch size", errors, { integer: true, minimum: 1 });
   checkNumber(advanced.repeats, "repeats", errors, { integer: true, minimum: 0 });
+
+  const batchSize = Math.max(1, Number(advanced.batch_size) || 4);
+  const resolvedContext = context ?? {
+    totalSteps: defaultTotalSteps("character", batchSize),
+    batchSize,
+  };
+  const lastStage = stages[stages.length - 1];
+  if (stages.length > 1 && lastStage?.optimizer === "automagic5") {
+    const plan = resolveStagePlan(stages, resolvedContext);
+    const total = plan.reduce((sum, stagePlan) => sum + stagePlan.steps, 0);
+    const baseSteps = total - plan[plan.length - 1].steps;
+    if (total > 0 && baseSteps / total < BASE_STAGE_SHARE - 1e-9) {
+      errors.push(
+        `Automagic5 finishing pass: base stages need at least 80% of the total steps (base ${baseSteps} of ${total}).`,
+      );
+    }
+  }
   return errors;
 }
 
-/** Fraction of the default step budget recommended for Automagic5. */
-export const AUTOMAGIC5_STEP_FACTOR = 0.6;
+const round8 = (value: number): number => Math.round(value * 1e8) / 1e8;
 
-/**
- * Hint for Train > advanced parameters: same-settings 1000-step A/B runs
- * showed Automagic5 moving the LoRA weights about 3x further than
- * Automagic3 (delta squared energy 18.7 vs 5.7), which reads as washed-out
- * colors - so cut the step budget to 60%.
- */
-export function automagic5StepHint(
-  defaultSteps: number | null | undefined,
-): string {
-  const rule =
-    "Automagic5 moves the LoRA weights about 3x further than Automagic3 at the same steps and can wash out colors. Use 60% of the default steps";
-  if (
-    defaultSteps != null &&
-    Number.isFinite(defaultSteps) &&
-    defaultSteps > 0
-  ) {
-    return `${rule}: ${Math.round(defaultSteps * AUTOMAGIC5_STEP_FACTOR)} instead of ${defaultSteps}.`;
+/** Soft guidance that should not block starting the run. */
+export function trainWarnings(
+  stages: StageDraft[],
+  context?: PlanContext,
+): string[] {
+  if (stages.length === 0) return [];
+  const resolvedContext = context ?? {
+    totalSteps: defaultTotalSteps("character", 4),
+    batchSize: 4,
+  };
+  const plan = resolveStagePlan(stages, resolvedContext);
+  const warnings: string[] = [];
+  const total = plan.reduce((sum, stagePlan) => sum + stagePlan.steps, 0);
+  if (total < STEPS_MIN || total > STEPS_MAX) {
+    warnings.push(`Total training is ${total} steps; aim for 600 to 2000 steps.`);
   }
-  return `${rule}.`;
+  const lastIndex = stages.length - 1;
+  const lastStage = stages[lastIndex];
+  if (stages.length > 1 && lastStage?.optimizer === "automagic5") {
+    const finish = plan[lastIndex];
+    const previous = plan[lastIndex - 1];
+    const recommended = round8(
+      Math.min(
+        LR_MAX,
+        Math.max(LR_MIN, previous.learningRate * FINISH_LR_MULTIPLIER),
+      ),
+    );
+    if (finish.learningRate < recommended) {
+      warnings.push(
+        `Automagic5 finishing pass: learning rate ${formatLearningRate(finish.learningRate)} is below the recommended ${formatLearningRate(recommended)} (1.5x the previous stage learning rate ${formatLearningRate(previous.learningRate)}).`,
+      );
+    }
+  }
+  return warnings;
 }
 
-const numberOrNull = (value: string): number | null =>
-  value.trim() === "" ? null : Number(value);
-
-/** Preview line shown under each stage. */
+/** Preview line shown under a stage, e.g. "800 steps at LR 0.0003". */
 export function planSummary(
-  defaults: TrainDefaults | null | undefined,
-  optimizer: TrainOptimizer,
-  scheduler: SchedulerName,
+  stage: { optimizer: TrainOptimizer; scheduler: SchedulerName },
+  resolved: ResolvedStage,
 ): string {
-  if (!defaults || defaults.phases.length === 0) return "";
-  const steps = `${defaults.max_steps ?? "?"} steps`;
-  if (isSelfAdaptiveOptimizer(optimizer)) {
-    return `${steps} · LR self-adapting (${OPTIMIZER_LABELS[optimizer]})`;
+  const steps = `${resolved.steps} steps at LR ${formatLearningRate(resolved.learningRate)}`;
+  if (isSelfAdaptiveOptimizer(stage.optimizer)) {
+    return `${steps} · ${OPTIMIZER_LABELS[stage.optimizer]} (self-adaptive)`;
   }
-  return `${steps} · ${OPTIMIZER_LABELS[optimizer]} + ${scheduler}`;
+  return `${steps} · ${OPTIMIZER_LABELS[stage.optimizer]} + ${stage.scheduler}`;
 }
 
-const stageSpec = (stage: StageDraft): StageSpec => {
+const stageSpec = (stage: StageDraft, resolved: ResolvedStage): StageSpec => {
   const spec: StageSpec = {
+    max_steps: resolved.steps,
+    learning_rate: resolved.learningRate,
     optimizer: stage.optimizer,
     scheduler: isSelfAdaptiveOptimizer(stage.optimizer) ? "constant" : stage.scheduler,
   };
-  const maxSteps = numberOrNull(stage.max_steps);
-  if (maxSteps !== null) spec.max_steps = maxSteps;
-  const learningRate = numberOrNull(stage.learning_rate);
-  if (learningRate !== null) spec.learning_rate = learningRate;
   const schedulerValues: [SchedulerField, number | null][] = [
-    ["lr_warmup_steps", numberOrNull(stage.lr_warmup_steps)],
-    ["lr_decay_steps", numberOrNull(stage.lr_decay_steps)],
-    ["lr_scheduler_num_cycles", numberOrNull(stage.lr_scheduler_num_cycles)],
-    ["lr_scheduler_power", numberOrNull(stage.lr_scheduler_power)],
-    ["lr_scheduler_timescale", numberOrNull(stage.lr_scheduler_timescale)],
-    ["lr_scheduler_min_lr_ratio", numberOrNull(stage.lr_scheduler_min_lr_ratio)],
+    ["lr_warmup_steps", numericOrNull(stage.lr_warmup_steps)],
+    ["lr_decay_steps", numericOrNull(stage.lr_decay_steps)],
+    ["lr_scheduler_num_cycles", numericOrNull(stage.lr_scheduler_num_cycles)],
+    ["lr_scheduler_power", numericOrNull(stage.lr_scheduler_power)],
+    ["lr_scheduler_timescale", numericOrNull(stage.lr_scheduler_timescale)],
+    ["lr_scheduler_min_lr_ratio", numericOrNull(stage.lr_scheduler_min_lr_ratio)],
   ];
   const relevant = isSelfAdaptiveOptimizer(stage.optimizer)
     ? []
@@ -404,29 +579,37 @@ export function buildTrainRequest({
   name,
   advanced,
   stages,
+  context,
 }: {
   dataset: string;
   type: TrainType;
   name: string;
   advanced: AdvancedDraft;
   stages: StageDraft[];
+  context?: PlanContext;
 }): TrainRequest {
   const shared = {
     dataset,
     type,
     name: name.trim() || null,
-    network_dim: numberOrNull(advanced.network_dim),
-    alpha: numberOrNull(advanced.alpha),
-    batch_size: numberOrNull(advanced.batch_size),
-    repeats: numberOrNull(advanced.repeats),
+    network_dim: numericOrNull(advanced.network_dim),
+    alpha: numericOrNull(advanced.alpha),
+    batch_size: numericOrNull(advanced.batch_size),
+    repeats: numericOrNull(advanced.repeats),
     rebalance: advanced.rebalance,
     vae_2d: advanced.vae_2d,
     compile: advanced.compile,
     no_gradient_checkpointing: advanced.no_gradient_checkpointing,
     no_cache_latents: advanced.no_cache_latents,
   };
+  const batchSize = Math.max(1, Number(advanced.batch_size) || 4);
+  const resolvedContext = context ?? {
+    totalSteps: defaultTotalSteps(type, batchSize),
+    batchSize,
+  };
+  const plan = resolveStagePlan(stages, resolvedContext);
   return {
     ...shared,
-    stages: stages.map(stageSpec),
+    stages: stages.map((stage, index) => stageSpec(stage, plan[index])),
   };
 }

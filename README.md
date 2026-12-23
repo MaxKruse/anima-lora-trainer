@@ -99,11 +99,15 @@ The navigation has **Datasets**, **Download**, **Train**, **Jobs** and
 - **Train.** On **Train**, pick the dataset and type (character, style or
   concept), add sequential stages with their own extra-step/LR settings
   and per-stage optimizer/scheduler choices (stage 2 continues the same LoRA
-  from stage 1 with its optimizer state), or pick `autolithium` for an
-  automatic two-phase run that does not need a stage split; save named
-  presets and preview the plan. Start is blocked until the dataset is
-  validated and the environment and base models are ready. Only one
-  training job runs at a time.
+  from stage 1 with its optimizer state); to append an Automagic5 finishing
+  pass, add a later stage that selects `automagic5`. The form fills in the
+  recommended step budget and learning rate, suggests a batch size for the
+  dataset's image count, and includes a visible training guide covering
+  optimizer choice, the finishing pass and batch size by image count; save
+  named presets and preview the plan. Learning rates must stay between
+  0.00001 and 0.001. Start is blocked until the dataset is validated and the
+  environment and base models are ready. Only one training job runs at a
+  time.
 - **Monitor.** The **Jobs** tab shows live logs, step/loss/LR progress and
   progress for downloads, lets you cancel, and keeps job history across
   restarts. A failed out-of-memory run offers a retry with half the batch

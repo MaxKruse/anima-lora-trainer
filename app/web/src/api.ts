@@ -175,7 +175,6 @@ export interface TrainDefaults {
 export type OptimizerName =
   | "automagic3"
   | "automagic5"
-  | "autolithium"
   | "adamw"
   | "adamw8bit";
 export type SchedulerName =

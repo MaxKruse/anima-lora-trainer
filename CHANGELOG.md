@@ -4,6 +4,26 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Reworked the Train page around guided plans: an AdamW/AdamW8bit or
+  Automagic3 base run plus an optional Automagic5 finishing pass. The form
+  now shows the recommended step budget, learning rate and dataset-size
+  batch size in the fields, and a training guide explains the rules.
+- Learning rates are capped to 0.00001-0.001 in the CLI, API, stage plans
+  and Train form. Automatic step budgets are clamped to 600-2000 steps.
+- The default Train plan is a real two-stage run: AdamW with cosine decay,
+  then an Automagic5 finishing pass at 20% of the steps and 1.5x the base
+  learning rate.
+
+### Removed
+
+- AutoLithium (`--optimizer autolithium`) is removed from the trainer, CLI,
+  API and Train form. Use a two-stage plan with an Automagic5 finishing pass
+  instead.
+
 ## [1.0.0-RC4] - 2026-12-22
 
 ### Added

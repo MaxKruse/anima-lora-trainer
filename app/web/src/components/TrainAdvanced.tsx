@@ -6,12 +6,10 @@ export default function TrainAdvanced({
   advanced,
   defaults,
   onChange,
-  onBatchSizeChange,
 }: {
   advanced: AdvancedDraft;
   defaults: TrainDefaults | null;
   onChange: (patch: Partial<AdvancedDraft>) => void;
-  onBatchSizeChange: (value: string) => void;
 }) {
   return (
     <div className="grid grid-cols-2 gap-3 border-t border-border pt-3">
@@ -26,11 +24,6 @@ export default function TrainAdvanced({
         value={advanced.alpha}
         placeholder={defaults ? String(defaults.alpha) : ""}
         onChange={(v) => onChange({ alpha: v })}
-      />
-      <NumField
-        label="batch size"
-        value={advanced.batch_size}
-        onChange={onBatchSizeChange}
       />
       <NumField
         label="repeats (empty = auto)"
