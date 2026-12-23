@@ -4,7 +4,7 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.0.0-RC5] - 2026-12-23
 
 ### Changed
 
@@ -17,6 +17,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The default Train plan is a real two-stage run: AdamW with cosine decay,
   then an Automagic5 finishing pass at 20% of the steps and 1.5x the base
   learning rate.
+- Version pinned to `1.0.0-RC5` for the next pre-release installer build
+  after the training UI and guidance rework; this build is not a final
+  release.
 
 ### Removed
 
