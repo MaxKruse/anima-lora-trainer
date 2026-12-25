@@ -153,9 +153,12 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   (`lowerBatchSize`), the panel also shows a "Retry with batch size N"
   button: it calls `POST /api/jobs/<id>/retry-lower` (disabled while in
   flight), surfaces a readable error on failure, and opens the new job
-  through the `onOpenJob` callback on success. The log
-  auto-follows until the user scrolls up ("Follow output" restores it); copy
-  log and cancel are available. Clicking Cancel opens the shared
+  through the `onOpenJob` callback on success. The log pane
+  (`components/JobLog.tsx`) shows the newest line at the top in a flexible
+  viewport (it stretches with the job detail and gets the wider right column);
+  following stays at the top until the user scrolls down ("Jump to newest"
+  restores it). Copy log copies the chronological lines; cancel is available.
+  Clicking Cancel opens the shared
   `ConfirmDialog` (danger confirm, focus trap, Escape) with kind-specific
   copy from `cancelConfirmTitle` / `cancelJobCopy` in `lib/jobs.ts`: a model
   download removes the partial file being downloaded, prep stops the stage

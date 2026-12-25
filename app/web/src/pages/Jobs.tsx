@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, type JobView } from "../api";
 import ConfirmDialog from "../components/ConfirmDialog";
 import {
@@ -7,6 +7,7 @@ import {
   ErrorBox,
   LoadingState,
 } from "../components/Feedback";
+import JobLog from "../components/JobLog";
 import Sparkline from "../components/Sparkline";
 import { readableError } from "../lib/errors";
 import {
@@ -247,14 +248,7 @@ function JobDetail({
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [autoScroll, setAutoScroll] = useState(true);
   const [now, setNow] = useState(() => Date.now());
-  const logRef = useRef<HTMLPreElement>(null);
-
-  useEffect(() => {
-    const el = logRef.current;
-    if (el && autoScroll) el.scrollTop = el.scrollHeight;
-  }, [logs, autoScroll]);
 
   const running = isActiveStatus(live.status);
   const hint = errorHint(live.kind, live.error);
@@ -386,7 +380,7 @@ function JobDetail({
         </ConfirmDialog>
       )}
 
-      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
         <div className="flex flex-col gap-3">
           {/* Curves only exist for live training jobs; disk jobs and
               sidecars (download/prep) have no loss/LR stream. */}
@@ -439,52 +433,13 @@ function JobDetail({
             </div>
           )}
         </div>
-        <div className="panel flex flex-col p-3">
-          <div className="flex items-center gap-2">
-            <div className="label">Log</div>
-            {!autoScroll && (
-              <button
-                className="btn btn-sm"
-                onClick={() => {
-                  setAutoScroll(true);
-                  const el = logRef.current;
-                  if (el) el.scrollTop = el.scrollHeight;
-                }}
-              >
-                Follow output
-              </button>
-            )}
-            <button
-              className="btn btn-sm ml-auto"
-              onClick={() => void copyLog()}
-              disabled={logs.length === 0}
-            >
-              {copied ? "Copied" : "Copy log"}
-            </button>
-          </div>
-          <pre
-            ref={logRef}
-            onScroll={() => {
-              const el = logRef.current;
-              if (!el) return;
-              const atBottom =
-                el.scrollHeight - el.scrollTop - el.clientHeight < 12;
-              if (atBottom !== autoScroll) setAutoScroll(atBottom);
-            }}
-            className="mt-2 h-48 min-h-0 flex-1 overflow-auto whitespace-pre-wrap bg-bg p-2 font-mono text-[11px] leading-relaxed text-fg"
-          >
-            {logs.length
-              ? logs.join("\n")
-              : streamClosed
-                ? "(no output)"
-                : "(replaying output…)"}
-          </pre>
-          {streamClosed && !isTerminalStatus(live.status) && (
-            <p className="mt-1 text-[11px] text-warn">
-              live stream disconnected - refreshing from poll
-            </p>
-          )}
-        </div>
+        <JobLog
+          logs={logs}
+          streamClosed={streamClosed}
+          disconnected={streamClosed && !isTerminalStatus(live.status)}
+          copied={copied}
+          onCopy={() => void copyLog()}
+        />
       </div>
     </div>
   );
