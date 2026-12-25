@@ -4,6 +4,24 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0-RC6] - 2026-12-25
+
+### Changed
+
+- The Jobs log pane shows the newest line at the top in a flexible, taller
+  viewport with a wider right column. Following stays at the top until the
+  user scrolls down; "Jump to newest" restores it. Copy log still copies the
+  chronological lines.
+- Version pinned to `1.0.0-RC6` for the next pre-release installer build;
+  this build is not a final release.
+
+### Fixed
+
+- Training checkpoints are saved exactly at 50%, 75% and 100% of the step
+  budget. Budgets whose kept positions share no common divisor (for example
+  an 850-step stage plan) no longer fall back to saving a checkpoint after
+  every step.
+
 ## [1.0.0-RC5] - 2026-12-23
 
 ### Changed
