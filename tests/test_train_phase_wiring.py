@@ -88,7 +88,7 @@ class TestKohyaArgsVae:
             "scheduler": "constant",
             "init_from_previous": False,
         }
-        return _build_kohya_args(params, phase, "Name", [], _Parser(), tmp_path / "tb")
+        return _build_kohya_args(params, phase, "Name", _Parser(), tmp_path / "tb")
 
     @staticmethod
     def _params(**overrides):
@@ -112,6 +112,7 @@ class TestKohyaArgsVae:
         assert getattr(args, "vae_chunk_size", None) is None
         assert getattr(args, "vae_disable_cache", None) is None
         assert args.lr_scheduler == "constant"
+        assert args.save_every_n_steps is None
 
     def test_3d_vae_on_opt_out(self, tmp_path):
         args = self._build(self._params(qwen_image_vae_2d=False), tmp_path)

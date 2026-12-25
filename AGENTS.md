@@ -11,12 +11,12 @@ Python CLI and Windows desktop app (Anima Studio) for training Anima character, 
 - **Core modules**:
   - `scripts/cli_args.py` — argument parser, param parsing
   - `scripts/constants.py` — character/style/concept defaults, model paths, validation limits, learning-rate caps (`LEARNING_RATE_MIN`/`LEARNING_RATE_MAX`) and auto step bounds (`AUTO_STEPS_MIN`/`AUTO_STEPS_MAX`)
-  - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place) + single-run training math: auto step budgets (`calculate_max_steps`, `calculate_concept_steps`; `scale_steps` clamps to the auto step bounds), plan construction (`build_training_phases`), checkpoint placement (`relative_keep_points`, `compute_save_interval`)
+  - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place) + single-run training math: auto step budgets (`calculate_max_steps`, `calculate_concept_steps`; `scale_steps` clamps to the auto step bounds), plan construction (`build_training_phases`), checkpoint placement (`relative_keep_points`)
   - `scripts/validation_marker.py` - single validation-marker staleness source (valid / missing / moved / changed / invalid / unreadable), shared by the backend scanner and `validation.check_validation`; stdlib only
   - `scripts/dataset_fingerprint.py` - validation fingerprint (`relative path, size, mtime_ns` entries, sha256) shared by validation, the marker check and the backend scanner; one `img/` walk also reports the newest mtime
   - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target. `plan_for_repeats(num_images, batch_size, repeats, max_steps)` is the single math path from a (repeats, budget) plan to coverage stats; `plan_coverage` derives the auto repeats and delegates
   - `scripts/stage_plan.py` - stage-plan parsing, resolution (deltas, cumulative steps, inherited/explicit LRs, per-stage optimizer/scheduler settings), stage output names and stage phases
-  - `scripts/stage_training.py` - in-process stage boundary controller: saves finished stage LoRAs and swaps the optimizer/scheduler at stage boundaries
+  - `scripts/stage_training.py` - in-process trainer hook: `StageController` saves finished stage LoRAs and swaps the optimizer/scheduler at stage boundaries; `CheckpointController` saves step snapshots at the exact kept steps
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
   - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
   - `scripts/zip_training_data.py` — archives training images into a backup zip
@@ -124,7 +124,7 @@ Concept names derive with a `-Concept` suffix (`trap_doms_girl` -> `TrapDomsGirl
 
 **Auto repeats**: single epoch, `repeats = ceil(max_steps × batch_size / num_images)`, where max_steps is the total job budget across all stages. Pair coverage is driven by total exposure `max_steps × batch_size / num_images`. Coverage stats are reported by `--validate`, logged at training start, and saved in `training_config.json`. Override with `--repeats`.
 
-**Checkpoints**: saved at 50% and 75% of the total budget plus the final model (each intermediate stage additionally saves its own stage LoRA). Kohya's native `save_every_n_steps` uses the stride from `compute_save_interval()`; non-kept saves are deleted by `_cleanup_extra_checkpoints`.
+**Checkpoints**: saved at 50%, 75% and 100% of the total budget (each intermediate stage additionally saves its own stage LoRA) plus the final model. `CheckpointController` in `scripts/stage_training.py` saves the step snapshots exactly at those kept steps from the post-step hook; kohya's `save_every_n_steps` stays `None` (its fixed stride could only hit arbitrary kept positions by saving every step). `_cleanup_extra_checkpoints` remains as a safety net for stale step files.
 
 **VAE**: image-only 2D Qwen-Image VAE by default (sd-scripts #2382, `library/qwen_image_autoencoder_kl_2d.py`). The official 3D causal Conv3d weights are converted on load (kernel `weight[:, :, -1]`, temporal `time_conv` dropped - 44.6M vs 126.9M params). For single-image inputs the conversion is numerically exact (verified against the real weights: max latent diff 4.6e-6 in float32; in bf16 the diff is pure conv-kernel rounding, mean 1.9e-5). ~2x faster VAE encode and ~1/3 VAE peak VRAM. `--no-qwen-image-vae-2d` restores the 3D VAE (with `vae_chunk_size=64` + `vae_disable_cache=True` tuning, which are no-ops on the 2D VAE). The 2D VAE hard-rejects T>1 inputs - fine here, training only ever encodes 4D image batches.
 

@@ -21,6 +21,48 @@ from scripts.stage_plan import SCHEDULER_FIELDS, SELF_ADAPTIVE_OPTIMIZERS
 logger = logging.getLogger(__name__)
 
 
+class CheckpointController:
+    """Saves step-named snapshots at the exact kept step positions.
+
+    kohya's ``save_every_n_steps`` only saves on a fixed stride, and a stride
+    that hits every kept position does not exist for most budgets (it
+    degenerated to 1, saving a checkpoint after every step). Saving here, in
+    the post-step hook, lands on the kept steps without any extra saves.
+    """
+
+    def __init__(self, keep_points: list[int] | tuple[int, ...]):
+        self._keep = set(keep_points)
+        self._saved: set[int] = set()
+
+    def on_step_end(
+        self,
+        trainer: Any,
+        args: Any,
+        accelerator: Any,
+        network: Any,
+        global_step: int,
+        save_dtype: Any,
+        epoch_no: int,
+    ) -> None:
+        if global_step not in self._keep or global_step in self._saved:
+            return
+        from library import checkpoint_io
+
+        self._saved.add(global_step)
+        ckpt_name = checkpoint_io.get_step_ckpt_name(
+            args, "." + args.save_model_as, global_step
+        )
+        trainer._save_model(
+            args=args,
+            accelerator=accelerator,
+            save_dtype=save_dtype,
+            ckpt_name=ckpt_name,
+            unwrapped_nw=accelerator.unwrap_model(network),
+            steps=global_step,
+            epoch_no=epoch_no,
+        )
+
+
 def set_optimizer_learning_rate(optimizer: Any, learning_rate: float) -> None:
     """Set the live learning rate on every param group and its state tensors.
 
@@ -201,16 +243,24 @@ class StageController:
         return accelerator.prepare(optimizer, scheduler)
 
 
-def make_stage_trainer(stages: list[dict[str, Any]]) -> Any:
-    """An AnimaNetworkTrainer that runs the stage boundary controller."""
+def make_stage_trainer(
+    stages: list[dict[str, Any]] | None,
+    keep_points: list[int] | tuple[int, ...] = (),
+) -> Any:
+    """An AnimaNetworkTrainer with stage boundaries and checkpoint snapshots."""
     from anima_train_network import AnimaNetworkTrainer
+
+    stages = stages or []
 
     class _StageTrainer(AnimaNetworkTrainer):
         def __init__(self):
             super().__init__()
             self._stage_controller = StageController(stages)
+            self._checkpoint_controller = CheckpointController(keep_points)
 
         def get_scheduler_args(self, args):
+            if not stages:
+                return args
             return stage_args_for(args, self._stage_controller.stages[0])
 
         def on_train_step_end(
@@ -224,6 +274,11 @@ def make_stage_trainer(stages: list[dict[str, Any]]) -> Any:
             save_dtype,
             epoch_no,
         ):
+            self._checkpoint_controller.on_step_end(
+                self, args, accelerator, network, global_step, save_dtype, epoch_no
+            )
+            if not stages:
+                return None
             return self._stage_controller.on_step_end(
                 self,
                 args,

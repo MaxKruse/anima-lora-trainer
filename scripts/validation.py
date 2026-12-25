@@ -259,22 +259,6 @@ def relative_keep_points(total_steps: int, offset: int, phase_steps: int) -> lis
     return keep
 
 
-def compute_save_interval(phase_steps: int, keep_points: list[int]) -> int | None:
-    """Stepwise save stride for one phase.
-
-    kohya saves at every ``stride``-th step; the stride is the GCD of the
-    phase length and every kept position in it, so saves land exactly on
-    the kept points. Returns None when the phase has no kept positions
-    (no stepwise saves for this phase).
-    """
-    if not keep_points:
-        return None
-    interval = phase_steps
-    for sp in keep_points:
-        interval = math.gcd(interval, sp)
-    return max(1, interval)
-
-
 def calculate_repeats(
     num_images: int,
     batch_size: int = 4,

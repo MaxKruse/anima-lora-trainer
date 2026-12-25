@@ -77,7 +77,6 @@ from scripts.validation import (  # noqa: E402
     calculate_max_steps,
     calculate_repeats,
     check_validation,
-    compute_save_interval,
     get_dataset_img_dir,
     get_dataset_out_dir,
     relative_keep_points,
@@ -396,7 +395,6 @@ def _build_kohya_args(
     params: dict[str, Any],
     phase: dict[str, Any],
     phase_output_name: str,
-    keep_points: list[int],
     kohya_parser: Any,
     tb_logs_dir: Path,
 ) -> Any:
@@ -437,7 +435,10 @@ def _build_kohya_args(
         args.cuda_allow_tf32 = True
         args.cuda_cudnn_benchmark = True
     args.max_train_steps = phase["steps"]
-    args.save_every_n_steps = compute_save_interval(phase["steps"], keep_points)
+    # Step snapshots are taken by CheckpointController at the exact kept steps;
+    # kohya's stride-based saving cannot hit arbitrary positions without
+    # degenerating to a save every step.
+    args.save_every_n_steps = None
     args.save_state = False
     args.gradient_checkpointing = p.get("gradient_checkpointing", True)
     args.cache_latents = p.get("cache_latents", True)
@@ -622,7 +623,7 @@ def run_single_training(
     _install_progress_tracking()
 
     try:
-        from anima_train_network import AnimaNetworkTrainer, setup_parser as setup_anima_parser
+        from anima_train_network import setup_parser as setup_anima_parser
         import library.train_util as train_util
 
         os.environ["OMP_NUM_THREADS"] = "1"
@@ -635,14 +636,14 @@ def run_single_training(
             tb_phases.append((phase_tb_dir, 0))
             _reset_kohya_global_state()
             args = _build_kohya_args(
-                params, phase, output_name, keep_points, kohya_parser, phase_tb_dir
+                params, phase, output_name, kohya_parser, phase_tb_dir
             )
             train_util.verify_command_line_training_args(args)
             if hasattr(args, "attn_mode") and args.attn_mode == "sdpa":
                 args.attn_mode = "torch"
 
             checkpoint_active = True
-            trainer = make_stage_trainer(stages) if stages else AnimaNetworkTrainer()
+            trainer = make_stage_trainer(stages, keep_points)
             trainer.train(args)
             del trainer
             _cleanup_extra_checkpoints(output_dir, output_name, set(keep_points))

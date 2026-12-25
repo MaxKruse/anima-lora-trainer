@@ -2,7 +2,7 @@
 
 import pytest
 
-from scripts.validation import build_training_phases, compute_save_interval, relative_keep_points
+from scripts.validation import build_training_phases, relative_keep_points
 
 
 @pytest.mark.parametrize(
@@ -54,20 +54,5 @@ class TestRelativeKeepPoints:
     def test_points_deduplicated_for_tiny_totals(self):
         assert relative_keep_points(1, 0, 1) == [1]
 
-
-class TestComputeSaveInterval:
-    """Stride divides the run length and every kept position."""
-
-    def test_character_bs4_intervals(self):
-        assert compute_save_interval(750, [500, 750]) == 250
-        assert compute_save_interval(250, [250]) == 250
-
-    def test_style_bs4_intervals(self):
-        assert compute_save_interval(600, [600]) == 600
-        assert compute_save_interval(600, [300, 600]) == 300
-
-    def test_no_points_means_no_stepwise_saves(self):
-        assert compute_save_interval(400, []) is None
-
-    def test_phase_end_only(self):
-        assert compute_save_interval(600, [600]) == 600
+    def test_stage_plan_total_850(self):
+        assert relative_keep_points(850, 0, 850) == [425, 638, 850]

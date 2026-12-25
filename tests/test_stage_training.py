@@ -20,7 +20,12 @@ from scripts.train import (
     _parse_stage_plan,
     _run_single,
 )
-from scripts.stage_training import StageController, set_optimizer_learning_rate
+from scripts.stage_training import (
+    CheckpointController,
+    StageController,
+    make_stage_trainer,
+    set_optimizer_learning_rate,
+)
 
 
 def _args(*flags):
@@ -358,6 +363,111 @@ class TestStageController:
             global_step=10, save_dtype=None, epoch_no=0,
         )
         assert result is None
+
+
+class TestCheckpointController:
+    def test_saves_exactly_at_the_kept_steps(self):
+        args = Namespace(output_name="Name", save_model_as="safetensors")
+        trainer = _FakeTrainer()
+        controller = CheckpointController([2, 5])
+
+        for step in range(1, 6):
+            controller.on_step_end(
+                trainer, args=args, accelerator=_FakeAccelerator(), network=object(),
+                global_step=step, save_dtype=None, epoch_no=0,
+            )
+
+        assert [c["ckpt_name"] for c in trainer.saved] == [
+            "Name-step00000002.safetensors",
+            "Name-step00000005.safetensors",
+        ]
+        assert [c["steps"] for c in trainer.saved] == [2, 5]
+
+    def test_a_kept_step_is_saved_once(self):
+        args = Namespace(output_name="Name", save_model_as="safetensors")
+        trainer = _FakeTrainer()
+        controller = CheckpointController([2])
+        for _ in range(2):
+            controller.on_step_end(
+                trainer, args=args, accelerator=_FakeAccelerator(), network=object(),
+                global_step=2, save_dtype=None, epoch_no=0,
+            )
+
+        assert [c["ckpt_name"] for c in trainer.saved] == ["Name-step00000002.safetensors"]
+
+
+class TestTrainerHook:
+    def _make_trainer(self, monkeypatch, stages, keep_points):
+        import types
+
+        class _Base:
+            def __init__(self):
+                self.saved = []
+
+            def _save_model(self, **kwargs):
+                self.saved.append(kwargs)
+
+        monkeypatch.setitem(
+            sys.modules,
+            "anima_train_network",
+            types.SimpleNamespace(AnimaNetworkTrainer=_Base),
+        )
+        return make_stage_trainer(stages, keep_points)
+
+    def test_checkpoints_are_saved_without_stages(self, monkeypatch):
+        trainer = self._make_trainer(monkeypatch, [], [2])
+        args = Namespace(output_name="Name", save_model_as="safetensors")
+        for step in (1, 2):
+            trainer.on_train_step_end(
+                args=args, accelerator=_FakeAccelerator(), network=object(),
+                optimizer=None, lr_scheduler=None, global_step=step,
+                save_dtype=None, epoch_no=0,
+            )
+
+        assert [c["ckpt_name"] for c in trainer.saved] == [
+            "Name-step00000002.safetensors"
+        ]
+        assert trainer.get_scheduler_args(args) is args
+
+    def test_stage_snapshot_and_step_checkpoint_both_save(self, monkeypatch):
+        stages = resolve_stages(
+            [{"max_steps": 2}, {"max_steps": 2}],
+            default_steps=1,
+            base_learning_rate=0.0002,
+        )
+        stages[0]["name"] = "LoRA"
+        stages[1]["name"] = "LoRA_stage2"
+        trainer = self._make_trainer(monkeypatch, stages, [2])
+        args = Namespace(
+            output_name="LoRA_stage2",
+            save_model_as="safetensors",
+            optimizer_type="Automagic3",
+            optimizer_args=None,
+            use_8bit_adam=False,
+            use_lion_optimizer=False,
+            fused_backward_pass=False,
+            learning_rate=0.0002,
+            lr_scheduler="constant",
+            max_train_steps=4,
+            lr_warmup_steps=0,
+            lr_decay_steps=0,
+            lr_scheduler_num_cycles=1,
+            lr_scheduler_power=1.0,
+            lr_scheduler_timescale=None,
+            lr_scheduler_min_lr_ratio=None,
+            lr_scheduler_args=None,
+            lr_scheduler_type="",
+        )
+        trainer.on_train_step_end(
+            args=args, accelerator=_FakeAccelerator(), network=object(),
+            optimizer=None, lr_scheduler=None, global_step=2,
+            save_dtype=None, epoch_no=0,
+        )
+
+        assert [c["ckpt_name"] for c in trainer.saved] == [
+            "LoRA_stage2-step00000002.safetensors",
+            "LoRA.safetensors",
+        ]
 
 
 class TestRunSingleStages:
