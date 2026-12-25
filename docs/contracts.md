@@ -99,7 +99,7 @@ Dataset folder layout:
 | `img/` | Training images and matching `.txt` captions; optional `.tags` files. Immediate subfolders are training subsets. |
 | `downloads/` | Downloader output plus `download_job.json` (live status). |
 | `out/` | Results: `<Name>.safetensors` final models, `<Name>_training_chart.png`, `<Name>_training_config.json` and `training_config.json`, `.validation.json`, and `.work/`. |
-| `out/.work/` | Work dir for a training job: `dataset.toml`, `job_manifest.json`, `.tb_logs/phase1/`, `training-data.zip`, checkpoints `<Name>-step<8 digits>.safetensors` (50%, 75%, 100% of the budget), and the work-dir final model. All stages of a stage plan share this one work dir; intermediate stage LoRAs are saved as `<Name>.safetensors`, `<Name>_stage2.safetensors`, ... |
+| `out/.work/` | Work dir for a training job: `dataset.toml`, `job_manifest.json`, `.tb_logs/phase1/`, `training-data.zip`, checkpoints `<Name>-step<8 digits>.safetensors` (50%, 75%, 100% of the budget), and the work-dir final model. All stages of a stage plan share this one work dir; earlier stage LoRAs are saved as `<Name>_stage1.safetensors`, `<Name>_stage2.safetensors`, ..., and the final stage model as `<Name>.safetensors` |
 | `.scratch/` | `unique_frames`: `frames/`, `index.csv`, `survivors.csv`, `manifest.csv`, `contact_sheet.png`. `crop_sweep`: `crops.csv`, `fullres/` (originals), `dropped/`. |
 | `.trash/` | Restorable `batch-<YYYYmmdd-HHMMSS>-<hex6>/` folders with `manifest.json` (section 6). |
 
@@ -229,9 +229,9 @@ model is copied from the work dir to `out/`. A stage plan trains one LoRA
 continuously through all stages (weights always carry over; optimizer state
 carries over while the optimizer type is unchanged and starts fresh when it
 changes):
-stage 1 saves `out/<Name>.safetensors`, stage N (N >= 2) saves
-`out/<Name>_stageN.safetensors`; every completed stage output is copied to
-`out/` even when a later stage fails. The job aborts if its final stage
+earlier stages save `out/<Name>_stageN.safetensors` (1-based N), and the final
+stage saves `out/<Name>.safetensors`; every completed stage output is copied
+to `out/` even when a later stage fails. The job aborts if its final stage
 output already exists (exit 1). An incomplete job restarts from scratch
 (`save_state=False`; no checkpoint resume). Auto repeats:
 `ceil(max_steps * batch_size / num_images)` with `max_steps` the total; auto
@@ -465,9 +465,9 @@ stage when omitted; scheduler parameters use their defaults (`0`, `0`, `1`,
 optimizers ignore the scheduler. Each AdamW stage's scheduler runs over that
 stage's own steps and restarts at the stage boundary. `constant` does not
 accept a non-zero warmup. Flat `--max-steps` or `--lr` together with
-`--stage-plan` is ambiguous and exits 1. The first stage saves
-`out/<Name>.safetensors`; stage N (N >= 2) saves
-`out/<Name>_stageN.safetensors`. Stage plan parse/validation errors exit 1
+`--stage-plan` is ambiguous and exits 1. Earlier stages save
+`out/<Name>_stageN.safetensors` (1-based N); the final stage saves
+`out/<Name>.safetensors`. Stage plan parse/validation errors exit 1
 with `ERROR: ...`.
 
 Naming rules ([scripts/naming.py](../scripts/naming.py)):
@@ -484,8 +484,7 @@ a failed/cancelled training run exits 1. `--validate` exits 1 on hard errors
 (`img/` missing, no images, no captions) and 0 otherwise. Training refuses
 to start until `check_validation` passes (section 5). Overwrite protection: a
 job aborts when its final stage output exists at its output path
-(`<Name>.safetensors` for a single stage, the last `<Name>_stageN.safetensors`
-for a stage plan). Resume: a job is complete iff the final stage output
+(`<Name>.safetensors` for a single stage and for a stage plan). Resume: a job is complete iff the final stage output
 exists; an incomplete job restarts from scratch (manifest status
 `running`/`failed`/`cancelled` logs a restart message).
 

@@ -93,8 +93,9 @@ Examples:
             '"learning_rate": 0.0002}, ...]}. All stages continue training the same '
             "LoRA with the carried optimizer state; max_steps is the extra steps a "
             "stage adds and learning_rate optionally resets the launch LR at the "
-            "stage start. Stage 1 saves out/<Name>.safetensors, stage N (N>=2) "
-            "out/<Name>_stageN.safetensors. Conflicts with --lr/--max-steps "
+            "stage start. Earlier stages save out/<Name>_stageN.safetensors "
+            "(1-based N); the final stage saves out/<Name>.safetensors. "
+            "Conflicts with --lr/--max-steps "
             "(the plan defines these per stage)."
         ),
     )

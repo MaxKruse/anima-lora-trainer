@@ -84,8 +84,8 @@ class TestApplyStagePlanArgs:
         params = self._apply([{"max_steps": 400}, {"max_steps": 600, "learning_rate": 0.0001}])
         assert params["max_steps"] == 1000
         assert params["learning_rate"] == 0.0002
-        assert params["output_name"] == "My-LoRA_stage2"
-        assert [s["name"] for s in params["stages"]] == ["My-LoRA", "My-LoRA_stage2"]
+        assert params["output_name"] == "My-LoRA"
+        assert [s["name"] for s in params["stages"]] == ["My-LoRA_stage1", "My-LoRA"]
         assert [s["cumulative_step"] for s in params["stages"]] == [400, 1000]
 
     def test_first_stage_can_override_base_learning_rate(self):
@@ -235,7 +235,7 @@ class TestStageController:
             {"max_steps": 10},
         )
         for i, stage in enumerate(stages):
-            stage["name"] = "LoRA" if i == 0 else f"LoRA_stage{i + 1}"
+            stage["name"] = "LoRA" if i == len(stages) - 1 else f"LoRA_stage{i + 1}"
         param = torch.nn.Parameter(torch.randn(4, 4))
         opt = torch.optim.SGD([param], lr=0.0002)
         trainer = _FakeTrainer()
@@ -245,13 +245,13 @@ class TestStageController:
             trainer, args=None, accelerator=_FakeAccelerator(), network=object(),
             optimizer=opt, lr_scheduler=None, global_step=10, save_dtype=None, epoch_no=0,
         )
-        assert [c["ckpt_name"] for c in trainer.saved] == ["LoRA.safetensors"]
+        assert [c["ckpt_name"] for c in trainer.saved] == ["LoRA_stage1.safetensors"]
         assert opt.param_groups[0]["lr"] == pytest.approx(0.0001)
 
     def test_inherited_lr_does_not_reset(self):
         stages = self._stages({"max_steps": 10}, {"max_steps": 10})
-        stages[0]["name"] = "LoRA"
-        stages[1]["name"] = "LoRA_stage2"
+        stages[0]["name"] = "LoRA_stage1"
+        stages[1]["name"] = "LoRA"
         param = torch.nn.Parameter(torch.randn(4, 4))
         opt = torch.optim.SGD([param], lr=0.0002)
         trainer = _FakeTrainer()
@@ -261,7 +261,7 @@ class TestStageController:
             trainer, args=None, accelerator=_FakeAccelerator(), network=object(),
             optimizer=opt, lr_scheduler=None, global_step=10, save_dtype=None, epoch_no=0,
         )
-        assert [c["ckpt_name"] for c in trainer.saved] == ["LoRA.safetensors"]
+        assert [c["ckpt_name"] for c in trainer.saved] == ["LoRA_stage1.safetensors"]
         assert opt.param_groups[0]["lr"] == pytest.approx(0.0002)
 
     def test_final_boundary_does_not_save_a_snapshot(self):
@@ -278,8 +278,8 @@ class TestStageController:
 
     def test_non_boundary_step_does_nothing(self):
         stages = self._stages({"max_steps": 10}, {"max_steps": 10})
-        stages[0]["name"] = "LoRA"
-        stages[1]["name"] = "LoRA_stage2"
+        stages[0]["name"] = "LoRA_stage1"
+        stages[1]["name"] = "LoRA"
         trainer = _FakeTrainer()
         controller = StageController(stages)
 
@@ -294,8 +294,8 @@ class TestStageController:
             {"max_steps": 10, "optimizer": "automagic3"},
             {"max_steps": 10, "optimizer": "adamw", "scheduler": "cosine"},
         )
-        stages[0]["name"] = "LoRA"
-        stages[1]["name"] = "LoRA_stage2"
+        stages[0]["name"] = "LoRA_stage1"
+        stages[1]["name"] = "LoRA"
         network = _FakeNetwork()
         old_opt = torch.optim.SGD([network.param], lr=0.0002)
         trainer = _FakeTrainer()
@@ -324,8 +324,8 @@ class TestStageController:
                 "lr_warmup_steps": 0,
             },
         )
-        stages[0]["name"] = "LoRA"
-        stages[1]["name"] = "LoRA_stage2"
+        stages[0]["name"] = "LoRA_stage1"
+        stages[1]["name"] = "LoRA"
         network = _FakeNetwork()
         opt = torch.optim.AdamW([network.param], lr=0.0002)
         network.param.grad = torch.randn_like(network.param)
@@ -351,8 +351,8 @@ class TestStageController:
             {"max_steps": 10, "optimizer": "automagic3"},
             {"max_steps": 10, "optimizer": "automagic3"},
         )
-        stages[0]["name"] = "LoRA"
-        stages[1]["name"] = "LoRA_stage2"
+        stages[0]["name"] = "LoRA_stage1"
+        stages[1]["name"] = "LoRA"
         opt = torch.optim.SGD([torch.nn.Parameter(torch.randn(2, 2))], lr=0.0002)
         trainer = _FakeTrainer()
         controller = StageController(stages)
@@ -435,11 +435,11 @@ class TestTrainerHook:
             default_steps=1,
             base_learning_rate=0.0002,
         )
-        stages[0]["name"] = "LoRA"
-        stages[1]["name"] = "LoRA_stage2"
+        stages[0]["name"] = "LoRA_stage1"
+        stages[1]["name"] = "LoRA"
         trainer = self._make_trainer(monkeypatch, stages, [2])
         args = Namespace(
-            output_name="LoRA_stage2",
+            output_name="LoRA",
             save_model_as="safetensors",
             optimizer_type="Automagic3",
             optimizer_args=None,
@@ -465,8 +465,8 @@ class TestTrainerHook:
         )
 
         assert [c["ckpt_name"] for c in trainer.saved] == [
-            "LoRA_stage2-step00000002.safetensors",
-            "LoRA.safetensors",
+            "LoRA-step00000002.safetensors",
+            "LoRA_stage1.safetensors",
         ]
 
 
@@ -478,7 +478,7 @@ class TestRunSingleStages:
             base_learning_rate=0.0002,
         )
         for i, stage in enumerate(stages):
-            stage["name"] = "LoRA" if i == 0 else f"LoRA_stage{i + 1}"
+            stage["name"] = "LoRA" if i == len(stages) - 1 else f"LoRA_stage{i + 1}"
         return {
             "batch_size": 4,
             "max_steps": 20,
@@ -486,7 +486,7 @@ class TestRunSingleStages:
             "optimizer": "Automagic3",
             "training_type": "character",
             "stages": stages,
-            "output_name": "LoRA_stage2",
+            "output_name": "LoRA",
         }
 
     def test_completed_stages_are_copied_to_the_output_dir(self, tmp_path, monkeypatch):
@@ -499,15 +499,15 @@ class TestRunSingleStages:
 
         def fake_run(params, work_dir, job_id):
             work_dir.mkdir(parents=True, exist_ok=True)
-            (work_dir / "LoRA.safetensors").write_bytes(b"stage1")
-            (work_dir / "LoRA_stage2.safetensors").write_bytes(b"stage2")
+            (work_dir / "LoRA_stage1.safetensors").write_bytes(b"stage1")
+            (work_dir / "LoRA.safetensors").write_bytes(b"stage2")
             return {"status": "completed", "exit_code": 0, "metrics_steps": [], "metrics_loss": [], "metrics_lr": []}
 
         monkeypatch.setattr(train, "run_single_training", fake_run)
         _run_single(object(), img_dir, out_dir, "LoRA", "character", self._params())
 
-        assert (out_dir / "LoRA.safetensors").read_bytes() == b"stage1"
-        assert (out_dir / "LoRA_stage2.safetensors").read_bytes() == b"stage2"
+        assert (out_dir / "LoRA_stage1.safetensors").read_bytes() == b"stage1"
+        assert (out_dir / "LoRA.safetensors").read_bytes() == b"stage2"
         assert (out_dir / "training_config.json").is_file()
 
     def test_failed_job_keeps_completed_stage_outputs(self, tmp_path, monkeypatch):
@@ -520,12 +520,12 @@ class TestRunSingleStages:
 
         def fake_run(params, work_dir, job_id):
             work_dir.mkdir(parents=True, exist_ok=True)
-            (work_dir / "LoRA.safetensors").write_bytes(b"stage1")
+            (work_dir / "LoRA_stage1.safetensors").write_bytes(b"stage1")
             return {"status": "failed", "exit_code": 1, "metrics_steps": [], "metrics_loss": [], "metrics_lr": []}
 
         monkeypatch.setattr(train, "run_single_training", fake_run)
         with pytest.raises(SystemExit):
             _run_single(object(), img_dir, out_dir, "LoRA", "character", self._params())
 
-        assert (out_dir / "LoRA.safetensors").read_bytes() == b"stage1"
-        assert not (out_dir / "LoRA_stage2.safetensors").exists()
+        assert (out_dir / "LoRA_stage1.safetensors").read_bytes() == b"stage1"
+        assert not (out_dir / "LoRA.safetensors").exists()

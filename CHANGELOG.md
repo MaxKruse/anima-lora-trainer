@@ -21,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   budget. Budgets whose kept positions share no common divisor (for example
   an 850-step stage plan) no longer fall back to saving a checkpoint after
   every step.
+- Multi-stage plans save the final stage as the clean
+  `out/<Name>.safetensors`; only earlier stages keep the `_stageN` suffix.
 
 ## [1.0.0-RC5] - 2026-12-23
 

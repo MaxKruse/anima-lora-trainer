@@ -265,12 +265,15 @@ class TestResolveStages:
 
 
 class TestOutputNames:
-    def test_first_stage_keeps_the_base_name(self):
-        assert stage_output_name("My-LoRA", 0) == "My-LoRA"
+    def test_single_stage_keeps_the_base_name(self):
+        assert stage_output_name("My-LoRA", 0, 1) == "My-LoRA"
 
-    def test_later_stages_are_numbered_from_two(self):
-        assert stage_output_name("My-LoRA", 1) == "My-LoRA_stage2"
-        assert stage_output_name("My-LoRA", 2) == "My-LoRA_stage3"
+    def test_earlier_stages_are_numbered_from_one(self):
+        assert stage_output_name("My-LoRA", 0, 3) == "My-LoRA_stage1"
+        assert stage_output_name("My-LoRA", 1, 3) == "My-LoRA_stage2"
+
+    def test_final_stage_gets_the_clean_name(self):
+        assert stage_output_name("My-LoRA", 2, 3) == "My-LoRA"
 
     def test_stage_names_list(self):
         stages = resolve_stages(
@@ -278,7 +281,7 @@ class TestOutputNames:
             default_steps=1,
             base_learning_rate=0.0002,
         )
-        assert stage_names("LoRA", stages) == ["LoRA", "LoRA_stage2", "LoRA_stage3"]
+        assert stage_names("LoRA", stages) == ["LoRA_stage1", "LoRA_stage2", "LoRA"]
         assert total_steps(stages) == 60
 
 

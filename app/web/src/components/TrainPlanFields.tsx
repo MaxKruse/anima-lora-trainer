@@ -106,7 +106,7 @@ export default function TrainPlanFields({
               <code className="font-mono">
                 out/{effectiveName}.safetensors
                 {stageCount > 1
-                  ? `, then _stage2 ... _stage${stageCount}.safetensors`
+                  ? ` (earlier stages: _stage1 ... _stage${stageCount - 1})`
                   : ""}
               </code>
             </>

@@ -61,11 +61,11 @@ export default function TrainHelp() {
           <strong>Multi-stage plans</strong>: stages train the same LoRA in
           sequence. The weights always carry over. Optimizer state carries
           over when the optimizer type stays the same. An Automagic5 finishing
-          pass is a real second stage: stage 1 saves{" "}
-          <code className="font-mono">out/&lt;Name&gt;.safetensors</code> and
-          each later stage saves{" "}
-          <code className="font-mono">out/&lt;Name&gt;_stageN.safetensors</code>.
-          The final stage file is the finished LoRA.
+          pass is a real second stage: earlier stages save{" "}
+          <code className="font-mono">out/&lt;Name&gt;_stageN.safetensors</code>{" "}
+          (1-based N) and the final stage saves{" "}
+          <code className="font-mono">out/&lt;Name&gt;.safetensors</code>, which
+          is the finished LoRA.
         </p>
       </div>
     </details>

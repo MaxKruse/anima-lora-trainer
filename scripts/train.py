@@ -724,7 +724,7 @@ def _apply_stage_plan_args(
         base_scheduler=params.get("scheduler", "constant"),
     )
     for i, stage in enumerate(stages):
-        stage["name"] = stage_output_name(lora_name, i)
+        stage["name"] = stage_output_name(lora_name, i, len(stages))
     params["max_steps"] = total_steps(stages)
     params["learning_rate"] = stages[0]["learning_rate"]
     params["optimizer"] = stages[0]["optimizer"]

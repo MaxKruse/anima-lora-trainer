@@ -197,9 +197,9 @@ export default function TrainStages({
       {stages.length > 1 && (
         <p className="mt-1 text-[11px] text-muted">
           Stages train the same LoRA one after another, carrying the weights and
-          optimizer state across. Stage 1 saves out/&lt;Name&gt;.safetensors,
-          stage N saves out/&lt;Name&gt;_stageN.safetensors; the final stage
-          file is the finished LoRA.
+          optimizer state across. Earlier stages save
+          out/&lt;Name&gt;_stageN.safetensors (1-based N); the final stage saves
+          out/&lt;Name&gt;.safetensors, which is the finished LoRA.
         </p>
       )}
     </div>

@@ -39,9 +39,9 @@ describe("TrainHelp", () => {
       "stages train the same LoRA in sequence",
       "weights always carry over",
       "Optimizer state carries over when the optimizer type stays the same",
-      "out/<Name>.safetensors",
       "out/<Name>_stageN.safetensors",
-      "The final stage file is the finished LoRA",
+      "out/<Name>.safetensors",
+      "which is the finished LoRA",
     ]) {
       expect(text).toContain(snippet);
     }

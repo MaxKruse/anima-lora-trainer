@@ -275,15 +275,15 @@ def resolve_stages(
     return resolved
 
 
-def stage_output_name(lora_name: str, index: int) -> str:
-    """Stage 0 keeps the base LoRA name; later stages get ``_stageN``."""
-    if index == 0:
+def stage_output_name(lora_name: str, index: int, count: int) -> str:
+    """The final stage keeps the base name; earlier stages get ``_stageN``."""
+    if index == count - 1:
         return lora_name
     return f"{lora_name}_stage{index + 1}"
 
 
 def stage_names(lora_name: str, stages: list[dict[str, Any]]) -> list[str]:
-    return [stage_output_name(lora_name, i) for i in range(len(stages))]
+    return [stage_output_name(lora_name, i, len(stages)) for i in range(len(stages))]
 
 
 def total_steps(stages: list[dict[str, Any]]) -> int:
