@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import subprocess
 import threading
 import time
@@ -160,12 +159,22 @@ def decimate(points: list[tuple[int, float]], cap: int = 400) -> list[tuple[int,
 
 
 def stream_lines(stream, on_line, stop: threading.Event) -> None:
-    """Drain a merged stdout/stderr stream, splitting on both \\n and \\r.
+    """Drain a merged stdout/stderr stream one terminal line at a time.
 
-    tqdm rewrites its bar with \\r; each \\r-separated piece is emitted as
-    its own log line so progress appears live.
+    A newline ends a line. A carriage return rewrites the current line from
+    the start (tqdm progress bars), so only the final text of that line is
+    emitted; CRLF counts as one line break.
     """
     pending = b""
+    pending_cr = False
+
+    def emit(raw: bytes) -> None:
+        if raw.endswith(b"\r"):
+            raw = raw[:-1]
+        text = raw.rsplit(b"\r", 1)[-1].decode("utf-8", "replace").strip()
+        if text:
+            on_line(text)
+
     while not stop.is_set():
         try:
             chunk = os.read(stream.fileno(), 65536)
@@ -173,17 +182,30 @@ def stream_lines(stream, on_line, stop: threading.Event) -> None:
             break
         if not chunk:
             break
+        if pending_cr:
+            pending_cr = False
+            if chunk.startswith(b"\n"):
+                emit(pending)
+                chunk = chunk[1:]
+            pending = b""
         pending += chunk
+        start = 0
         while True:
-            m = re.search(rb"[\r\n]", pending)
-            if m is None:
+            newline = pending.find(b"\n", start)
+            if newline == -1:
                 break
-            piece = pending[: m.end()].decode("utf-8", "replace").strip()
-            pending = pending[m.end() :]
-            if piece:
-                on_line(piece)
+            emit(pending[start:newline])
+            start = newline + 1
+        pending = pending[start:]
+        rewrite = pending.rfind(b"\r")
+        if rewrite != -1:
+            if rewrite == len(pending) - 1:
+                pending_cr = True
+                pending = pending[:-1].rsplit(b"\r", 1)[-1]
+            else:
+                pending = pending[rewrite + 1 :]
     if pending:
-        on_line(pending.decode("utf-8", "replace").strip())
+        emit(pending)
 
 
 def kill_tree(process: subprocess.Popen) -> None:

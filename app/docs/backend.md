@@ -195,6 +195,10 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
 - Before computing the failure error tail, `_finalize` joins the stdout reader
   (timeout 2s) so fast exits still report the real last lines.
 - Snapshot JSON carries no log tail. Log lines stream over SSE only.
+- `stream_lines` treats a carriage return as a rewrite of the current line
+  (tqdm progress bars) and emits only that line's final text at `\n` or EOF;
+  CRLF counts as one line break. Rewritten progress updates therefore never
+  flood the log ring, SSE events or persisted log file.
 - SSE events use `id: <seq>`; a reconnect resumes after the last delivered
   event via `Last-Event-ID` (the `after=<seq>` query is the fallback: a
   malformed header keeps `after`, a negative cursor clamps to 0, and a valid

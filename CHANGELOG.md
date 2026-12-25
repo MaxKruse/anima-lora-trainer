@@ -23,6 +23,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   every step.
 - Multi-stage plans save the final stage as the clean
   `out/<Name>.safetensors`; only earlier stages keep the `_stageN` suffix.
+- Job logs treat carriage-return progress updates as rewrites of the current
+  line, so tqdm progress no longer floods the Jobs log pane with one entry
+  per update.
 
 ## [1.0.0-RC5] - 2026-12-23
 

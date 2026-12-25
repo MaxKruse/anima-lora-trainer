@@ -153,6 +153,25 @@ def test_finished_job_replays_all_events_then_done(studio):
     assert listed["event_count"] == ids[-1]
 
 
+def test_carriage_return_progress_updates_become_one_log_line(studio):
+    jm, _, client = studio
+    code = (
+        "import sys, time\n"
+        "sys.stdout.write('progress 10%\\rprogress 20%\\rprogress 100%\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(0.05)\n"
+    )
+    job = start_sidecar(jm, code)
+    assert wait_for(lambda: job.finished_at is not None, 15)
+
+    events = stream_job(client, job.id)
+    assert log_lines(events) == ["progress 100%"]
+    tail = client.get(f"/api/jobs/{job.id}/log", params={"tail": 50}).json()
+    assert [line for line in tail["lines"] if not line.startswith("$ ")] == [
+        "progress 100%"
+    ]
+
+
 def test_reconnect_with_last_event_id_resumes_without_duplicates(studio):
     jm, _, client = studio
     code = (
