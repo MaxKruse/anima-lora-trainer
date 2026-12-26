@@ -102,13 +102,25 @@ def test_ci_sets_up_toolchains_and_caches():
     uses = _uses(workflow)
     assert any(use.startswith("astral-sh/setup-uv@") for use in uses)
     assert any(use.startswith("oven-sh/setup-bun@") for use in uses)
-    assert "dtolnay/rust-toolchain@stable" in uses
+    # windows-latest already ships stable Rust; reuse it instead of paying
+    # for a toolchain install on every run.
+    assert "dtolnay/rust-toolchain@stable" not in uses
     assert any(use.startswith("Swatinem/rust-cache@") for use in uses)
     cache_step = next(
         step for step in _steps(workflow) if str(step.get("uses", "")).startswith("Swatinem/rust-cache@")
     )
     workspaces = str(cache_step.get("with", {}).get("workspaces", ""))
     assert "app/desktop/src-tauri" in workspaces
+
+
+def test_ci_cancels_superseded_runs_and_skips_docs_only_changes():
+    workflow = _load(CI)
+    concurrency = workflow["concurrency"]
+    assert concurrency["cancel-in-progress"] is True
+    assert "github.ref" in concurrency["group"]
+    triggers = _trigger(workflow)
+    assert "**/*.md" in triggers["push"]["paths-ignore"]
+    assert "**/*.md" in triggers["pull_request"]["paths-ignore"]
 
 
 def test_ci_runs_required_commands():
@@ -218,7 +230,7 @@ def test_release_builds_with_build_ps1():
     uses = _uses(_load(RELEASE))
     assert any(use.startswith("astral-sh/setup-uv@") for use in uses)
     assert any(use.startswith("oven-sh/setup-bun@") for use in uses)
-    assert "dtolnay/rust-toolchain@stable" in uses
+    assert "dtolnay/rust-toolchain@stable" not in uses
     assert any(use.startswith("Swatinem/rust-cache@") for use in uses)
 
 

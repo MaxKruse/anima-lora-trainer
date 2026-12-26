@@ -31,7 +31,8 @@ manual `workflow_dispatch`. One job:
 Every command is its own step under an explicit `pwsh` shell, so a failing
 command fails the job instead of being masked by the last command's exit
 code. New pushes cancel an in-progress run on the same ref so rapid pushes
-do not burn a second Windows runner.
+do not burn a second Windows runner, and markdown-only changes skip CI to
+avoid spending Windows minutes on documentation edits.
 
 ## Release workflow
 
