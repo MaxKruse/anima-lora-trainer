@@ -274,10 +274,12 @@ def test_retention_removes_the_log_with_its_record(tmp_path, monkeypatch):
     monkeypatch.setattr(job_records, "MAX_JOB_RECORDS", 1)
     monkeypatch.setattr(job_records, "MAX_JOBS_BYTES", 10**9)
     old = _job(id="train-old", label="old")
+    old.started_at = 1.0
     job_records.write_record(old, tmp_path, log_file="logs/train-old.log")
     (tmp_path / "logs").mkdir()
     (tmp_path / "logs" / "train-old.log").write_text("x" * 100, encoding="utf-8")
     new = _job(id="train-new", label="new")
+    new.started_at = 2.0
     job_records.write_record(new, tmp_path)
     assert job_records.enforce_retention(tmp_path) == 1
     assert not (tmp_path / "logs" / "train-old.log").exists()

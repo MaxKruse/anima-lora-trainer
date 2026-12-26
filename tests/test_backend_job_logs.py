@@ -133,9 +133,23 @@ def test_spawned_job_tees_output_to_its_log_and_record(tmp_path, monkeypatch):
     job = jm.start_sidecar(
         "prep", "logtee", [sys.executable, "-c", "print('hello-log')"]
     )
-    assert wait_for(lambda: job.finished_at is not None, timeout=15)
+    record_path = jobs_dir / f"{job.id}.json"
+
+    def record_status():
+        try:
+            return json.loads(record_path.read_text(encoding="utf-8")).get(
+                "status"
+            )
+        except (OSError, ValueError):
+            return None
+
+    assert wait_for(lambda: record_status() == "completed", timeout=15)
     log_file = jobs_dir / "logs" / f"{job.id}.log"
-    assert "hello-log" in log_file.read_text(encoding="utf-8")
-    record = json.loads((jobs_dir / f"{job.id}.json").read_text(encoding="utf-8"))
+    assert wait_for(
+        lambda: log_file.is_file()
+        and "hello-log" in log_file.read_text(encoding="utf-8"),
+        timeout=5,
+    )
+    record = json.loads(record_path.read_text(encoding="utf-8"))
     assert record["log_file"] == f"logs/{job.id}.log"
     assert record["status"] == "completed"
