@@ -277,6 +277,16 @@ def test_release_locates_exactly_one_installer():
     assert "GITHUB_OUTPUT" in run_text
 
 
+def test_release_stages_a_space_free_asset_name():
+    workflow = _load(RELEASE)
+    assert "-replace ' ', '-'" in _run_text(workflow)
+    hashes = _step_with(workflow, "Get-FileHash")
+    assert "steps.asset.outputs.path" in str(hashes.get("env", {}))
+    assert "steps.asset.outputs.name" in str(hashes.get("env", {}))
+    publish = _step_with(workflow, "gh release create")
+    assert "steps.asset.outputs.path" in str(publish.get("env", {}))
+
+
 def test_release_writes_sha256sums_and_notes():
     run_text = _run_text(_load(RELEASE))
     assert "Get-FileHash" in run_text

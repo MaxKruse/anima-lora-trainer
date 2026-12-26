@@ -211,10 +211,12 @@ exits 1 on failure; absent sidecar sources only warn.
 ## Verifying a download
 
 `SHA256SUMS.txt` contains one line per release asset: the lowercase SHA256
-hash, two spaces, then the installer file name.
+hash, two spaces, then the published installer file name. The release
+workflow replaces spaces with hyphens before uploading because GitHub
+sanitizes spaces in asset names.
 
 ```powershell
-$file = "Anima Studio_1.0.0_x64-setup.exe"
+$file = "Anima-Studio_1.0.0_x64-setup.exe"
 (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
 Get-Content SHA256SUMS.txt
 ```

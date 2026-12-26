@@ -28,7 +28,7 @@ clone-to-trained-LoRA quickstart (CLI workflow, no GUI).
 
 1. Download the latest release installer from
    [GitHub Releases](https://github.com/MaxKruse/anima-lora-trainer/releases)
-   (`Anima Studio_<version>_x64-setup.exe`, with `SHA256SUMS.txt` on the
+   (`Anima-Studio_<version>_x64-setup.exe`, with `SHA256SUMS.txt` on the
    release page).
 2. Run the installer. It is a per-user install into
    `%LOCALAPPDATA%\Anima Studio` and needs no administrator prompt.

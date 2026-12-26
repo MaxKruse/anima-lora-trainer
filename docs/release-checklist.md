@@ -7,7 +7,7 @@ upgrade steps are **manual on the release machine** - the GPU training
 step and the installer can be skipped on machines without an NVIDIA GPU
 or a release build, but they must be checked before a public release.
 
-Use the downloaded release assets: `Anima Studio_<version>_x64-setup.exe`
+Use the downloaded release assets: `Anima-Studio_<version>_x64-setup.exe`
 and `SHA256SUMS.txt`. Everything the app writes lives under
 `%LOCALAPPDATA%\Anima Studio` (the install folder and the data root are
 the same folder; the installer only overwrites the files it installed).
@@ -17,12 +17,12 @@ Frozen contracts: [contracts.md](contracts.md).
 ## 0. Pre-flight artifacts (release machine)
 
 - [ ] Installer filename matches the release version
-      (`Anima Studio_<version>_x64-setup.exe`).
+      (`Anima-Studio_<version>_x64-setup.exe`).
 - [ ] Installer SHA256 matches `SHA256SUMS.txt` (lowercase hash, two
       spaces, filename):
 
       ```powershell
-      $file = "Anima Studio_<version>_x64-setup.exe"
+      $file = "Anima-Studio_<version>_x64-setup.exe"
       (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
       Get-Content SHA256SUMS.txt
       ```

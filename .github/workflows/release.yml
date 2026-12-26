@@ -114,10 +114,28 @@ jobs:
             Remove-Item -LiteralPath $pfxPath -Force
           }
 
-      - name: Write SHA256SUMS.txt
+      - name: Stage release asset
+        id: asset
         env:
           INSTALLER_PATH: ${{ steps.installer.outputs.path }}
           INSTALLER_NAME: ${{ steps.installer.outputs.name }}
+        run: |
+          if (-not (Test-Path -LiteralPath $env:INSTALLER_PATH -PathType Leaf)) {
+            Write-Host "::error::Installer not found: $($env:INSTALLER_PATH)"
+            exit 1
+          }
+          $name = $env:INSTALLER_NAME -replace ' ', '-'
+          $dir = Join-Path $env:RUNNER_TEMP "release-asset"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $path = Join-Path $dir $name
+          Copy-Item -LiteralPath $env:INSTALLER_PATH -Destination $path -Force
+          "path=$path" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "name=$name" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Write SHA256SUMS.txt
+        env:
+          INSTALLER_PATH: ${{ steps.asset.outputs.path }}
+          INSTALLER_NAME: ${{ steps.asset.outputs.name }}
         run: |
           if (-not (Test-Path -LiteralPath $env:INSTALLER_PATH -PathType Leaf)) {
             Write-Host "::error::Installer not found: $($env:INSTALLER_PATH)"
@@ -139,7 +157,7 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-          INSTALLER_PATH: ${{ steps.installer.outputs.path }}
+          INSTALLER_PATH: ${{ steps.asset.outputs.path }}
         run: |
           $tag = $env:GITHUB_REF_NAME
           $v = $tag.TrimStart("v")
