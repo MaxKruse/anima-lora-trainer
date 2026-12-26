@@ -38,16 +38,27 @@ jobs:
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
-        with:
-          enable-cache: true
 
       - name: Setup bun
         uses: oven-sh/setup-bun@v2
 
+      - name: Cache ffmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\ProgramData\chocolatey\lib\ffmpeg
+          key: ffmpeg-choco-v1-windows-latest
+
       - name: Install ffmpeg
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
         run: |
           choco install ffmpeg -y --no-progress
-          "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Add ffmpeg to PATH
+        run: |
+          $bin = Get-ChildItem "$env:ProgramData\chocolatey\lib\ffmpeg\tools" -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $bin) { throw "ffmpeg.exe not found under chocolatey lib" }
+          Split-Path $bin.FullName | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
