@@ -2,7 +2,7 @@
 
 Anima Studio is a Windows desktop app for creating Anima character, style
 and concept LoRA models end to end: download or import a dataset, prepare
-and validate it, train a LoRA in one or several sequential stages, and monitor the jobs. The repo
+and validate it, train a LoRA with the app's recommended plan, and monitor the jobs. The repo
 also ships the command line trainer (`scripts/train.py`) and the dataset
 prep utilities.
 
@@ -110,7 +110,9 @@ The navigation has **Datasets**, **Download**, **Train**, **Jobs** and
   from the dataset image count. The recommended plan is an AdamW cosine
   base stage with warmup steps set to 2% of that stage, followed by a
   50-step Automagic5 finishing pass; learning rates and the step budget are
-  filled in for you (learning rates must stay between 0.00001 and 0.001).
+  filled in for you. The Train page has no hyperparameter controls: the
+  plan shown there is exactly what runs. Per-stage settings are available
+  through the CLI and API. Default step budgets can be changed in Settings.
   Start is blocked until the dataset is validated and the environment and
   base models are ready. Only one training job runs at a time.
 - **Monitor.** The **Jobs** tab shows each job's progress, stage, short

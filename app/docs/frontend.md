@@ -61,8 +61,10 @@ are in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   Start sends both stages with explicit steps, LRs and warmup. Only the name
   is validated client-side; Start is disabled until the dataset is validated
   and the readiness gate (`/api/preflight` `train_ready`) passes. Presets, the
-  stage editor, scheduler/optimizer selects and advanced parameters are gone;
-  the draft persists only `{dataset, type, name}` in
+  stage editor, scheduler/optimizer selects and advanced parameters are gone:
+  the page has no hyperparameter controls and only shows the plan that will
+  run (dataset, type and name are the only inputs). The draft persists only
+  `{dataset, type, name}` in
   `anima-studio:train-draft`.
 - **Jobs** (`pages/Jobs.tsx`) - polls `GET /api/jobs?include_curves=false`
   every 2s and renders one panel per job with status, elapsed time, stage

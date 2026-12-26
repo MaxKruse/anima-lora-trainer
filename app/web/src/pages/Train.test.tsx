@@ -93,7 +93,7 @@ describe("Train dataset preselection", () => {
 });
 
 describe("Train form", () => {
-  test("only exposes dataset, type, name and the recommended plan", async () => {
+  test("only exposes dataset, type, name and the training plan", async () => {
     await renderTrain();
     expect(screen.getByLabelText("Dataset").tagName).toBe("SELECT");
     expect(screen.getByLabelText("LoRA name (optional)").tagName).toBe("INPUT");

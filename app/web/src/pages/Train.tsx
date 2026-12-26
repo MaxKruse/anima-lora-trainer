@@ -263,7 +263,7 @@ export default function Train({
         </p>
 
         <div className="rounded-md border border-border bg-panel2 p-3 text-xs">
-          <div className="label">Recommended plan</div>
+          <div className="label">Training plan</div>
           <p className="mt-2">
             <span className="text-fg">AdamW base</span>: {plan.baseSteps} steps at LR{" "}
             {formatLearningRate(plan.baseLearningRate)}, cosine schedule with{" "}

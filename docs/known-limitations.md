@@ -61,10 +61,13 @@ platform and GPU paths are in [release-checklist.md](release-checklist.md).
 
 ## Training and workflow scope
 
-- **Learning rates are bounded.** Every user-supplied learning rate (app,
-  API, stage plan and CLI) must stay between 0.00001 and 0.001. Auto step
-  budgets are clamped between 600 and 2000 steps after batch-size scaling;
-  explicit step counts are used as entered.
+- **The Train page has no hyperparameter controls.** It shows and runs the
+  recommended plan automatically; per-stage optimizers, schedulers, learning
+  rates and explicit step counts are available through the CLI and API only.
+  Default step budgets and the default type can still be changed in
+  Settings. Learning rates (API, stage plan and CLI) must stay between
+  0.00001 and 0.001. Auto step budgets are clamped between 600 and 2000 steps
+  after batch-size scaling; explicit step counts are used as entered.
 - **No training resume from checkpoints.** A run is complete only when its
   final stage output exists. An incomplete job restarts from scratch; stage
   outputs saved before a failure are results only, not resume state.
