@@ -16,8 +16,8 @@ manual `workflow_dispatch`. One job:
 1. Checks out the repo without submodules and initializes only the public
    `sd-scripts` submodule. The private sidecar repos are never touched in
    CI; sidecars are optional components.
-2. Sets up uv, bun, Rust (stable) and a Rust build cache for
-   `app/desktop/src-tauri`.
+2. Sets up uv and bun and restores the uv, bun and Rust build caches. The
+   Windows runner's preinstalled stable Rust toolchain is used directly.
 3. Checks that the version files agree:
    `uv run --no-project python scripts/version.py check`.
 4. Runs `uv sync --frozen`, `uvx ruff@0.17.8 check app/ scripts/`, and
@@ -30,7 +30,8 @@ manual `workflow_dispatch`. One job:
 
 Every command is its own step under an explicit `pwsh` shell, so a failing
 command fails the job instead of being masked by the last command's exit
-code.
+code. New pushes cancel an in-progress run on the same ref so rapid pushes
+do not burn a second Windows runner.
 
 ## Release workflow
 
