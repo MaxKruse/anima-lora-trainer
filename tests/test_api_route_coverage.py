@@ -27,6 +27,7 @@ EXPECTED_ROUTES: dict[tuple[str, str], tuple[str, ...]] = {
         "test_clean_vm_workflow.py",
         "test_upgrade_compat.py",
     ),
+    ("POST", "/api/datasets"): ("test_backend_datasets.py",),
     ("GET", "/api/datasets/{name}"): (
         "test_backend_datasets.py",
         "test_paths.py",

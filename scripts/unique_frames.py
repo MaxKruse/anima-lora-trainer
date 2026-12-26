@@ -372,32 +372,47 @@ def materialize(scratch: Path, out: Path, workers: int, sheet_cols: int, dark_me
 
     out.mkdir(parents=True, exist_ok=True)
     pre_existing = {p.name for p in out.iterdir() if p.is_file()}
+    names = _free_output_names(out, len(ids))
     jobs: list[tuple[int, Path, dict]] = []
-    for n, sid in enumerate(ids, start=1):
-        dest = out / f"{n:04d}.jpg"
-        jobs.append((n, dest, rows[sid]))
+    for n, (name, sid) in enumerate(zip(names, ids), start=1):
+        jobs.append((n, out / name, rows[sid]))
 
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             list(pool.map(_materialize_one, jobs))
         raise_if_cancelled()
-        _write_manifest(scratch, ids, rows)
-        _contact_sheet(scratch, out, ids, sheet_cols)
+        _write_manifest(scratch, ids, rows, names)
+        _contact_sheet(scratch, out, ids, sheet_cols, names)
     except Cancelled:
         _remove_new_outputs(out, pre_existing)
         raise
-    total = sum(p.stat().st_size for p in out.glob("*.jpg"))
+    total = sum((out / name).stat().st_size for name in names)
     print(f"Wrote {len(ids)} images to {out} ({total / 1e6:.0f} MB); "
           f"sheet: {scratch / 'contact_sheet.png'}", file=sys.stderr)
 
 
-def _write_manifest(scratch: Path, ids: list[str], rows: dict) -> None:
+def _free_output_names(out: Path, count: int) -> list[str]:
+    """Next unused NNNN.jpg names so adding frames never overwrites img/."""
+    taken = {p.name for p in out.iterdir() if p.is_file()}
+    names: list[str] = []
+    n = 1
+    while len(names) < count:
+        name = f"{n:04d}.jpg"
+        n += 1
+        if name not in taken:
+            names.append(name)
+    return names
+
+
+def _write_manifest(
+    scratch: Path, ids: list[str], rows: dict, names: list[str]
+) -> None:
     with atomic_open(scratch / "manifest.csv", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
         w.writerow(["file", "candidate_id", "source", "w", "h", "t_s"])
-        for n, sid in enumerate(ids, start=1):
+        for name, sid in zip(names, ids):
             r = rows[sid]
-            w.writerow([f"{n:04d}.jpg", sid, str(r["src"]), r["w"], r["h"], r["t"]])
+            w.writerow([name, sid, str(r["src"]), r["w"], r["h"], r["t"]])
 
 
 def _contact_sheet(scratch: Path, out: Path, ids: list[str], cols: int,

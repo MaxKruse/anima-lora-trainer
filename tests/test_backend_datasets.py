@@ -80,6 +80,23 @@ def test_scan_never_validated_has_no_stale_reason(dataset_root: Path):
     assert status["validation_stale_reason"] is None
 
 
+def test_create_dataset_makes_empty_img_and_out(
+    dataset_root: Path, api_client: TestClient
+):
+    response = api_client.post("/api/datasets", json={"name": "my set"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["name"] == "my set"
+    assert response.json()["images"] == 0
+    assert (dataset_root / "my set" / "img").is_dir()
+    assert (dataset_root / "my set" / "out").is_dir()
+
+    again = api_client.post("/api/datasets", json={"name": "my set"})
+    assert again.status_code == 409
+    bad = api_client.post("/api/datasets", json={"name": "../evil"})
+    assert bad.status_code == 422
+
+
 def test_moved_dataset_route_requires_revalidation(dataset_root: Path, api_client: TestClient):
     _make_valid_dataset(dataset_root, "old-name")
     (dataset_root / "old-name").rename(dataset_root / "new-name")

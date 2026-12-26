@@ -143,6 +143,35 @@ def test_download_with_sidecar_starts_the_downloader_job(studio, monkeypatch):
     }
 
 
+def test_download_to_existing_dataset_uses_settings_defaults(studio, monkeypatch):
+    _install_sidecar(studio.bin_dir, "rust34-downloader")
+    settings_store.save(
+        {
+            "download": {
+                "rule34_api_key": TEST_API_KEY,
+                "rule34_user_id": "12345",
+                "rate_limit": 30,
+                "max_files": 42,
+            }
+        }
+    )
+    existing = studio.datasets / "existing"
+    (existing / "img").mkdir(parents=True)
+    calls: list = []
+    monkeypatch.setattr(jm, "start_sidecar", _fake_start(calls))
+
+    r = studio.client.post(
+        "/api/download",
+        json={"dataset": "existing", "query": "abc", "dryrun": True},
+    )
+
+    assert r.status_code == 200, r.text
+    cmd = calls[0][2]
+    assert cmd[cmd.index("-o") + 1] == str(existing / "downloads")
+    assert cmd[cmd.index("-p") + 1] == "30"
+    assert cmd[cmd.index("--max-pid") + 1] == "42"
+
+
 def test_download_without_credentials_is_400_with_help(studio, monkeypatch):
     _install_sidecar(studio.bin_dir, "rust34-downloader")
     calls: list = []

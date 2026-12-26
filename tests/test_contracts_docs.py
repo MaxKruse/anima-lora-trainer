@@ -84,7 +84,7 @@ def test_contracts_doc_lists_every_api_route():
     expected = set(
         re.findall(r'\("(GET|POST|PUT|DELETE)", "(/api/[^"]+)"\):', inventory)
     )
-    assert len(expected) == 38
+    assert len(expected) == 39
     assert documented == expected
 
 

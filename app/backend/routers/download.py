@@ -33,18 +33,31 @@ def _rule34_credentials() -> tuple[str, str]:
 @router.post("/download")
 def download_start(req: DownloadRequest) -> dict:
     ds_dir = config.DATASETS_DIR / req.dataset
-    if (ds_dir / "img").is_dir() or (ds_dir / "downloads").is_dir() or (ds_dir / ".scratch").is_dir():
-        raise HTTPException(409, "dataset already has data - pick another name")
+    if ds_dir.exists() and not ds_dir.is_dir():
+        raise HTTPException(409, "dataset path is not a folder")
+    if jm.active_jobs_for_dataset(req.dataset):
+        raise HTTPException(409, "a job is running for this dataset")
     out = ds_dir / "downloads"
     exe = _sidecar("download")
     api_key, user_id = _rule34_credentials()
+    download_settings = settings_store.effective()["download"]
+    per_minute = (
+        req.per_minute
+        if req.per_minute is not None
+        else int(download_settings["rate_limit"])
+    )
+    max_files = (
+        req.max_files
+        if req.max_files is not None
+        else int(download_settings["max_files"])
+    )
     args = [
         exe, req.query,
         "-o", str(out),
-        "-p", str(req.per_minute),
+        "-p", str(per_minute),
         "--parallel-downloads", str(req.parallel),
         "--max-page", str(req.max_pages),
-        "--max-pid", str(req.max_files),
+        "--max-pid", str(max_files),
     ]
     if req.blocked_tags:
         args += ["--blocked-tags", ",".join(req.blocked_tags)]

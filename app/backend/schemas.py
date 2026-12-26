@@ -28,6 +28,19 @@ class ValidateRequest(BaseModel):
     batch_size: int = Field(default=4, gt=0)
 
 
+class CreateDatasetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+    @field_validator("name")
+    @classmethod
+    def _valid_dataset_name(cls, v: str) -> str:
+        if not re.fullmatch(DATASET_NAME_PATTERN, v):
+            raise ValueError("dataset name: letters, digits, _ - space only")
+        return v
+
+
 class CaptionRequest(BaseModel):
     caption: str
 
@@ -152,10 +165,10 @@ class TrainRequest(BaseModel):
 class DownloadRequest(BaseModel):
     dataset: str  # new dataset folder name
     query: str  # username, comma-separated queries, or URL file path
-    per_minute: int = 60
     parallel: int = 8
     max_pages: int = 300
-    max_files: int = 1000
+    per_minute: int | None = None
+    max_files: int | None = None
     blocked_tags: list[str] = ["vore", "gore", "scat"]
     caption_file: bool = False
     dryrun: bool = False

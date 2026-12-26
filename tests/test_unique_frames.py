@@ -544,12 +544,14 @@ def test_materialize_mid_run_cancel_removes_new_outputs_only(
     with pytest.raises(uf.Cancelled):
         uf.materialize(scratch, out, 1, 4, *LUMA)
 
-    assert calls == ["0001.jpg", "0002.jpg"]
-    # The pre-existing 0001 was overwritten in place and is not deleted; the
-    # new 0002 from this run is removed; 0003 never ran.
+    assert calls == ["0002.jpg", "0003.jpg"]
+    # Existing images keep their names and contents; this run allocates the
+    # next free names (0002, 0003, ...) and only removes its own outputs.
     assert pre.exists()
+    assert pre.read_bytes() == b"old-output"
     assert not (out / "0002.jpg").exists()
     assert not (out / "0003.jpg").exists()
+    assert not (out / "0004.jpg").exists()
     assert not [p for p in out.iterdir() if p.name.startswith(".")]
     assert not (scratch / "manifest.csv").exists()
     assert not (scratch / "contact_sheet.png").exists()

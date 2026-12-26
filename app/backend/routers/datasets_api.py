@@ -13,6 +13,7 @@ from app.backend.platform_open import open_path
 from app.backend.schemas import (
     CaptionRequest,
     CleanupRequest,
+    CreateDatasetRequest,
     DeleteDatasetRequest,
     ValidateRequest,
 )
@@ -24,6 +25,21 @@ router = APIRouter()
 @router.get("/datasets")
 def datasets_list() -> list[dict]:
     return ds.list_datasets()
+
+
+@router.post("/datasets")
+def dataset_create(req: CreateDatasetRequest) -> dict:
+    """Create an empty dataset the user can fill in the file manager."""
+    check_dataset_name(req.name)
+    config.DATASETS_DIR.mkdir(parents=True, exist_ok=True)
+    target = config.DATASETS_DIR / req.name
+    try:
+        target.mkdir()
+        (target / "img").mkdir()
+        (target / "out").mkdir()
+    except FileExistsError:
+        raise HTTPException(409, f"dataset {req.name} already exists")
+    return ds.scan_dataset(req.name)
 
 
 @router.get("/datasets/{name}")
