@@ -179,8 +179,9 @@ list of dicts, and unknown top-level or preset keys are 422s (schemas use
 Reading tolerates a missing/corrupt file (empty list), a file without
 `schema_version` (treated as version 1) and unknown extra fields (ignored).
 
-The frontend reads the old localStorage stash `anima-studio:train-presets`
-once and migrates it through PUT; the working draft stays in localStorage
+The frontend no longer exposes presets or reads the old localStorage stash
+`anima-studio:train-presets`; the backend route and file contract remain
+available for compatibility. The working draft stays in localStorage
 (`anima-studio:train-draft`). Details: [app/docs/frontend.md](../app/docs/frontend.md).
 
 ## 5. training_config.json, job_manifest.json and validation marker
@@ -525,7 +526,7 @@ checks the version constants and documentation links.
 | job_manifest.json | `schema_version: 1` (`scripts.train.JOB_MANIFEST_SCHEMA_VERSION`) | [train.py](../scripts/train.py) | [test_train_phase_wiring.py](../tests/test_train_phase_wiring.py), [test_backend_jobs.py](../tests/test_backend_jobs.py) |
 | Validation marker staleness | no schema_version (`dataset`, `fingerprint`) | [validation_marker.py](../scripts/validation_marker.py) | [test_validation_marker.py](../tests/test_validation_marker.py), [test_validation_dataset.py](../tests/test_validation_dataset.py) |
 | CLI flags and `--stage-plan` | frozen with app version | [cli_args.py](../scripts/cli_args.py), [train.py](../scripts/train.py) | [test_cli_args.py](../tests/test_cli_args.py), [test_stage_plan.py](../tests/test_stage_plan.py), [test_stage_training.py](../tests/test_stage_training.py), [test_train_phase_wiring.py](../tests/test_train_phase_wiring.py) |
-| Backend API (38 routes) | frozen with app version | [main.py](../app/backend/main.py), [routers/](../app/backend/routers/) | [test_api_route_coverage.py](../tests/test_api_route_coverage.py) |
+| Backend API (39 routes) | frozen with app version | [main.py](../app/backend/main.py), [routers/](../app/backend/routers/) | [test_api_route_coverage.py](../tests/test_api_route_coverage.py) |
 | SSE streaming | frozen with app version | [jobs_api.py](../app/backend/routers/jobs_api.py), [job_runtime.py](../app/backend/job_runtime.py) | [test_backend_sse.py](../tests/test_backend_sse.py) |
 | Trash batches | frozen with app version | [trash.py](../scripts/trash.py) | [test_trash.py](../tests/test_trash.py), [test_backend_dataset_delete.py](../tests/test_backend_dataset_delete.py) |
 | Naming rules | frozen with app version | [naming.py](../scripts/naming.py), [naming.ts](../app/web/src/lib/naming.ts) | [test_naming_parity.py](../tests/test_naming_parity.py) |

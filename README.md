@@ -68,10 +68,13 @@ checklist is in **Settings > Setup**.
 The navigation has **Datasets**, **Download**, **Train**, **Jobs** and
 **Settings**.
 
-- **Import or download a dataset.** Use the **Download** tab when the
-  download component is included in your build, or import a folder into
-  the datasets folder: a dataset folder contains `img/` with images and a
-  matching `.txt` caption per image. The app creates `out/` for results.
+- **Import or download a dataset.** Use **New dataset** on the **Datasets**
+  tab to create an empty dataset folder (`img/` and `out/`) and open it so
+  you can add your own images and matching `.txt` captions. The **Download**
+  tab imports from rule34.xxx when the download component is included in
+  your build; pick an existing dataset (to add more files to it) or type a
+  new name, enter the query and max files. When the download finishes, the
+  prep pipeline prepares unique frames into `img/` automatically.
   Dataset downloads use [rule34.xxx](https://rule34.xxx) and need **your
   own** API key and user ID; the app does not ship a shared key. To get
   them, sign in to rule34.xxx, open **Account > Options** (or
@@ -88,33 +91,35 @@ The navigation has **Datasets**, **Download**, **Train**, **Jobs** and
     Every tag must match; `-tag` excludes, `(cat~dog)` matches either,
     `*_hair` is a wildcard, and `user:name` filters by uploader. The
     `tags=` prefix is optional.
+  - Meta tags filter and sort posts: `score:>500` keeps posts above score
+    500, `sort:score` orders by score (highest first), `width:>=1024` sets
+    a minimum width and `id:>5000000` keeps newer uploads. Combine them with
+    normal tags, e.g. `1girl+blonde_hair+score:>500+sort:score`. The
+    Download tab shows the full syntax guide.
   - Commas separate independent searches: `tags=foo,tags=bar+baz`. A
     rule34.xxx listing URL also works as input.
-- **Prepare and validate.** Open the dataset to run prep stages (dedupe,
-  extract -> cluster -> materialize for video/GIF sources, crop sweep, and
-  enhance when the enhance component is included), edit captions, inspect
-  storage and run cleanups. **Validate** the dataset; training needs a
-  valid validation marker, and editing or moving the dataset makes it
-  stale until you validate again.
-- **Train.** On **Train**, pick the dataset and type (character, style or
-  concept), add sequential stages with their own extra-step/LR settings
-  and per-stage optimizer/scheduler choices (stage 2 continues the same LoRA
-  from stage 1 with its optimizer state); to append an Automagic5 finishing
-  pass, add a later stage that selects `automagic5`. The form fills in the
-  recommended step budget and learning rate, suggests a batch size for the
-  dataset's image count, and includes a visible training guide covering
-  optimizer choice, the finishing pass and batch size by image count; save
-  named presets and preview the plan. Learning rates must stay between
-  0.00001 and 0.001. Start is blocked until the dataset is validated and the
-  environment and base models are ready. Only one training job runs at a
-  time.
-- **Monitor.** The **Jobs** tab shows live logs, step/loss/LR progress and
-  progress for downloads, lets you cancel, and keeps job history across
-  restarts. A failed out-of-memory run offers a retry with half the batch
-  size.
+- **Prepare and validate.** Open a dataset to view its images and edit
+  captions. Use **Open folder** to manage image files yourself (the app
+  also shows the grid and caption editor). **Validate** the dataset;
+  training needs a valid validation marker, and editing or moving the
+  dataset makes it stale until you validate again. Prep stages from earlier
+  versions (dedupe, crop sweep, enhance) remain available through the CLI
+  scripts; the post-download pipeline still runs automatically.
+- **Train.** On **Train**, pick the dataset, type (character, style or
+  concept) and an optional LoRA name. Batch size is picked automatically
+  from the dataset image count. The recommended plan is an AdamW cosine
+  base stage with warmup steps set to 2% of that stage, followed by a
+  50-step Automagic5 finishing pass; learning rates and the step budget are
+  filled in for you (learning rates must stay between 0.00001 and 0.001).
+  Start is blocked until the dataset is validated and the environment and
+  base models are ready. Only one training job runs at a time.
+- **Monitor.** The **Jobs** tab shows each job's progress, stage, short
+  failure hint, and buttons for **Open folder**, **Cancel** and (after an
+  out-of-memory failure) retrying with a smaller batch size. Job history is
+  kept across restarts.
 - **Find results.** Final models, training charts and training configs are
-  in the dataset's `out/` folder and listed on the dataset page; use Open
-  folder there.
+  written to the dataset's `out/` folder; use **Open folder** on the Jobs
+  row or the dataset page.
 - **Settings > About.** Shows the app version and license facts, checks
   for a newer release (the check only opens the release page; updates are
   installed by running the new installer), and exports a diagnostics
