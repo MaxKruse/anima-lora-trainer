@@ -77,6 +77,9 @@ jobs:
         working-directory: app/web
         run: bun test ./src
 
+      - name: Prepare optional sidecar resource directory
+        run: New-Item -ItemType Directory -Force -Path app/bin | Out-Null
+
       - name: Test desktop shell
         working-directory: app/desktop/src-tauri
         run: cargo test
