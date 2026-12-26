@@ -1,6 +1,7 @@
 use super::{
-    app_data_dir, default_root, file_sha256, find_uv_in, jobs_have_active, pick_root,
-    resolve_dataset_dir, write_sync_stamp, RootSource,
+    app_data_dir, backend_url_uncached, default_root, file_sha256, find_uv_in,
+    jobs_have_active, pick_root, resolve_dataset_dir, write_sync_stamp, RootSource,
+    BACKEND_URL,
 };
 use std::path::PathBuf;
 
@@ -25,6 +26,15 @@ fn app_data_dir_is_anima_studio_under_local_appdata() {
 #[test]
 fn app_data_dir_requires_local_appdata() {
     assert_eq!(app_data_dir(None), None);
+}
+
+#[test]
+fn backend_url_uncached_adds_a_numeric_query() {
+    let url = backend_url_uncached();
+    assert!(url.starts_with(BACKEND_URL));
+    let query = url[BACKEND_URL.len()..].strip_prefix("?v=").expect("query");
+    assert!(!query.is_empty());
+    assert!(query.chars().all(|c| c.is_ascii_digit()));
 }
 
 #[test]

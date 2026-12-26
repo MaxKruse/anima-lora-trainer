@@ -14,8 +14,6 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from fastapi.staticfiles import StaticFiles
-
 from app.backend import config
 from app.backend import jobs as jm
 from app.backend.config import FRONTEND_DIST, HOST, PORT
@@ -32,6 +30,7 @@ from app.backend.routers import (
     training,
 )
 from app.backend.stdio import force_utf8_stdio
+from app.backend.web_static import StudioStaticFiles
 
 # The desktop app launches without a console: piped stdio would fall back to
 # the locale codepage and crash on the CLI layer's glyphs (validate 500).
@@ -116,7 +115,9 @@ for area in (
     app.include_router(area, prefix="/api")
 
 if FRONTEND_DIST.is_dir():
-    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="static")
+    app.mount(
+        "/", StudioStaticFiles(directory=FRONTEND_DIST, html=True), name="static"
+    )
 else:
 
     @app.get("/")

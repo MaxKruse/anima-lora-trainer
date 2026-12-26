@@ -12,6 +12,17 @@ use crate::health;
 pub(crate) const BACKEND_HOST: &str = "127.0.0.1";
 pub(crate) const BACKEND_PORT: u16 = 10200;
 pub(crate) const BACKEND_URL: &str = "http://127.0.0.1:10200/";
+
+/// Backend URL with a per-launch query parameter: a fresh document URL makes
+/// WebView2 fetch the current index.html instead of replaying a heuristically
+/// cached older page after an in-place upgrade.
+pub(crate) fn backend_url_uncached() -> String {
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis())
+        .unwrap_or(0);
+    format!("{BACKEND_URL}?v={millis}")
+}
 /// Health probe timeout. On Windows an unbound loopback port can take about
 /// two seconds to refuse a connection; a shorter timeout would misclassify
 /// "nothing is listening" as a hung foreign listener and block startup.

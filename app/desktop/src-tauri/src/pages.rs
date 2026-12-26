@@ -5,11 +5,14 @@ use std::path::Path;
 use tauri::Manager;
 
 use crate::health::AnimaIdentity;
-use crate::runtime::BACKEND_URL;
+use crate::runtime::backend_url_uncached;
 
 pub(crate) fn navigate_to_app(app: &tauri::AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.eval(&format!("window.location.href = '{BACKEND_URL}'"));
+        let _ = win.eval(&format!(
+            "window.location.href = '{}'",
+            backend_url_uncached()
+        ));
     }
 }
 
@@ -222,7 +225,7 @@ This window
         this_root = this_root,
         this_data = this_data,
         retry = RETRY_ONCLICK,
-        backend_url = BACKEND_URL,
+        backend_url = backend_url_uncached(),
     )
 }
 
@@ -252,6 +255,7 @@ fn port_conflict_html(detail: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::runtime::BACKEND_URL;
 
     fn identity(root: &str, data: &str, version: &str, pid: u32) -> AnimaIdentity {
         AnimaIdentity {
@@ -279,6 +283,7 @@ mod tests {
         assert!(html.contains("Use existing backend"));
         assert!(html.contains("invoke('retry_backend')"));
         assert!(html.contains(BACKEND_URL));
+        assert!(html.contains(&format!("{BACKEND_URL}?v=")));
     }
 
     #[test]

@@ -5,6 +5,11 @@ Run from the repo root:
 
     uv run --with fastapi --with uvicorn -m app.backend.main
 
+The static mount (`app/backend/web_static.py`) sends `Cache-Control: no-store`
+for the HTML shell so an in-place upgrade never replays the previous
+`index.html` (and its old hashed assets) from WebView2's cache. Hashed
+`assets/` keep their default cache headers.
+
 The frozen 1.0 contracts (data layout, schema versions, CLI flags, API/SSE
 shapes, trash batches) are in
 [../../docs/contracts.md](../../docs/contracts.md); user-facing limits are
@@ -374,8 +379,8 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
 - `GET/PUT /api/presets` - backend-owned training presets (0.13): PUT
   replaces the whole list (strict shape, 422s; duplicate names, 400s),
   stored at `<data base>/presets.json` with `schema_version: 1` (the API
-  shape stays `{"presets": [...]}`). The frontend migrates a
-  localStorage stash once.
+  shape stays `{"presets": [...]}`). The frontend no longer exposes presets
+  or migrates a localStorage stash.
 - `POST /api/diagnostics/export` - the support bundle (0.13): facts,
   redacted config, recent backend logs, newest job records + log tails
   under `<data>/diagnostics/`; datasets/images/captions/weights never

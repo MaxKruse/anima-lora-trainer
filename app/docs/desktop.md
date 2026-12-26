@@ -58,7 +58,10 @@ already created with `CREATE_NO_WINDOW`.
    the child just spawned (same runtime root and handed-over data dir, so a
    listener that grabs the port after the probe is not adopted by accident).
    Child exit is detected via the shell event stream closing. Then navigate
-   the window to `http://127.0.0.1:10200`.
+   the window to `http://127.0.0.1:10200/?v=<launch timestamp>` so the
+   WebView2 cache cannot replay the previous UI after an in-place upgrade
+   (`runtime::backend_url_uncached`). The backend also serves the HTML shell
+   with `Cache-Control: no-store`.
    The backend child receives `ANIMA_DATASETS_DIR` (resolved from
    `config.json`, created if absent), `ANIMA_DATA_DIR` (the app data root -
    the backend resolves the models directory from it, settings first; the
