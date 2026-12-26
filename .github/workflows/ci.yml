@@ -38,6 +38,8 @@ jobs:
 
       - name: Setup uv
         uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: false
 
       - name: Setup bun
         uses: oven-sh/setup-bun@v2
