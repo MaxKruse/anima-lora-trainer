@@ -1,8 +1,6 @@
 import type { JobView } from "../api";
 import { formatBytes } from "./setup";
 
-export type JobStatusTone = "active" | "ok" | "warn" | "danger";
-
 /** Parsed progress of a base model download (mirrors job_progress.py). */
 export interface JobProgress {
   label: string;
@@ -12,7 +10,7 @@ export interface JobProgress {
   percent: number | null;
 }
 
-/** Collapsed-row progress summary: numeric percent or an indeterminate bar. */
+/** Row progress summary: numeric percent or an indeterminate bar. */
 export interface JobProgressInfo {
   percent: number | null;
   indeterminate: boolean;
@@ -22,30 +20,16 @@ export interface JobProgressInfo {
 /** Job rows rendered per page; "Show more jobs" adds one page. */
 export const JOB_PAGE_SIZE = 50;
 
-/** Index of `id` in the newest-first job list, or -1. */
-export function jobIndex(jobs: JobView[], id: string | null): number {
-  if (id === null) return -1;
-  return jobs.findIndex((job) => job.id === id);
-}
-
-/**
- * Rows to render for `total` jobs when `shown` was requested: whole pages,
- * at least one page, extended to cover `requiredIndex` (the open job) so an
- * expanded history row is never hidden by pagination, clamped to total.
- */
+/** Rows to render for `total` jobs: whole pages, at least one, clamped. */
 export function jobWindowSize(
   total: number,
   shown: number,
-  requiredIndex = -1,
   pageSize = JOB_PAGE_SIZE,
 ): number {
   const safeTotal = Math.max(0, Math.floor(total));
   const safePage = Math.max(1, Math.floor(pageSize));
   const safeShown = Math.max(0, Math.floor(shown));
-  let count = Math.max(1, Math.ceil(safeShown / safePage)) * safePage;
-  if (requiredIndex >= count) {
-    count = (Math.floor(requiredIndex / safePage) + 1) * safePage;
-  }
+  const count = Math.max(1, Math.ceil(safeShown / safePage)) * safePage;
   return Math.min(safeTotal, count);
 }
 
@@ -54,52 +38,6 @@ export const isActiveStatus = (status: string): boolean =>
 
 export const isTerminalStatus = (status: string): boolean =>
   status === "completed" || status === "failed" || status === "cancelled";
-
-export function appendLogLines(
-  prev: string[],
-  lines: string[],
-  cap = 600,
-): string[] {
-  if (lines.length === 0) return prev;
-  const next = prev.concat(lines);
-  return next.length > cap ? next.slice(-cap) : next;
-}
-
-export function appendLogLine(prev: string[], line: string, cap = 600): string[] {
-  return appendLogLines(prev, [line], cap);
-}
-
-/** Status snapshot events may omit curves (sent every 4th tick); keep them. */
-export function mergeJobView(prev: JobView, view: JobView): JobView {
-  return {
-    ...view,
-    loss: view.loss.length > 0 ? view.loss : prev.loss,
-    lr: view.lr.length > 0 ? view.lr : prev.lr,
-  };
-}
-
-/**
- * SSE events carry their server seq as event id. A reconnect can replay
- * events the client already applied; those must not duplicate log lines.
- */
-export function classifyEventId(
-  lastSeq: number,
-  eventId: string,
-): { accept: boolean; seq: number } {
-  if (!eventId) return { accept: true, seq: lastSeq };
-  const seq = Number(eventId);
-  if (!Number.isFinite(seq)) return { accept: true, seq: lastSeq };
-  return { accept: seq > lastSeq, seq: Math.max(lastSeq, seq) };
-}
-
-const STREAM_RETRY_DELAYS = [500, 1000, 2000, 5000];
-
-/** Bounded reconnect backoff for a dropped job SSE stream (milliseconds). */
-export function streamReconnectDelay(attempt: number): number {
-  if (!Number.isFinite(attempt) || attempt < 0) return STREAM_RETRY_DELAYS[0];
-  const index = Math.min(Math.floor(attempt), STREAM_RETRY_DELAYS.length - 1);
-  return STREAM_RETRY_DELAYS[index];
-}
 
 export interface FinishedJobToast {
   id: string;
@@ -167,10 +105,9 @@ export function lowerBatchSize(job: JobView): number | null {
 }
 
 /**
- * A short, actionable hint for the common failure shapes (0.13): the
- * raw error tail stays visible underneath. Order matters - the most
- * specific match wins; a download's own failures get the generic retry
- * hint last.
+ * A short, actionable hint for the common failure shapes. Order matters:
+ * the most specific match wins; a download's own failures get the generic
+ * retry hint last.
  */
 export function errorHint(kind: string, error: string | null): string | null {
   if (!error) return null;
@@ -194,8 +131,8 @@ export function errorHint(kind: string, error: string | null): string | null {
 }
 
 /**
- * Body copy for the cancel confirmation dialog (0.15): what stopping this
- * kind of job does to temporary output and to work already completed.
+ * Body copy for the cancel confirmation dialog: what stopping this kind of
+ * job does to temporary output and to work already completed.
  */
 export function cancelJobCopy(job: JobView): string {
   switch (job.kind) {
@@ -241,7 +178,7 @@ export function cancelConfirmTitle(job: JobView): string {
   }
 }
 
-/** Short stage label for the collapsed job row. */
+/** Short stage label for the job row. */
 export function jobStageLabel(job: JobView): string {
   if (job.kind === "prep" && job.chain && job.chain.stages.length > 0) {
     const last = job.chain.stages.length - 1;

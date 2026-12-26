@@ -7,8 +7,6 @@ import {
   ErrorBox,
   LoadingState,
 } from "../components/Feedback";
-import JobLog from "../components/JobLog";
-import Sparkline from "../components/Sparkline";
 import { readableError } from "../lib/errors";
 import {
   JOB_PAGE_SIZE,
@@ -20,22 +18,14 @@ import {
   isOomError,
   isTerminalStatus,
   jobFailureReason,
-  jobIndex,
   jobProgress,
   jobStageLabel,
   jobWindowSize,
   lowerBatchSize,
 } from "../lib/jobs";
-import { useJobStream } from "../lib/useJobStream";
 import { usePolling } from "../lib/usePolling";
 
-export default function Jobs({
-  openJob,
-  onOpenChange,
-}: {
-  openJob: string | null;
-  onOpenChange: (id: string | null) => void;
-}) {
+export default function Jobs() {
   const [jobs, setJobs] = useState<JobView[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [shown, setShown] = useState(JOB_PAGE_SIZE);
@@ -60,25 +50,15 @@ export default function Jobs({
       </EmptyState>
     );
 
-  const windowSize = jobWindowSize(
-    jobs.length,
-    shown,
-    jobIndex(jobs, openJob),
-  );
+  const windowSize = jobWindowSize(jobs.length, shown);
   const visibleJobs = jobs.slice(0, windowSize);
   const remaining = jobs.length - windowSize;
 
   return (
     <div className="space-y-2">
       {error && <ErrorBanner message={error} />}
-      {visibleJobs.map((j) => (
-        <JobRow
-          key={j.id}
-          job={j}
-          open={openJob === j.id}
-          onToggle={() => onOpenChange(openJob === j.id ? null : j.id)}
-          onOpenJob={onOpenChange}
-        />
+      {visibleJobs.map((job) => (
+        <JobRow key={job.id} job={job} />
       ))}
       {remaining > 0 && (
         <button
@@ -123,141 +103,38 @@ function statusDotClass(status: string): string {
   }
 }
 
-function JobRow({
-  job,
-  open,
-  onToggle,
-  onOpenJob,
-}: {
-  job: JobView;
-  open: boolean;
-  onToggle: () => void;
-  onOpenJob: (id: string) => void;
-}) {
-  const active = job.runs[0] ?? null;
-  const running = isActiveStatus(job.status);
-  const elapsed = formatDuration(
-    (job.finished_at ?? Date.now() / 1000) - job.started_at,
-  );
-  const stage = jobStageLabel(job);
-  const failure = jobFailureReason(job);
-  const progress = jobProgress(job);
-  const progressText =
-    progress.percent !== null && progress.detail
-      ? `${progress.percent}% · ${progress.detail}`
-      : progress.detail;
+const folderTarget = (kind: string): string | undefined =>
+  kind === "train" ? "out" : undefined;
 
-  return (
-    <div className="panel overflow-hidden">
-      <button
-        className="flex w-full cursor-pointer items-center gap-3 p-3 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"
-        onClick={onToggle}
-        aria-expanded={open}
-      >
-        <span
-          className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass(job.status)}`}
-        />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-sm">
-            {job.label}
-            {job.disk_job && (
-              <span className="ml-2 text-xs text-muted">
-                {job.kind === "train"
-                  ? "(interrupted - start the same dataset + name on the Train tab to resume)"
-                  : "(interrupted - cannot resume)"}
-              </span>
-            )}
-          </span>
-          <span className="block text-xs text-muted">
-            {job.dataset} · {new Date(job.started_at * 1000).toLocaleTimeString()} ·{" "}
-            {elapsed}
-            {stage ? ` · ${stage}` : ""}
-            {active && running
-              ? ` · ${active.step}/${active.total}${
-                  active.phase_count > 1
-                    ? ` (stage ${active.phase + 1}/${active.phase_count})`
-                    : ""
-                }`
-              : ""}
-            {job.runs.length > 1
-              ? ` · ${job.runs.filter((r) => r.status === "completed").length}/${job.runs.length} runs done`
-              : ""}
-          </span>
-          {failure && (
-            <span
-              className="block truncate text-xs text-danger"
-              title={failure}
-            >
-              {failure}
-            </span>
-          )}
-        </span>
-        {running && (
-          <div className="w-40 shrink-0">
-            <div
-              className="h-1.5 w-full overflow-hidden rounded bg-track"
-              role="progressbar"
-              aria-label={`${job.label} progress`}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={progress.percent ?? undefined}
-              aria-valuetext={progressText ?? undefined}
-            >
-              {progress.indeterminate ? (
-                <div className="progress-indeterminate h-full rounded bg-accent" />
-              ) : (
-                <div
-                  className="h-full bg-accent"
-                  style={{ width: `${progress.percent ?? 0}%` }}
-                />
-              )}
-            </div>
-            {progressText && (
-              <div
-                className="mt-1 truncate text-[11px] text-muted"
-                title={progressText}
-              >
-                {progressText}
-              </div>
-            )}
-          </div>
-        )}
-        <span className={"chip shrink-0 " + statusTextClass(job.status)}>
-          {job.status}
-        </span>
-        <span className="shrink-0 text-xs text-muted" aria-hidden="true">
-          {open ? "▴" : "▾"}
-        </span>
-      </button>
-      {open && <JobDetail job={job} onOpenJob={onOpenJob} />}
-    </div>
-  );
-}
-
-function JobDetail({
-  job,
-  onOpenJob,
-}: {
-  job: JobView;
-  onOpenJob: (id: string) => void;
-}) {
-  const { live, logs, streamClosed } = useJobStream(job);
+function JobRow({ job }: { job: JobView }) {
   const [cancelMsg, setCancelMsg] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [retrying, setRetrying] = useState(false);
-  const [retryError, setRetryError] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
-  const running = isActiveStatus(live.status);
-  const hint = errorHint(live.kind, live.error);
-  const retryBatch = isOomError(live.error) ? lowerBatchSize(live) : null;
-  const progress = jobProgress(live);
+  const running = isActiveStatus(job.status);
+  const elapsed = formatDuration(
+    ((job.finished_at ?? now / 1000) as number) - job.started_at,
+  );
+  const stage = jobStageLabel(job);
+  const failure = jobFailureReason(job);
+  const hint = errorHint(job.kind, job.error);
+  const progress = jobProgress(job);
+  const activeRun =
+    job.runs.find((run) => run.status === "running") ?? job.runs[0] ?? null;
+  const trainStep =
+    job.kind === "train" && activeRun && activeRun.total > 0
+      ? `${activeRun.step}/${activeRun.total} steps`
+      : null;
   const progressText =
     progress.percent !== null && progress.detail
       ? `${progress.percent}% · ${progress.detail}`
-      : progress.detail;
+      : progress.percent !== null && trainStep
+        ? `${progress.percent}% · ${trainStep}`
+        : trainStep ?? progress.detail;
+  const retryBatch = isOomError(job.error) ? lowerBatchSize(job) : null;
 
   useEffect(() => {
     if (!running) return;
@@ -266,11 +143,11 @@ function JobDetail({
   }, [running]);
 
   useEffect(() => {
-    if (isTerminalStatus(live.status)) {
+    if (isTerminalStatus(job.status)) {
       setCancelling(false);
       setConfirmCancel(false);
     }
-  }, [live.status]);
+  }, [job.status]);
 
   const cancel = async () => {
     if (cancelling) return;
@@ -288,75 +165,83 @@ function JobDetail({
   const retryLower = async () => {
     if (retrying) return;
     setRetrying(true);
-    setRetryError(null);
+    setActionError(null);
     try {
-      const result = await api.retryLowerBatch(live.id);
-      onOpenJob(result.job_id);
+      await api.retryLowerBatch(job.id);
     } catch (e) {
-      setRetryError(readableError(e));
+      setActionError(readableError(e));
     } finally {
       setRetrying(false);
     }
   };
 
-  const copyLog = async () => {
+  const openFolder = async () => {
+    setActionError(null);
     try {
-      await navigator.clipboard.writeText(logs.join("\n"));
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      await api.openFolder(job.dataset, folderTarget(job.kind));
     } catch (e) {
-      setCancelMsg(readableError(e));
+      setActionError(readableError(e));
     }
   };
 
-  const elapsed = formatDuration(
-    ((live.finished_at ?? now / 1000) as number) - live.started_at,
-  );
-
   return (
-    <div className="max-h-[80vh] overflow-y-auto border-t border-border p-3">
+    <div className="panel p-3">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-xs text-muted">
-          started {new Date(live.started_at * 1000).toLocaleString()} · elapsed {elapsed}
-        </span>
-        {progressText && (
-          <span className="text-xs text-muted" title={progressText}>
-            {progressText}
-          </span>
-        )}
-        {live.runs.map((r) => {
-          const p = r.total > 0 ? Math.min(100, (r.step / r.total) * 100) : 0;
-          return (
-            <div key={r.name} className="w-64">
-              <div className="flex justify-between text-xs">
-                <span className="truncate font-mono">{r.name}</span>
-                <span className={statusTextClass(r.status)}>
-                  {r.status}
-                  {r.phase_count > 1
-                    ? ` · stage ${r.phase + 1}/${r.phase_count}`
-                    : ""}
-                </span>
-              </div>
-              <div className="mt-1 h-1.5 w-full overflow-hidden rounded bg-track">
-                <div
-                  className={`h-full ${statusDotClass(r.status)}`}
-                  style={{ width: `${p}%` }}
-                />
-              </div>
-              <div className="mt-0.5 text-[11px] text-muted">
-                {r.step}/{r.total}
-                {r.avg_loss != null ? ` · loss ${r.avg_loss.toFixed(5)}` : ""}
-              </div>
+        <span
+          className={`h-2.5 w-2.5 shrink-0 rounded-full ${statusDotClass(job.status)}`}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm">
+            {job.label}
+            {job.disk_job && (
+              <span className="ml-2 text-xs text-muted">
+                {job.kind === "train"
+                  ? "(interrupted - start the same dataset + name on the Train tab to resume)"
+                  : "(interrupted - cannot resume)"}
+              </span>
+            )}
+          </div>
+          <div className="block text-xs text-muted">
+            {job.dataset && `${job.dataset} · `}
+            {new Date(job.started_at * 1000).toLocaleTimeString()} · {elapsed}
+            {stage ? ` · ${stage}` : ""}
+          </div>
+          {failure && (
+            <div className="mt-0.5 text-xs text-danger" title={failure}>
+              {failure}
             </div>
-          );
-        })}
-        <div className="ml-auto flex items-center gap-2">
-          {cancelMsg && (
-            <span className="text-xs text-warn" role="status">
-              {cancelMsg}
-            </span>
           )}
-          {running && !live.disk_job && (
+          {hint && <div className="mt-0.5 text-xs text-warn">{hint}</div>}
+          {actionError && (
+            <div className="mt-0.5 text-xs text-danger" role="alert">
+              {actionError}
+            </div>
+          )}
+          {cancelMsg && (
+            <div className="mt-0.5 text-xs text-warn" role="status">
+              {cancelMsg}
+            </div>
+          )}
+        </div>
+        <span className={"chip shrink-0 " + statusTextClass(job.status)}>
+          {job.status}
+        </span>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {job.dataset && (
+            <button className="btn btn-sm" onClick={() => void openFolder()}>
+              Open folder
+            </button>
+          )}
+          {retryBatch !== null && (
+            <button
+              className="btn btn-sm btn-primary"
+              onClick={() => void retryLower()}
+              disabled={retrying}
+            >
+              {retrying ? "Retrying…" : `Retry with batch size ${retryBatch}`}
+            </button>
+          )}
+          {running && !job.disk_job && (
             <button
               className="btn btn-sm btn-danger"
               onClick={() => setConfirmCancel(true)}
@@ -367,80 +252,45 @@ function JobDetail({
           )}
         </div>
       </div>
+      {running && (
+        <div className="mt-2">
+          <div
+            className="h-1.5 w-full overflow-hidden rounded bg-track"
+            role="progressbar"
+            aria-label={`${job.label} progress`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress.percent ?? undefined}
+            aria-valuetext={progressText ?? undefined}
+          >
+            {progress.indeterminate ? (
+              <div className="progress-indeterminate h-full rounded bg-accent" />
+            ) : (
+              <div
+                className="h-full bg-accent"
+                style={{ width: `${progress.percent ?? 0}%` }}
+              />
+            )}
+          </div>
+          {progressText && (
+            <div className="mt-1 truncate text-[11px] text-muted" title={progressText}>
+              {progressText}
+            </div>
+          )}
+        </div>
+      )}
       {confirmCancel && (
         <ConfirmDialog
-          title={cancelConfirmTitle(live)}
+          title={cancelConfirmTitle(job)}
           confirmLabel="Cancel job"
           cancelLabel="Keep running"
           danger
           onConfirm={() => void cancel()}
           onCancel={() => setConfirmCancel(false)}
         >
-          <p>{cancelJobCopy(live)}</p>
+          <p>{cancelJobCopy(job)}</p>
         </ConfirmDialog>
       )}
-
-      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
-        <div className="flex flex-col gap-3">
-          {/* Curves only exist for live training jobs; disk jobs and
-              sidecars (download/prep) have no loss/LR stream. */}
-          {live.kind === "train" && !live.disk_job && (
-            <>
-              <div className="panel p-3">
-                <div className="label">Loss (current stage)</div>
-                <div className="mt-2">
-                  <Sparkline points={live.loss} />
-                </div>
-              </div>
-              <div className="panel p-3">
-                <div className="label">LR (current stage)</div>
-                <div className="mt-2">
-                  <Sparkline
-                    points={live.lr}
-                    stroke="var(--color-warn)"
-                    format={(v) => v.toPrecision(3)}
-                    emptyText="lr curve appears after the first steps"
-                  />
-                </div>
-              </div>
-            </>
-          )}
-          {live.error && (
-            <div className="panel p-3">
-              <div className="label">Error</div>
-              {hint && (
-                <p className="mt-1 text-xs text-warn">{hint}</p>
-              )}
-              {retryBatch !== null && (
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <button
-                    className="btn btn-sm btn-primary"
-                    onClick={() => void retryLower()}
-                    disabled={retrying}
-                  >
-                    Retry with batch size {retryBatch}
-                  </button>
-                  {retryError && (
-                    <span className="text-xs text-danger" role="alert">
-                      {retryError}
-                    </span>
-                  )}
-                </div>
-              )}
-              <pre className="mt-2 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-xs text-danger">
-                {live.error}
-              </pre>
-            </div>
-          )}
-        </div>
-        <JobLog
-          logs={logs}
-          streamClosed={streamClosed}
-          disconnected={streamClosed && !isTerminalStatus(live.status)}
-          copied={copied}
-          onCopy={() => void copyLog()}
-        />
-      </div>
     </div>
   );
 }

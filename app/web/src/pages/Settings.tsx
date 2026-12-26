@@ -21,7 +21,6 @@ import {
 } from "../lib/rule34";
 import { checkTone, formatBytes, missingModelKeys } from "../lib/setup";
 
-const QUERY_MODES: QueryMode[] = ["auto", "user", "query", "file"];
 const TRAIN_TYPES: TrainTypeSetting[] = ["character", "style", "concept"];
 
 interface FormState {
@@ -328,16 +327,6 @@ export default function Settings({
       <section className="panel space-y-3 p-4">
         <h2 className="text-sm font-semibold">Download defaults</h2>
         <div className="grid grid-cols-2 gap-3">
-          <NumField
-            label="rate (files/min)"
-            value={form.rate_limit}
-            onChange={(v) => setForm((f) => f && { ...f, rate_limit: v })}
-          />
-          <NumField
-            label="max files"
-            value={form.max_files}
-            onChange={(v) => setForm((f) => f && { ...f, max_files: v })}
-          />
           <TextField
             label="rule34 API key"
             type="password"
@@ -379,39 +368,20 @@ export default function Settings({
           </p>
           <p>
             rule34.xxx allows one API key per account and 60 requests per 60
-            seconds. Keep the download rate at or below 60; the default rate
-            of 60/min leaves headroom under the limit.
-          </p>
-        </div>
-        <div>
-          <SelectField
-            label="default query mode"
-            value={form.query_mode}
-            options={QUERY_MODES.map((mode) => ({ value: mode, label: mode }))}
-            onChange={(mode) => setForm((f) => f && { ...f, query_mode: mode })}
-          />
-          <p className="mt-1 text-xs text-muted">
-            Guides the query input on the Download page (the downloader still
-            auto-detects usernames, queries and file lists).
+            seconds. Downloads are rate-limited automatically to stay within
+            that limit.
           </p>
         </div>
       </section>
 
       <section className="panel space-y-3 p-4">
         <h2 className="text-sm font-semibold">Training defaults</h2>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <SelectField
-              label="default type"
-              value={form.default_type}
-              options={TRAIN_TYPES.map((t) => ({ value: t, label: t }))}
-              onChange={(t) => setForm((f) => f && { ...f, default_type: t })}
-            />
-          </div>
-          <NumField
-            label="default batch size"
-            value={form.default_batch_size}
-            onChange={(v) => setForm((f) => f && { ...f, default_batch_size: v })}
+        <div className="max-w-xs">
+          <SelectField
+            label="default type"
+            value={form.default_type}
+            options={TRAIN_TYPES.map((t) => ({ value: t, label: t }))}
+            onChange={(t) => setForm((f) => f && { ...f, default_type: t })}
           />
         </div>
         <div className="grid grid-cols-3 gap-3">
@@ -439,7 +409,7 @@ export default function Settings({
         </div>
         <p className="text-xs text-muted">
           Default step budgets at batch size 4; other batch sizes scale
-          automatically. Stages that set their own steps still win.
+          automatically. Batch size is picked automatically from the dataset.
         </p>
       </section>
 

@@ -1,6 +1,5 @@
 import { ApiError } from "./lib/errors";
 import type { JobProgress } from "./lib/jobs";
-import type { TrainPreset } from "./lib/train";
 import type { UpdateCheckView } from "./lib/update";
 export type { JobProgress };
 export type { UpdateCheckView };
@@ -89,16 +88,6 @@ async function post<T>(path: string, body: unknown): Promise<T> {
 async function put<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`/api${path}`, {
     method: "PUT",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  if (!res.ok) throw new ApiError(res.status, await res.text());
-  return res.json() as Promise<T>;
-}
-
-async function del<T>(path: string, body: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
-    method: "DELETE",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
   });
@@ -235,15 +224,6 @@ export interface DownloadRequest {
   dryrun?: boolean;
 }
 
-export interface PrepRequest {
-  dataset: string;
-  stages: string[];
-  dedupe_target?: "downloads" | "img";
-  dedupe_apply?: boolean;
-  cluster_target?: number;
-  seed?: number;
-}
-
 // Optional sidecar capabilities (0.14): the backend is the source of truth
 // for whether this build includes the download/enhance sidecars.
 export type SidecarComponent = "download" | "enhance";
@@ -357,93 +337,10 @@ export interface AboutView {
   licenses: AboutLicenses;
 }
 
-// ── Storage, cleanup and dataset lifecycle (0.12) ────────────────────────
-
-export interface AreaStats {
-  bytes: number;
-  files: number;
-}
-
-export interface StorageAreas {
-  img: AreaStats | null;
-  downloads: AreaStats | null;
-  out_results: AreaStats | null;
-  out_work: AreaStats | null;
-  scratch: AreaStats | null;
-  trash: AreaStats | null;
-}
-
-export interface StorageView {
-  areas: StorageAreas;
-  /** The crop-sweep originals in .scratch/fullres (the restore path). */
-  originals: AreaStats | null;
-  total_bytes: number;
-  disk_free_bytes: number;
-}
-
-export type CleanupTarget =
-  | "downloads"
-  | "scratch"
-  | "checkpoints"
-  | "work"
-  | "all-work";
-
-export interface CleanupRun {
-  dir: string;
-  status: string | null;
-  finished: boolean;
-  bytes: number;
-  files: number;
-}
-
-export interface CleanupPlan {
-  target: CleanupTarget;
-  exists: boolean;
-  files: number;
-  bytes: number;
-  warnings: string[];
-  blocked: string | null;
-  /** Per-run work dirs (work / all-work targets only). */
-  runs: CleanupRun[] | null;
-}
-
-export interface CleanupResult {
-  target: CleanupTarget;
-  freed_bytes: number;
-  files_removed: number;
-}
-
-export interface DeletePlan {
-  name: string;
-  bytes: number;
-  areas: StorageAreas;
-  disk_free_bytes: number;
-  /** Job records referencing the dataset; they are dropped with it. */
-  jobs: number;
-  blocked: string | null;
-  trash_dir: string;
-}
-
-export interface DeleteResult {
-  deleted: string;
-  trash_dir: string;
-  bytes: number;
-  jobs_removed: number;
-}
-
-export interface DedupePlan {
-  drops: number;
-  bytes: number;
-  trash_dir: string;
-}
-
-export interface RestoreResult {
-  restored: number;
-  trashed: number;
-}
-
 export const api = {
   datasets: () => get<Dataset[]>("/datasets"),
+  createDataset: (name: string) =>
+    post<Dataset>("/datasets", { name }),
   dataset: (name: string) => get<Dataset>(`/datasets/${encodeURIComponent(name)}`),
   datasetImages: (name: string) =>
     get<{ images: ImageEntry[] }>(`/datasets/${encodeURIComponent(name)}/images`),
@@ -490,44 +387,13 @@ export const api = {
       `/datasets/${encodeURIComponent(name)}/open${p ? `?p=${encodeURIComponent(p)}` : ""}`,
       {},
     ),
-  startPrep: (body: PrepRequest) =>
-    post<{ job_id: string; stages: string[] }>("/prep", body),
-  datasetStorage: (name: string) =>
-    get<StorageView>(`/datasets/${encodeURIComponent(name)}/storage`),
-  cleanupPlan: (name: string, target: CleanupTarget) =>
-    get<CleanupPlan>(
-      `/datasets/${encodeURIComponent(name)}/cleanup-plan?target=${encodeURIComponent(target)}`,
-    ),
-  runCleanup: (name: string, target: CleanupTarget) =>
-    post<CleanupResult>(`/datasets/${encodeURIComponent(name)}/cleanup`, { target }),
-  deletePlan: (name: string) =>
-    get<DeletePlan>(`/datasets/${encodeURIComponent(name)}/delete-plan`),
-  deleteDataset: (name: string, confirmName: string) =>
-    del<DeleteResult>(`/datasets/${encodeURIComponent(name)}`, {
-      confirm_name: confirmName,
-    }),
-  restoreOriginals: (name: string) =>
-    post<RestoreResult>(`/datasets/${encodeURIComponent(name)}/restore-originals`, {}),
-  dedupePlan: (name: string, target: "downloads" | "img") =>
-    get<DedupePlan>(
-      `/datasets/${encodeURIComponent(name)}/dedupe-plan?target=${encodeURIComponent(target)}`,
-    ),
   jobs: () => get<JobView[]>("/jobs?include_curves=false"),
   cancelJob: (id: string) => post<{ cancelled: boolean }>(`/jobs/${encodeURIComponent(id)}/cancel`, {}),
   retryLowerBatch: (id: string) =>
     post<RetryLowerResult>(`/jobs/${encodeURIComponent(id)}/retry-lower`, {}),
-  jobLog: (id: string, tail?: number) =>
-    get<{ lines: string[]; source: string; missing?: boolean }>(
-      `/jobs/${encodeURIComponent(id)}/log${tail !== undefined ? `?tail=${tail}` : ""}`,
-    ),
   settings: () => get<SettingsView>("/settings"),
   saveSettings: (body: Partial<SettingsEffective>) =>
     put<SettingsView & { restart_required: string[] }>("/settings", body),
-  // Training presets live on the backend since 0.13 (localStorage was
-  // lost with the WebView profile); PUT replaces the whole list.
-  presets: () => get<{ presets: TrainPreset[] }>("/presets"),
-  savePresets: (presets: TrainPreset[]) =>
-    put<{ presets: TrainPreset[] }>("/presets", { presets }),
   preflight: () => get<PreflightView>("/preflight"),
   capabilities: () => get<Capabilities>("/capabilities"),
   exportDiagnostics: () =>
@@ -539,10 +405,6 @@ export const api = {
   about: () => get<AboutView>("/about"),
   updateCheck: () => get<UpdateCheckView>("/update-check"),
   openUrl: (url: string) => post<{ opened: string }>("/open-url", { url }),
-  jobStreamUrl: (id: string, after?: number) =>
-    after !== undefined
-      ? `/api/jobs/${encodeURIComponent(id)}/stream?after=${after}`
-      : `/api/jobs/${encodeURIComponent(id)}/stream`,
   // File URLs are assembled, not fetched: <img src> / <a href> consume them.
   fileUrl: (name: string, p: string) =>
     `/api/datasets/${encodeURIComponent(name)}/file?p=${encodeURIComponent(p)}`,

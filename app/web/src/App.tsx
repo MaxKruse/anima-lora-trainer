@@ -28,7 +28,6 @@ export default function App() {
   const [tab, setTab] = useState<Tab>("Datasets");
   const [view, setView] = useState<View>({ name: "datasets" });
   const [trainPreselect, setTrainPreselect] = useState<string | null>(null);
-  const [openJob, setOpenJob] = useState<string | null>(null);
   const [jobs, setJobs] = useState<JobView[]>([]);
   const [toasts, setToasts] = useState<FinishedJobToast[]>([]);
   const previousStatuses = useRef<Record<string, string>>({});
@@ -109,7 +108,6 @@ export default function App() {
           <button
             className="btn btn-sm ml-auto"
             onClick={() => {
-              setOpenJob(activeJobs[0].id);
               setTab("Jobs");
             }}
           >
@@ -127,18 +125,14 @@ export default function App() {
       <main className="flex-1 overflow-auto p-4">
         {tab === "Download" ? (
           <Download
-            onStarted={(jobId) => {
-              setOpenJob(jobId);
-              setTab("Jobs");
-            }}
+            onStarted={() => setTab("Jobs")}
             onOpenSettings={() => setTab("Settings")}
           />
         ) : tab === "Train" ? (
           <Train
             initialDataset={trainPreselect}
-            onStarted={(jobId) => {
+            onStarted={() => {
               setTrainPreselect(null);
-              setOpenJob(jobId);
               setTab("Jobs");
             }}
             onOpenDataset={(name) => {
@@ -149,14 +143,9 @@ export default function App() {
             onOpenSettings={() => setTab("Settings")}
           />
         ) : tab === "Jobs" ? (
-          <Jobs openJob={openJob} onOpenChange={setOpenJob} />
+          <Jobs />
         ) : tab === "Settings" ? (
-          <Settings
-            onStarted={(jobId) => {
-              setOpenJob(jobId);
-              setTab("Jobs");
-            }}
-          />
+          <Settings onStarted={() => setTab("Jobs")} />
         ) : view.name === "datasets" ? (
           <>
             {showSetup && (
@@ -199,10 +188,6 @@ export default function App() {
           <DatasetDetail
             name={view.dataset}
             onBack={() => setView({ name: "datasets" })}
-            onStarted={(jobId) => {
-              setOpenJob(jobId);
-              setTab("Jobs");
-            }}
             onTrain={() => {
               setTrainPreselect(view.dataset);
               setTab("Train");
@@ -221,7 +206,6 @@ export default function App() {
               key={toast.id}
               className="panel cursor-pointer p-3 text-left shadow-lg"
               onClick={() => {
-                setOpenJob(toast.id);
                 setTab("Jobs");
                 setToasts((current) => current.filter((item) => item.id !== toast.id));
               }}

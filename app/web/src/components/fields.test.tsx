@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { render, screen } from "@testing-library/react";
-import { Check, NumField, TextField } from "./fields";
+import { NumField, SelectField, TextField } from "./fields";
 
 describe("fields", () => {
   test("TextField and NumField associate labels through htmlFor and unique ids", () => {
@@ -27,10 +27,24 @@ describe("fields", () => {
     ).toBe("max files");
   });
 
-  test("Check wraps its checkbox in a label", () => {
-    render(<Check label="compile (triton)" checked={false} onChange={() => {}} />);
-    const checkbox = screen.getByLabelText("compile (triton)") as HTMLInputElement;
-    expect(checkbox.type).toBe("checkbox");
-    expect(checkbox.closest("label")).toBeTruthy();
+  test("SelectField associates its label and options", () => {
+    render(
+      <SelectField
+        label="Type"
+        value="character"
+        options={[
+          { value: "character", label: "character" },
+          { value: "style", label: "style" },
+        ]}
+        onChange={() => {}}
+      />,
+    );
+    const select = screen.getByLabelText("Type") as HTMLSelectElement;
+    expect(select.tagName).toBe("SELECT");
+    expect(select.options).toHaveLength(2);
+    expect(select.value).toBe("character");
+    expect(document.querySelector(`label[for="${select.id}"]`)?.textContent).toBe(
+      "Type",
+    );
   });
 });

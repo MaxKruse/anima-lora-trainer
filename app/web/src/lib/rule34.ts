@@ -30,7 +30,23 @@ export const RULE34_SEARCH_SYNTAX = [
   },
   {
     example: "-text",
-    text: "Exclude a tag; (cat~dog) matches either alternative; *_hair is a wildcard; user:uploader filters by uploader.",
+    text: "Exclude a tag. (cat~dog) matches either alternative, *_hair is a wildcard, user:uploader filters by uploader.",
+  },
+  {
+    example: "score:>500",
+    text: "Only posts with a score above 500. Comparisons >, >=, < and <= work too, e.g. score:>=250.",
+  },
+  {
+    example: "sort:score",
+    text: "Sort by score, highest first. sort:score:desc also works, and sort:random shuffles the results.",
+  },
+  {
+    example: "width:>=1024",
+    text: "Minimum image width (height:>=1024 works the same way).",
+  },
+  {
+    example: "id:>5000000",
+    text: "Only newer uploads above that post ID.",
   },
   {
     example: "tags=foo,tags=bar+baz",

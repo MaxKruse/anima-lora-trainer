@@ -3,17 +3,17 @@ import type {
   AboutView,
   Capabilities,
   Dataset,
+  DownloadRequest,
   ImageEntry,
+  JobView,
   ModelsHubView,
   ModelsView,
   PreflightView,
   SettingsEffective,
   SettingsView,
-  StorageView,
   TrainDefaults,
   UpdateCheckView,
 } from "../api";
-import type { TrainPreset } from "../lib/train";
 
 /** Fixtures for rendering pages without a backend. */
 export function sampleSettings(): SettingsView {
@@ -151,60 +151,11 @@ export function sampleDefaults(patch: Partial<TrainDefaults> = {}): TrainDefault
   };
 }
 
-export function sampleStorage(): StorageView {
-  return {
-    areas: {
-      img: null,
-      downloads: null,
-      out_results: null,
-      out_work: null,
-      scratch: null,
-      trash: null,
-    },
-    originals: null,
-    total_bytes: 0,
-    disk_free_bytes: 1000000,
-  };
-}
-
 export function sampleCapabilities(): Capabilities {
   return {
     sidecars: { download: true, enhance: true },
     missing: [],
     sidecars_dir: "C:/app/bin",
-  };
-}
-
-export function samplePreset(name: string): TrainPreset {
-  return {
-    name,
-    type: "character",
-    advanced: {
-      network_dim: "",
-      alpha: "",
-      batch_size: "4",
-      repeats: "",
-      rebalance: true,
-      vae_2d: true,
-      compile: false,
-      no_gradient_checkpointing: false,
-      no_cache_latents: false,
-    },
-    stages: [
-      {
-        id: 1,
-        max_steps: "",
-        learning_rate: "",
-        optimizer: "automagic3",
-        scheduler: "constant",
-        lr_warmup_steps: "",
-        lr_decay_steps: "",
-        lr_scheduler_num_cycles: "",
-        lr_scheduler_power: "",
-        lr_scheduler_timescale: "",
-        lr_scheduler_min_lr_ratio: "",
-      },
-    ],
   };
 }
 
@@ -244,9 +195,11 @@ export const fakeApi = {
     job_id: "job-model",
   })),
   datasets: mock(async (): Promise<Dataset[]> => [sampleDataset()]),
+  createDataset: mock(async (name: string): Promise<Dataset> =>
+    sampleDataset({ name, images: 0 }),
+  ),
   dataset: mock(async (_name: string): Promise<Dataset> => sampleDataset()),
   datasetImages: mock(async (_name: string) => ({ images: [] as ImageEntry[] })),
-  datasetStorage: mock(async (_name: string): Promise<StorageView> => sampleStorage()),
   datasetCaption: mock(
     async (
       _name: string,
@@ -263,22 +216,33 @@ export const fakeApi = {
       caption: caption.trim() === "" ? null : caption,
     }),
   ),
-  fileUrl: (name: string, path: string) =>
-    `/api/datasets/${encodeURIComponent(name)}/file?p=${encodeURIComponent(path)}`,
-  presets: mock(async (): Promise<{ presets: TrainPreset[] }> => ({
-    presets: [],
-  })),
-  savePresets: mock(
-    async (presets: TrainPreset[]): Promise<{ presets: TrainPreset[] }> => ({
-      presets,
+  validate: mock(
+    async (
+      _name: string,
+      _body: { training_type: string; batch_size?: number },
+    ) => ({
+      valid: true,
+      warnings: [] as string[],
+      validation: null,
     }),
   ),
+  fileUrl: (name: string, path: string) =>
+    `/api/datasets/${encodeURIComponent(name)}/file?p=${encodeURIComponent(path)}`,
   trainDefaults: mock(
     async (_params: TrainDefaultsParams): Promise<TrainDefaults> =>
       sampleDefaults(),
   ),
   capabilities: mock(async (): Promise<Capabilities> => sampleCapabilities()),
   startTrain: mock(async (_body: unknown) => ({ job_id: "job-train" })),
-  startDownload: mock(async () => ({ job_id: "job-download" })),
-  startPrep: mock(async () => ({ job_id: "job-prep", stages: [] })),
+  startDownload: mock(async (_body: DownloadRequest) => ({
+    job_id: "job-download",
+  })),
+  openFolder: mock(async (name: string, _path?: string) => ({ opened: name })),
+  jobs: mock(async (): Promise<JobView[]> => []),
+  cancelJob: mock(async (_id: string) => ({ cancelled: true })),
+  retryLowerBatch: mock(async (_id: string) => ({
+    job_id: "train-new",
+    batch_size: 2,
+    previous_batch_size: 4,
+  })),
 };

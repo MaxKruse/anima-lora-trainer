@@ -18,13 +18,9 @@ import Settings from "./Settings";
 const LABELS = [
   "Dataset folder",
   "Models folder",
-  "rate (files/min)",
-  "max files",
   "rule34 API key",
   "rule34 user ID",
-  "default query mode",
   "default type",
-  "default batch size",
   "character steps (bs 4)",
   "style steps (bs 4)",
   "concept steps (bs 4)",
@@ -74,7 +70,7 @@ describe("Settings form accessibility", () => {
     const selects = LABELS.filter(
       (label) => (screen.getByLabelText(label) as HTMLElement).tagName === "SELECT",
     );
-    expect(selects).toEqual(["default query mode", "default type"]);
+    expect(selects).toEqual(["default type"]);
   });
 
   test("tabbing reaches Save settings after all form fields in order", async () => {

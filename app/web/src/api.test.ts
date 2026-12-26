@@ -164,6 +164,33 @@ test("dataset URLs encode spaces and non-ASCII names and paths", async () => {
   }
 });
 
+test("createDataset posts the new dataset name", async () => {
+  const originalFetch = globalThis.fetch;
+  let requested = "";
+  let method = "";
+  let body = "";
+  globalThis.fetch = (async (
+    input: string | URL | Request,
+    init?: RequestInit,
+  ) => {
+    requested = String(input);
+    method = init?.method ?? "GET";
+    body = String(init?.body ?? "");
+    return new Response(JSON.stringify({}), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }) as typeof fetch;
+  try {
+    await api.createDataset("new set");
+    expect(requested).toBe("/api/datasets");
+    expect(method).toBe("POST");
+    expect(JSON.parse(body)).toEqual({ name: "new set" });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("jobs polls the list without curves", async () => {
   const originalFetch = globalThis.fetch;
   let requested = "";

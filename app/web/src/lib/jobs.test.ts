@@ -2,11 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { JobRun, JobView } from "../api";
 import {
   JOB_PAGE_SIZE,
-  appendLogLine,
-  appendLogLines,
   cancelConfirmTitle,
   cancelJobCopy,
-  classifyEventId,
   detectFinishedJobs,
   errorHint,
   formatDuration,
@@ -14,13 +11,10 @@ import {
   isOomError,
   isTerminalStatus,
   jobFailureReason,
-  jobIndex,
   jobProgress,
   jobStageLabel,
   jobWindowSize,
   lowerBatchSize,
-  mergeJobView,
-  streamReconnectDelay,
   type JobProgress,
 } from "./jobs";
 
@@ -66,35 +60,9 @@ describe("job list window", () => {
     expect(jobWindowSize(0, 50)).toBe(0);
   });
 
-  test("extends the window to include an open job beyond it", () => {
-    expect(jobWindowSize(200, 50, -1)).toBe(50);
-    expect(jobWindowSize(200, 50, 10)).toBe(50);
-    expect(jobWindowSize(200, 50, 49)).toBe(50);
-    expect(jobWindowSize(200, 50, 50)).toBe(100);
-    expect(jobWindowSize(200, 50, 120)).toBe(150);
-    expect(jobWindowSize(200, 50, 199)).toBe(200);
-  });
-
-  test("finds the open job by id in the newest-first list", () => {
-    const jobs = [job({ id: "newest" }), job({ id: "older" })];
-    expect(jobIndex(jobs, "newest")).toBe(0);
-    expect(jobIndex(jobs, "older")).toBe(1);
-    expect(jobIndex(jobs, "missing")).toBe(-1);
-    expect(jobIndex(jobs, null)).toBe(-1);
-  });
-
-  test("a new job at the top moves the open job without hiding it", () => {
-    const jobs = [
-      job({ id: "newest" }),
-      job({ id: "older" }),
-      job({ id: "oldest" }),
-    ];
-    const withFinished = [job({ id: "just-finished" }), ...jobs];
-    const index = jobIndex(withFinished, "oldest");
-    expect(index).toBe(3);
-    expect(jobWindowSize(withFinished.length, 50, index)).toBe(
-      withFinished.length,
-    );
+  test("honors a custom page size", () => {
+    expect(jobWindowSize(200, 4, 10)).toBe(10);
+    expect(jobWindowSize(200, 11, 10)).toBe(20);
   });
 });
 
@@ -109,57 +77,6 @@ describe("job status helpers", () => {
     expect(isTerminalStatus("running")).toBe(false);
   });
 
-  test("mergeJobView keeps the last curves when a snapshot omits them", () => {
-    const prev = job({ loss: [[1, 0.9]], lr: [[1, 0.0001]] });
-    const next = job({ loss: [], lr: [], event_count: 2 });
-    const merged = mergeJobView(prev, next);
-    expect(merged.loss).toEqual([[1, 0.9]]);
-    expect(merged.lr).toEqual([[1, 0.0001]]);
-    expect(merged.event_count).toBe(2);
-  });
-});
-
-describe("SSE event ids", () => {
-  test("accepts increasing ids and drops replayed ones", () => {
-    expect(classifyEventId(0, "3")).toEqual({ accept: true, seq: 3 });
-    expect(classifyEventId(3, "3")).toEqual({ accept: false, seq: 3 });
-    expect(classifyEventId(3, "2")).toEqual({ accept: false, seq: 3 });
-    expect(classifyEventId(3, "4")).toEqual({ accept: true, seq: 4 });
-  });
-
-  test("events without an id are accepted without moving the cursor", () => {
-    expect(classifyEventId(3, "")).toEqual({ accept: true, seq: 3 });
-  });
-});
-
-describe("log tail", () => {
-  test("appends lines and keeps only the last cap", () => {
-    expect(appendLogLine(["a"], "b")).toEqual(["a", "b"]);
-    expect(appendLogLine(["a", "b"], "c", 2)).toEqual(["b", "c"]);
-  });
-
-  test("appends a batch in order and keeps only the last cap", () => {
-    expect(appendLogLines(["a"], ["b", "c"])).toEqual(["a", "b", "c"]);
-    expect(appendLogLines(["a", "b"], ["c", "d"], 3)).toEqual(["b", "c", "d"]);
-    expect(appendLogLines([], ["1", "2", "3"], 2)).toEqual(["2", "3"]);
-    expect(appendLogLines(["a"], [], 2)).toEqual(["a"]);
-  });
-});
-
-describe("stream reconnect backoff", () => {
-  test("grows from 500ms to a 5s cap", () => {
-    expect(streamReconnectDelay(0)).toBe(500);
-    expect(streamReconnectDelay(1)).toBe(1000);
-    expect(streamReconnectDelay(2)).toBe(2000);
-    expect(streamReconnectDelay(3)).toBe(5000);
-    expect(streamReconnectDelay(4)).toBe(5000);
-    expect(streamReconnectDelay(100)).toBe(5000);
-  });
-
-  test("clamps invalid attempts to the first delay", () => {
-    expect(streamReconnectDelay(-1)).toBe(500);
-    expect(streamReconnectDelay(Number.NaN)).toBe(500);
-  });
 });
 
 describe("job notifications", () => {

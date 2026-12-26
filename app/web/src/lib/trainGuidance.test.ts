@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  BASE_STAGE_SHARE,
   BATCH_SIZE_RULES,
   FINISH_LR_MULTIPLIER,
   LR_MAX,
@@ -20,7 +19,6 @@ describe("guidance constants", () => {
     expect(LR_MAX).toBe(0.001);
     expect(LR_PER_BATCH).toBe(0.000075);
     expect(FINISH_LR_MULTIPLIER).toBe(1.5);
-    expect(BASE_STAGE_SHARE).toBe(0.8);
     expect(STEPS_MIN).toBe(600);
     expect(STEPS_MAX).toBe(2000);
   });

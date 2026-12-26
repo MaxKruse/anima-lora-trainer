@@ -10,8 +10,6 @@ export const LR_MAX = 0.001;
 export const LR_PER_BATCH = 0.000075;
 /** Automagic5 starts at 50% above the base learning rate. */
 export const FINISH_LR_MULTIPLIER = 1.5;
-/** The base stages before an Automagic5 finishing pass own this share. */
-export const BASE_STAGE_SHARE = 0.8;
 export const STEPS_MIN = 600;
 export const STEPS_MAX = 2000;
 
@@ -29,18 +27,6 @@ export const BATCH_SIZE_RULES: BatchSizeRule[] = [
   { min: 201, max: 600, preferred: 8, options: [6, 8] },
   { min: 601, max: null, preferred: 8, options: [8, 16] },
 ];
-
-/** Table rows shown in the help box, worded for humans. */
-export const BATCH_SIZE_HELP_ROWS: { range: string; choice: string }[] = [
-  { range: "15-25 images", choice: "1 or 2 (prefer 1)" },
-  { range: "25-50 images", choice: "2 or 3 (prefer 2)" },
-  { range: "50-200 images", choice: "3 or 4 (prefer 4)" },
-  { range: "200-600 images", choice: "6 or 8 (prefer 8)" },
-  { range: "600+ images", choice: "8 or 16 (either works)" },
-];
-
-export const FINISH_PASS_GUIDANCE =
-  "Automagic5 is a finishing pass only: it really pushes detail but can wash out colors. Use it after Automagic3 or AdamW training, let the base stages use at least 80% of the total steps, and start its learning rate 50% higher (1.5x) than the base learning rate (for example 0.0003 becomes 0.00045). It is worth using on every run.";
 
 export interface BatchSizeAdvice {
   preferred: number;
