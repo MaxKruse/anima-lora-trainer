@@ -4,160 +4,7 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
-
-### Fixed
-
-- Dataset validation now rejects images with extreme aspect ratios whose
-  sd-scripts bucket has a side below 16 px or above Anima's 4096 px
-  positional-embedding limit, listing the offending files instead of letting
-  training crash. Bucket-rebalance crop targets stay inside the same limit.
-
-## [1.0.0-RC6] - 2026-12-25
-
-### Changed
-
-- The Jobs log pane shows the newest line at the top in a flexible, taller
-  viewport with a wider right column. Following stays at the top until the
-  user scrolls down; "Jump to newest" restores it. Copy log still copies the
-  chronological lines.
-- Version pinned to `1.0.0-RC6` for the next pre-release installer build;
-  this build is not a final release.
-
-### Fixed
-
-- Training checkpoints are saved exactly at 50%, 75% and 100% of the step
-  budget. Budgets whose kept positions share no common divisor (for example
-  an 850-step stage plan) no longer fall back to saving a checkpoint after
-  every step.
-- Multi-stage plans save the final stage as the clean
-  `out/<Name>.safetensors`; only earlier stages keep the `_stageN` suffix.
-- Job logs treat carriage-return progress updates as rewrites of the current
-  line, so tqdm progress no longer floods the Jobs log pane with one entry
-  per update.
-
-## [1.0.0-RC5] - 2026-12-23
-
-### Changed
-
-- Reworked the Train page around guided plans: an AdamW/AdamW8bit or
-  Automagic3 base run plus an optional Automagic5 finishing pass. The form
-  now shows the recommended step budget, learning rate and dataset-size
-  batch size in the fields, and a training guide explains the rules.
-- Learning rates are capped to 0.00001-0.001 in the CLI, API, stage plans
-  and Train form. Automatic step budgets are clamped to 600-2000 steps.
-- The default Train plan is a real two-stage run: AdamW with cosine decay,
-  then an Automagic5 finishing pass at 20% of the steps and 1.5x the base
-  learning rate.
-- Version pinned to `1.0.0-RC5` for the next pre-release installer build
-  after the training UI and guidance rework; this build is not a final
-  release.
-
-### Removed
-
-- AutoLithium (`--optimizer autolithium`) is removed from the trainer, CLI,
-  API and Train form. Use a two-stage plan with an Automagic5 finishing pass
-  instead.
-
-## [1.0.0-RC4] - 2026-12-22
-
-### Added
-
-- AutoLithium (`--optimizer autolithium`, UI: `AutoLithium (auto 2-phase)`)
-  in the sd-scripts fork and Train form. One optimizer run now folds in the
-  successful Akumi v3 recipe: 60% of the known step budget is an AdamW
-  settle phase (warmup and cosine decay to a near-zero floor), then the
-  settle state is discarded and a fresh Automagic5-style detail phase starts
-  at the launch LR with LR growth capped at 3x. AutoLithium ignores the
-  external scheduler, like the other self-adaptive optimizers.
-
-### Changed
-
-- Version pinned to `1.0.0-RC4` for the next pre-release installer build
-  after the AutoLithium work; this build is not a final release.
-
-## [1.0.0-RC3] - 2026-12-22
-
-### Changed
-
-- Version pinned to `1.0.0-RC3` for the next pre-release installer build
-  after the per-stage optimizer and scheduler work; this build is not a final
-  release.
-
-## [1.0.0-RC2] - 2026-12-22
-
-### Added
-
-- Per-stage optimizer and scheduler selection. Each stage picks
-  `automagic3`, `automagic5`, `adamw` or `adamw8bit`; AdamW stages also pick
-  any kohya-supported scheduler (`constant`, `constant_with_warmup`,
-  `linear`, `cosine`, `cosine_with_restarts`, `polynomial`,
-  `inverse_sqrt`, `cosine_with_min_lr`, `warmup_stable_decay`) and its
-  warmup/decay steps, cycles, power, timescale and min-LR ratio.
-
-### Changed
-
-- Optimizer state carries over between stages while the optimizer type is
-  unchanged; switching optimizer starts a fresh optimizer. Each AdamW
-  stage's scheduler runs over that stage's own steps and restarts at the
-  boundary. Self-adaptive optimizers ignore the scheduler.
-- Version pinned to `1.0.0-RC2` for pre-release installer builds; this
-  build is not a final release.
-
-## [1.0.0-RC1] - 2026-12-22
-
-### Changed
-
-- Training plans are now sequential stages (`--stage-plan` and the API
-  `stages` field) replacing the independent A/B/C `--run-plan` / `runs`
-  feature. All stages train the same LoRA in one continuous job: the LoRA
-  weights and optimizer state carry over, `max_steps` is the extra steps a
-  stage adds, and a later stage's `learning_rate` resets the optimizer's
-  live learning rate at the stage boundary. Stage 1 saves
-  `out/<Name>.safetensors` and stage N saves `out/<Name>_stageN.safetensors`.
-  Saved presets and drafts with the old `runs` shape are converted on load.
-- Version pinned to `1.0.0-RC1` for pre-release installer builds; this
-  build is not a final release.
-
-## [1.2.0] - 2026-12-22
-
-### Added
-
-- Train > advanced parameters shows an Automagic5 hint to use 60% of the
-  default steps (same-settings A/B runs showed Automagic5 moving the LoRA
-  weights about 3x further than Automagic3 at the same step count, which
-  can wash out colors).
-
-### Changed
-
-- Automagic5 updated to upstream e933fafb (2026-12-21): 1-buffer momentum
-  (beta1=0.9, beta2=0.99), step-0 direction seeding (no [0,0] startup spike)
-  and the Kahan zero-weight guard across the 4/8/16-bit modes.
-
-## [1.1.0] - 2026-12-21
-
-### Added
-
-- Optional `--optimizer automagic5` on the trainer CLI: the experimental
-  Automagic5 self-adapting optimizer (Householder-rotated Adafactor +
-  pooled cosine-SNR lr control, vendored from ostris/ai-toolkit into the
-  sd-scripts fork). Automagic3 remains the default for all training types.
-- Optimizer selectable in the app: Train > advanced parameters offers
-  `automagic3` (default) and the experimental `automagic5`, sent as the
-  `optimizer` request field (`--optimizer` on both the flat and run-plan
-  paths); the per-run plan preview names the selection and saved presets
-  carry it.
-- Per-mode default step budgets in Settings
-  (`training.default_steps_character`, `default_steps_style`,
-  `default_steps_concept`); training previews, jobs and the validation marker
-  use the configured values.
-
-### Changed
-
-- Default bs=4 step budgets are now 1000 for character, 1600 for style and
-  1000 for concept (previously 800 / 1400 / 500).
-
-## [1.0.0] - 2026-12-20
+## [1.0.0] - 2026-12-26
 
 Anima Studio 1.0 is the complete, supportable release for a clean Windows
 machine: install, finish setup, get the base models, prepare and validate a
@@ -202,6 +49,20 @@ limits.
   has a Rule34 API key check with the account-page steps. The default
   download rate is 60/min (54 effective) to stay under rule34.xxx's 60
   requests per 60 seconds API limit and its one-key-per-account rule.
+- **Training engine**: sequential stage plans with per-stage optimizer and
+  scheduler settings (CLI/API), Automagic3 by default and the optional
+  Automagic5 finishing optimizer, bounded learning rates, auto step budgets
+  clamped to 600-2000 steps, checkpoints at 50/75/100 percent of the budget
+  and clean final-stage output naming.
+- **Streamlined app workflow**: a New dataset action that creates `img/` and
+  `out/` and opens the folder; downloads into new or existing datasets with
+  only dataset, query and max files in the UI (plus rule34 meta-tag
+  guidance); a fixed recommended Train plan with automatic batch size,
+  2% AdamW warmup and a 50-step Automagic5 finisher; a Jobs list with
+  progress, Open folder, Cancel and OOM retry; and a smaller Settings page.
+  The Train page has no hyperparameter controls; default step budgets and
+  the default type remain editable in Settings, while per-stage settings
+  are CLI/API only.
 
 ### Changed
 
@@ -214,6 +75,9 @@ limits.
 - Installer signing is optional and not required for 1.0: releases publish
   unsigned installers by default and accept the Windows SmartScreen
   warning. Signing secrets can be added later without app changes.
+- The app UI no longer exposes dataset prep, storage/cleanup, LoRA listing,
+  training presets or job logs; those backend routes and CLI tools remain
+  available for compatibility and advanced use.
 
 ### Fixed
 
@@ -226,6 +90,14 @@ limits.
 - The Windows desktop shell no longer flashes a console window when it
   runs the startup environment sync, exports diagnostics or invokes
   taskkill; console children are created with `CREATE_NO_WINDOW`.
+- Validation rejects images with extreme aspect ratios whose bucket side
+  would be below 16 px or above Anima's 4096 px positional-embedding limit,
+  listing the offending files instead of letting training crash.
+- Training checkpoints are saved at the exact kept steps, and multi-stage
+  plans save the final stage as `out/<Name>.safetensors`.
+- WebView2 no longer replays a stale `index.html` after an in-place upgrade:
+  the HTML shell is served with `Cache-Control: no-store` and the shell
+  navigates with a fresh cache-busting URL on every launch.
 
 ### Known limitations
 

@@ -15,35 +15,47 @@ limitations.
   clean cancel, disk-space preflight and actionable error messages.
 - Training Start is gated on the same readiness checks the backend enforces,
   so missing models or an unusable environment are explained up front.
-- A Settings page owns folders, download defaults, training defaults,
-  About facts and the manual update check.
-- Dataset download uses your own rule34.xxx API key and user ID (no
-  shared key ships); Settings > Download defaults and the Download tab
-  explain how to get them, and the Download tab documents rule34.xxx tag
-  search syntax. Setup has a Rule34 API key warning check with the
-  account-page steps, and the default rate is 60/min (54 effective) to
-  respect the API's 60 requests per 60 seconds and one-key-per-account
-  guidelines.
+- A Settings page owns folders, download defaults (rule34.xxx credentials),
+  training defaults (default type and step budgets), About facts and the
+  manual update check.
+- **Datasets** has a **New dataset** action that creates `img/` and `out/`
+  and opens `img/` so you can manage files yourself. Dataset cards are
+  minimal: name, image count and validation state. The dataset page shows
+  the image grid, caption editor, Validate, Train now and Open folder.
+- **Download** uses your own rule34.xxx API key and user ID (no shared key
+  ships). Pick an existing dataset or type a new name, enter the query and
+  max files. The page documents rule34.xxx tag syntax and meta tags such as
+  `score:>500`, `sort:score`, `width:>=1024` and `id:>5000000`. Setup has a
+  Rule34 API key warning check with the account-page steps, and the API
+  rate is handled automatically within rule34.xxx's limits.
+- **Train** asks for the dataset, type and an optional name. Batch size is
+  chosen automatically from the dataset, and the page runs its fixed
+  recommended plan: an AdamW cosine base stage with 2% warmup, followed by a
+  50-step Automagic5 finishing pass. The Train page has no hyperparameter
+  controls; per-stage settings are available through the CLI and API only.
+- **Jobs** shows progress, stage, a short failure hint, Open folder, Cancel
+  and the lower-batch retry for an out-of-memory failure.
 
-## Data safety
+## Data safety and advanced tools
 
 - Dedupe drops, dataset deletion and replaced crop-sweep images go to
   restorable `.trash/` batches instead of being unlinked.
-- Dataset deletion requires the typed dataset name and lists what will be
-  freed first.
-- The dataset page shows per-area disk usage and free space, with confirmed
-  cleanup actions that never touch final models, training configs or
-  validation markers.
-- A crop sweep can be undone with Restore originals.
+- The backend and CLI retain the detailed dataset tools: prep stages
+  (dedupe, crop sweep, enhance and the video/GIF extract/cluster/materialize
+  pipeline), storage inventory, confirmed cleanup, typed-name deletion and
+  crop-sweep restore. The minimal app UI does not show those panels; the
+  automatic post-download prep pipeline still runs.
+- Downloads into an existing dataset never overwrite existing images:
+  materialize allocates fresh image names.
 
 ## State that survives restarts
 
 - Every job writes a persisted record and a size-capped log file; finished,
   failed, cancelled and interrupted jobs come back on the Jobs page after a
   backend restart.
-- Training presets live in the backend instead of the WebView profile.
-- Settings, jobs, presets and logs survive backend restarts and in-place
-  upgrades.
+- Backend-owned training presets remain available through the API even
+  though the Train page no longer exposes them.
+- Settings, jobs and logs survive backend restarts and in-place upgrades.
 - Export diagnostics produces a support zip (system facts, redacted config,
   recent logs, job records and log tails) without datasets, images,
   captions or weights.
@@ -65,7 +77,12 @@ limitations.
   notice and the sidecar license, all summarized in Settings > About.
 - Release builds no longer fall back to the build machine's checkout.
 - Settings > About checks the latest GitHub release and opens the release
-  page on request. There is no auto-updater in 1.0.
+  page on request. Updates are manual: there is no in-app auto-updater in
+  1.0; running the new installer updates in place and keeps the data
+  folders.
+- The web shell is served with `Cache-Control: no-store` and the desktop
+  shell adds a per-launch cache-busting query so an in-place upgrade never
+  replays the previous UI from WebView2's cache.
 
 ## Hardening
 
@@ -85,17 +102,19 @@ limitations.
 - Large datasets and job histories are practical: single-walk dataset scans,
   grid and job-list paging, curve-free list polling, and a 1,000-image
   validation no longer overflows the coverage model.
+- Validation rejects images whose extreme aspect ratios would produce a
+  kohya bucket side below 16 px or above Anima's 4096 px
+  positional-embedding limit.
 
 ## Usability and accessibility
 
 - Job rows show stage, elapsed time, failure reason and progress without
   expanding; base model downloads report bytes and speed.
-- Dataset cards show image count, validation state and last activity.
 - Dialogs focus the safe action, trap focus, restore focus on close and
   handle Escape; all form controls have labels; color tokens pass a 4.5:1
   contrast check; animations respect reduced motion.
-- The Jobs page reconnects a dropped stream with the last event cursor and
-  batches high-volume logs.
+- The Train page clearly labels the plan as fixed rather than offering
+  controls it does not have.
 
 ## Read next
 
