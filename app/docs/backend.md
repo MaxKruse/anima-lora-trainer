@@ -80,7 +80,10 @@ in [../../docs/known-limitations.md](../../docs/known-limitations.md).
   the marker writer instead of rescanning the folders; the validation
   coverage math in `scripts/coverage_model.py` skips zero-coefficient
   ranges in its polynomial tables (`_poly_rows`), so large datasets
-  validate without scanning the zero regions.
+  validate without scanning the zero regions. Validation also rejects
+  images whose bucket (mirrored from kohya's `select_bucket` with
+  `bucket_no_upscale=True`) has a side outside 16-4096 px, before writing
+  a marker (`scripts/bucket_guard.py`).
 - `storage.py` - per-area disk usage (`dataset_storage`) and the cleanup
   actions with their confirmation data (`cleanup_plan`/`run_cleanup`):
   downloads, .scratch, checkpoints, finished work dirs. Protected result

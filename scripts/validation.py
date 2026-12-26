@@ -16,15 +16,19 @@ from PIL import Image
 from scripts.constants import (
     AUTO_STEPS_MAX,
     AUTO_STEPS_MIN,
+    BUCKET_RESO_STEPS,
     CHARACTER_DEFAULTS,
     CONCEPT_DEFAULTS,
+    IMAGE_EXTENSIONS,
     MAX_IMAGES_BASE,
     MAX_IMAGES_PER_OUTFIT,
+    MAX_BUCKET_SIDE,
     MIN_IMAGES_PER_FOLDER,
     SHARED_DEFAULTS,
     STYLE_DEFAULTS,
     VALIDATION_MARKER,
 )
+from scripts.bucket_guard import bucket_resolution
 from scripts.coverage_model import plan_for_repeats
 from scripts.dataset_fingerprint import dataset_fingerprint
 from scripts.dataset_toml import discover_subsets
@@ -298,6 +302,63 @@ def _print_coverage_plan(total_images: int, batch_size: int, max_steps: int) -> 
         print(f"    min steps for 95% partners at 95% confidence: {plan.min_steps_for_target}")
 
 
+_BUCKET_MESSAGE_LIMIT = 5
+
+
+def _image_size(path: Path) -> tuple[int, int] | None:
+    """Read an image's pixel size without decoding its pixels."""
+    try:
+        with Image.open(path) as image:
+            return image.size
+    except Exception:
+        return None
+
+
+def _bucket_violations(
+    subsets: list[dict[str, Any]],
+) -> list[tuple[Path, int, int, tuple[int, int] | None]]:
+    """Find images whose kohya bucket Anima cannot train."""
+    violations: list[tuple[Path, int, int, tuple[int, int] | None]] = []
+    for subset in subsets:
+        folder = Path(subset["image_dir"])
+        for entry in sorted(folder.iterdir()):
+            if not entry.is_file() or entry.suffix.lower() not in IMAGE_EXTENSIONS:
+                continue
+            size = _image_size(entry)
+            if size is None:
+                continue
+            width, height = size
+            bucket = bucket_resolution(width, height)
+            if bucket is None:
+                violations.append((entry, width, height, None))
+            elif min(bucket) < BUCKET_RESO_STEPS or max(bucket) > MAX_BUCKET_SIDE:
+                violations.append((entry, width, height, bucket))
+    return violations
+
+
+def _bucket_error_message(
+    img_dir: Path,
+    violations: list[tuple[Path, int, int, tuple[int, int] | None]],
+) -> str:
+    """One actionable error naming the first few offending images."""
+    examples: list[str] = []
+    for path, width, height, bucket in violations[:_BUCKET_MESSAGE_LIMIT]:
+        label = f"img/{path.resolve().relative_to(img_dir.resolve()).as_posix()}"
+        if bucket is None:
+            detail = f"{width}x{height}, no valid bucket"
+        else:
+            detail = f"{width}x{height} -> {bucket[0]}x{bucket[1]} bucket"
+        examples.append(f"{label} ({detail})")
+    extra = len(violations) - len(examples)
+    more = f" and {extra} more" if extra > 0 else ""
+    return (
+        f"{len(violations)} image(s) have extreme aspect ratios that Anima's "
+        f"sd-scripts bucket manager cannot train (bucket sides must be "
+        f"{BUCKET_RESO_STEPS}-{MAX_BUCKET_SIDE}px): {', '.join(examples)}{more}. "
+        "Crop or remove these images (the crop prep stage fixes them)."
+    )
+
+
 def validate_dataset(
     dataset_dir: str,
     batch_size: int = 4,
@@ -431,6 +492,13 @@ def validate_dataset(
             f"({total_captions}/{total_images} have .txt files)"
         )
         warnings.append(msg)
+
+    # ── Bucket limits (extreme aspect ratios break Anima's DiT) ────────
+    violations = _bucket_violations(subsets)
+    if violations:
+        msg = _bucket_error_message(img_dir, violations)
+        print(f"  ERROR: {msg}", file=sys.stderr)
+        return False, [msg]
 
     # Write validation marker
     params: dict[str, Any] = {"max_steps": effective_steps, "batch_size": batch_size}

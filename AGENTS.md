@@ -11,14 +11,15 @@ Python CLI and Windows desktop app (Anima Studio) for training Anima character, 
 - **Core modules**:
   - `scripts/cli_args.py` — argument parser, param parsing
   - `scripts/constants.py` — character/style/concept defaults, model paths, validation limits, learning-rate caps (`LEARNING_RATE_MIN`/`LEARNING_RATE_MAX`) and auto step bounds (`AUTO_STEPS_MIN`/`AUTO_STEPS_MAX`)
-  - `scripts/validation.py` — dataset validation (folder structure, image counts, captions; converts non-JPG images to JPG in place) + single-run training math: auto step budgets (`calculate_max_steps`, `calculate_concept_steps`; `scale_steps` clamps to the auto step bounds), plan construction (`build_training_phases`), checkpoint placement (`relative_keep_points`)
+  - `scripts/validation.py` - dataset validation (folder structure, image counts, captions, bucket-size limits; converts non-JPG images to JPG in place) + single-run training math: auto step budgets (`calculate_max_steps`, `calculate_concept_steps`; `scale_steps` clamps to the auto step bounds), plan construction (`build_training_phases`), checkpoint placement (`relative_keep_points`)
   - `scripts/validation_marker.py` - single validation-marker staleness source (valid / missing / moved / changed / invalid / unreadable), shared by the backend scanner and `validation.check_validation`; stdlib only
   - `scripts/dataset_fingerprint.py` - validation fingerprint (`relative path, size, mtime_ns` entries, sha256) shared by validation, the marker check and the backend scanner; one `img/` walk also reports the newest mtime
   - `scripts/coverage_model.py` - pair-coverage model: exact per-pair meet probability for batch composition, min step budget for a coverage target. `plan_for_repeats(num_images, batch_size, repeats, max_steps)` is the single math path from a (repeats, budget) plan to coverage stats; `plan_coverage` derives the auto repeats and delegates
   - `scripts/stage_plan.py` - stage-plan parsing, resolution (deltas, cumulative steps, inherited/explicit LRs, per-stage optimizer/scheduler settings), stage output names and stage phases
   - `scripts/stage_training.py` - in-process trainer hook: `StageController` saves finished stage LoRAs and swaps the optimizer/scheduler at stage boundaries; `CheckpointController` saves step snapshots at the exact kept steps
   - `scripts/dataset_toml.py` — generates `dataset.toml` configs for kohya-ss
-  - `scripts/bucket_rebalance.py` — detects dominant aspect-ratio buckets and redistributes via cropping
+  - `scripts/bucket_guard.py` - mirrors kohya's `BucketManager.select_bucket` for `bucket_no_upscale=True` so validation can reject images whose extreme aspect ratio produces a zero bucket or a side above Anima's 4096 px positional-embedding limit (`BUCKET_*`/`MAX_BUCKET_SIDE` in `scripts/constants.py`)
+  - `scripts/bucket_rebalance.py` - detects dominant aspect-ratio buckets and redistributes via cropping (crop targets are capped at the same bucket-side limit)
   - `scripts/zip_training_data.py` — archives training images into a backup zip
   - `scripts/training_chart.py` — per-step metrics collector, ASCII terminal chart, PNG chart generation
   - `scripts/util.py` — shared atomic `write_json` (tmp file + rename)

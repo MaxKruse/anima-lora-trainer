@@ -111,6 +111,59 @@ def test_validation_marker_uses_relative_subset_folders(tmp_path: Path):
     assert {subset["folder"] for subset in marker["subsets"]} == {".", "outfit"}
 
 
+def _jpg(path: Path, size: tuple[int, int]) -> None:
+    Image.new("RGB", size, (10, 20, 30)).save(path, format="JPEG")
+
+
+def _dataset_with_images(tmp_path: Path, images: dict[str, tuple[int, int]]) -> Path:
+    img = tmp_path / "img"
+    img.mkdir(parents=True)
+    for name, size in images.items():
+        _jpg(img / name, size)
+        (img / name).with_suffix(".txt").write_text("1girl, solo")
+    return tmp_path
+
+
+def test_extreme_aspect_ratio_fails_validation(tmp_path: Path):
+    _dataset_with_images(
+        tmp_path,
+        {"normal.jpg": (768, 768), "banner.jpg": (5000, 100)},
+    )
+
+    valid, warnings = validate_dataset(str(tmp_path))
+
+    assert not valid
+    assert any(
+        "banner.jpg" in warning
+        and "extreme aspect ratio" in warning
+        and "4096" in warning
+        for warning in warnings
+    )
+    assert not (tmp_path / "out" / ".validation.json").exists()
+
+
+def test_zero_sized_bucket_fails_validation(tmp_path: Path):
+    _dataset_with_images(tmp_path, {"tiny.jpg": (10, 10)})
+
+    valid, warnings = validate_dataset(str(tmp_path))
+
+    assert not valid
+    assert any(
+        "tiny.jpg" in warning and "no valid bucket" in warning for warning in warnings
+    )
+
+
+def test_images_at_the_bucket_side_limit_pass_validation(tmp_path: Path):
+    _dataset_with_images(
+        tmp_path,
+        {"wide.jpg": (4096, 16), "tall.jpg": (16, 4096), "normal.jpg": (768, 768)},
+    )
+
+    valid, warnings = validate_dataset(str(tmp_path))
+
+    assert valid, warnings
+
+
 def _png(path: Path) -> bytes:
     Image.new("RGB", (32, 32), (10, 20, 30)).save(path, format="PNG")
     return path.read_bytes()

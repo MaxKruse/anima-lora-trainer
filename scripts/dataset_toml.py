@@ -7,7 +7,13 @@ Supports both single-folder datasets and multi-folder datasets
 from pathlib import Path
 from typing import Any
 
-from scripts.constants import IMAGE_EXTENSIONS
+from scripts.constants import (
+    BUCKET_MAX_RESO,
+    BUCKET_MIN_RESO,
+    BUCKET_RESOLUTION,
+    BUCKET_RESO_STEPS,
+    IMAGE_EXTENSIONS,
+)
 
 # TOML basic-string escapes (spec: \\ \" \b \t \n \f \r; other control
 # characters as \uXXXX). The `toml` library's encoder cannot be used: its
@@ -139,7 +145,7 @@ def generate_dataset_toml(
     *,
     batch_size: int = 4,
     output_path: str = "dataset.toml",
-    resolution: int = 768,
+    resolution: int = BUCKET_RESOLUTION,
     cache_text_encoder_outputs: bool = False,
     caption_tag_dropout_rate: float = 0.1,
     keep_tokens: int = 1,
@@ -169,9 +175,9 @@ def generate_dataset_toml(
         Path to the generated TOML file.
     """
     # Clamp resolution to Anima-supported bucket range
-    min_reso = 768
-    max_reso = 1024
-    bucket_steps = 16  # Anima: WanVAE spatial downscale=8, patch_size=8 -> 16
+    min_reso = BUCKET_MIN_RESO
+    max_reso = BUCKET_MAX_RESO
+    bucket_steps = BUCKET_RESO_STEPS
 
     clamped = max(min_reso, min(resolution, max_reso))
     if resolution != clamped:

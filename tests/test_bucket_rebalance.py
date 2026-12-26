@@ -113,6 +113,19 @@ def test_assign_bucket_resolution_matches_kohya_max_area_behavior():
     assert buckets[0] == (864, 1200)
 
 
+def test_find_crop_targets_stays_within_anima_bucket_side_limit():
+    from scripts.bucket_rebalance import _find_crop_targets
+    from scripts.constants import MAX_BUCKET_SIDE
+
+    targets = _find_crop_targets((4096, 768), [], {(4096, 768)}, reso_steps=16)
+
+    assert targets
+    assert all(
+        width <= MAX_BUCKET_SIDE and height <= MAX_BUCKET_SIDE
+        for width, height in targets
+    )
+
+
 def test_maybe_build_bucket_rebalance_subset_creates_augmented_data(tmp_path: Path):
     dataset_dir = tmp_path / "img"
     dataset_dir.mkdir(parents=True)

@@ -33,11 +33,11 @@ VALIDATE_BOUND = 15.0
 JOBS_LIST_BOUND = 15.0
 
 
-def _tiny_jpeg() -> bytes:
+def _valid_jpeg() -> bytes:
     from PIL import Image
 
     buf = io.BytesIO()
-    Image.new("RGB", (8, 8), (90, 120, 200)).save(buf, format="JPEG")
+    Image.new("RGB", (64, 64), (90, 120, 200)).save(buf, format="JPEG")
     return buf.getvalue()
 
 
@@ -60,7 +60,7 @@ def big_root(tmp_path_factory) -> Path:
     root = tmp_path_factory.mktemp("datasets")
     img = root / "big" / "img"
     img.mkdir(parents=True)
-    _write_images(img, IMAGE_COUNT, _tiny_jpeg())
+    _write_images(img, IMAGE_COUNT, _valid_jpeg())
     return root
 
 
@@ -214,7 +214,7 @@ def test_edits_after_warm_scan_still_make_validation_stale(
     dataset = root / "edits"
     img = dataset / "img"
     img.mkdir(parents=True)
-    data = _tiny_jpeg()
+    data = _valid_jpeg()
     (img / "a.jpg").write_bytes(data)
     (img / "a.txt").write_text("1girl", encoding="utf-8")
     monkeypatch.setattr(ds, "DATASETS_DIR", root)
@@ -223,7 +223,7 @@ def test_edits_after_warm_scan_still_make_validation_stale(
     assert _quiet_validate(dataset)[0] is True
     first = ds.scan_dataset("edits")
     assert first["validated"] is True
-    assert ds.list_images("edits")[0]["width"] == 8
+    assert ds.list_images("edits")[0]["width"] == 64
 
     (img / "a.txt").write_text("1girl, solo, standing", encoding="utf-8")
     caption_status = ds.scan_dataset("edits")

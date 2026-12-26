@@ -69,6 +69,12 @@ platform and GPU paths are in [release-checklist.md](release-checklist.md).
   final stage output exists. An incomplete job restarts from scratch; stage
   outputs saved before a failure are results only, not resume state.
   Checkpoints saved at 50% and 75% are results/backups, not resume state.
+- **Extreme aspect-ratio images are rejected at validation.** Anima's
+  sd-scripts bucket builder derives a bucket from each image's pixel size;
+  a bucket side outside 16-4096 px crashes the DiT positional embeddings or
+  produces a zero-size bucket. Validation fails with the offending files
+  listed; crop or remove them before training (the crop prep stage fixes
+  them).
 - **No image generation, preview or inference** in the app. Anima Studio
   trains and manages results; a separate consumer owns generation.
 - **No captioning or model merging.** Captioning stays with external

@@ -59,6 +59,18 @@ MAX_IMAGES_PER_FOLDER = 25
 MAX_IMAGES_PER_OUTFIT = 15
 MAX_IMAGES_BASE = 25
 
+# ── Bucket limits ────────────────────────────────────────────────────────
+# The generated dataset.toml trains with bucket_no_upscale=True and 16 px
+# steps, so each image's bucket is derived from its pixel size. Anima's DiT
+# positional embeddings (sd-scripts/library/anima_utils.py: max_img_h and
+# max_img_w of 512 latent pixels, VAE downscale 8) assert when a bucket side
+# exceeds 4096 px; a side below 16 px rounds to a zero-width bucket.
+BUCKET_RESOLUTION = 768
+BUCKET_MIN_RESO = 768
+BUCKET_MAX_RESO = 1024
+BUCKET_RESO_STEPS = 16
+MAX_BUCKET_SIDE = 4096
+
 # ── Training bounds ──────────────────────────────────────────────────────
 # User-supplied learning rates stay inside this range (Anima trains best
 # around 0.000075 x batch size).

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from app.backend import datasets as ds
 from scripts.validation import validate_dataset
@@ -119,6 +120,34 @@ def test_moved_dataset_route_requires_revalidation(dataset_root: Path, api_clien
     assert status["validated"] is True
     assert status["validation_stale"] is False
     assert status["validation_stale_reason"] is None
+
+
+def test_validate_route_rejects_extreme_aspect_ratio(
+    dataset_root: Path, api_client: TestClient
+):
+    dataset = dataset_root / "wide"
+    img = dataset / "img"
+    img.mkdir(parents=True)
+    Image.new("RGB", (5000, 100), (10, 20, 30)).save(img / "banner.jpg", format="JPEG")
+    (img / "banner.txt").write_text("tag")
+
+    response = api_client.post(
+        "/api/datasets/wide/validate", json={"training_type": "character"}
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["valid"] is False
+    assert any(
+        "banner.jpg" in warning and "extreme aspect ratio" in warning
+        for warning in body["warnings"]
+    )
+    assert body["validation"] is None
+    rejected = api_client.post(
+        "/api/train", json={"dataset": "wide", "type": "character", "name": "Wide"}
+    )
+    assert rejected.status_code == 400
+    assert "not validated" in rejected.json()["detail"]
 
 
 def test_scan_discovers_nested_results_with_own_artifacts(dataset_root: Path):

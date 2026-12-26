@@ -13,7 +13,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from scripts.constants import IMAGE_EXTENSIONS
+from scripts.constants import IMAGE_EXTENSIONS, MAX_BUCKET_SIDE
 from scripts.dataset_toml import discover_subsets
 
 logger = logging.getLogger(__name__)
@@ -192,6 +192,9 @@ def _find_crop_targets(dominant_bucket, dominant_members, all_buckets, reso_step
         back to the dominant bucket.
         """
         if target[0] < 256 or target[1] < 256:
+            return False
+        # Crops above Anima's positional-embedding limit crash training.
+        if target[0] > MAX_BUCKET_SIDE or target[1] > MAX_BUCKET_SIDE:
             return False
         assigned = _kohya_assigns_to(target)
         return assigned is None or assigned != dominant_bucket

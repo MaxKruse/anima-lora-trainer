@@ -4,6 +4,15 @@ All notable changes to Anima Studio are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Dataset validation now rejects images with extreme aspect ratios whose
+  sd-scripts bucket has a side below 16 px or above Anima's 4096 px
+  positional-embedding limit, listing the offending files instead of letting
+  training crash. Bucket-rebalance crop targets stay inside the same limit.
+
 ## [1.0.0-RC6] - 2026-12-25
 
 ### Changed

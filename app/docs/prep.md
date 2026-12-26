@@ -100,6 +100,18 @@ blocked until the dataset is validated again, which rewrites the stored path
 and clears the stale state. Validation itself (JPG conversion, folder and
 caption checks, marker format) is unchanged.
 
+## Bucket-size guard
+
+- Validation reads each image's pixel size and mirrors kohya's
+  `BucketManager.select_bucket` with the app's `bucket_no_upscale=True`
+  settings (`scripts/bucket_guard.py`). Images whose bucket has a side below
+  16 px or above 4096 px (Anima's DiT positional-embedding limit) fail
+  validation with one message naming the first offending images; no marker
+  is written and training stays blocked until they are cropped or removed.
+  The `crop` prep stage resamples every image into a safe bucket.
+- Bucket-rebalance crop targets are capped at the same 4096 px side limit, so
+  rebalancing a valid dataset cannot generate an unsupported bucket.
+
 ## Cancellation cleanup (0.15)
 
 - Prep and model-download CLIs are Python children: the job manager sets
